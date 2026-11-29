@@ -17,8 +17,10 @@ test('native TV HTTP, protected HLS/ranges, lease revocation and local origin is
     if(req.url==='/redirect'){res.writeHead(302,{Location:'/post','Set-Cookie':'fixture=one; Path=/'});res.end();}
     else if(req.url==='/post'){res.setHeader('Set-Cookie',['a=1; Path=/','b=2; Path=/']);res.end('post metadata');}
     else if(req.url==='/index.m3u8'){res.setHeader('Content-Type','application/vnd.apple.mpegurl');res.end('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXTINF:2,\nsegment.ts\n#EXT-X-ENDLIST\n');}
+    else if(req.url==='/disguised'){res.setHeader('Content-Type','text/plain');res.end('\uFEFF#EXTM3U\n#EXTINF:2,\nchunk.jpg\n#EXT-X-ENDLIST\n');}
+    else if(req.url==='/binary'){res.setHeader('Content-Type','application/octet-stream');res.end(Buffer.from([0,0,0,24,102,116,121,112,109,112,52,50,1,2,3,4]));}
     else if(req.url==='/segment.ts'){assert.equal(req.headers['x-provider'],'test');res.writeHead(206,{'Content-Range':'bytes 0-2/10','Content-Type':'video/mp2t'});res.end('abc');}
-    else res.end('key');
+    else res.end('ok');
   });
   await new Promise(resolve=>fixture.listen(0,'127.0.0.1',resolve));
   const origin=`http://127.0.0.1:${fixture.address().port}`;
@@ -40,7 +42,18 @@ test('native TV HTTP, protected HLS/ranges, lease revocation and local origin is
     assert.equal(source.headers,undefined);const playlist=await(await fetch(source.source)).text();assert.match(playlist,/\/media\/[a-f0-9]{64}\//);assert.ok(!playlist.includes(origin));
     const segment=playlist.split('\n').find(line=>line.startsWith('http:'));const response=await fetch(segment,{headers:{Range:'bytes=0-2'}});assert.equal(response.status,206);assert.equal(response.headers.get('content-range'),'bytes 0-2/10');assert.equal(await response.text(),'abc');
     await call('release',{id:'movie'});assert.equal((await fetch(segment)).status,400);
-    assert.deepEqual(headersFor([['Cookie','secret'],['Authorization','secret'],['X-Secret','secret'],['Range','bytes=0-1']],origin,'https://cdn.example/'),[['Range','bytes=0-1']]);
+    const disguised=await (await call('prepare',{id:'disguised',source:`${origin}/disguised`,headers:{Origin:'https://player.example'}})).json();
+    const disguisedRes=await fetch(disguised.source);
+    assert.equal(disguisedRes.headers.get('content-type'),'application/vnd.apple.mpegurl');
+    const disguisedText=await disguisedRes.text();
+    assert.match(disguisedText,/\/media\/[a-f0-9]{64}\//);assert.ok(!disguisedText.includes('chunk.jpg'));
+    await call('release',{id:'disguised'});
+    const bin=await (await call('prepare',{id:'bin',source:`${origin}/binary`,headers:{}})).json();
+    const binRes=await fetch(bin.source);
+    assert.deepEqual([...new Uint8Array(await binRes.arrayBuffer())],[0,0,0,24,102,116,121,112,109,112,52,50,1,2,3,4]);
+    await call('release',{id:'bin'});
+    assert.deepEqual(headersFor([['Cookie','secret'],['Authorization','secret'],['X-Secret','secret'],['Origin','https://player.example'],['Referer','https://player.example/'],['X-Requested-With','XMLHttpRequest'],['Range','bytes=0-1']],origin,'https://cdn.example/'),[['Origin','https://player.example'],['Referer','https://player.example/'],['X-Requested-With','XMLHttpRequest'],['Range','bytes=0-1']]);
+    assert.deepEqual(headersFor([['X-Requested-With','custom-secret'],['Referer','https://player.example/']],origin,'https://cdn.example/'),[['Referer','https://player.example/']]);
     await assert.rejects(createTransport(policy)({url:'http://127.0.0.1/',headers:[]},new AbortController().signal),/blocked/);
   } finally {host.close();await new Promise(resolve=>fixture.close(resolve));await rm(root,{recursive:true,force:true});}
 });
@@ -49,14 +62,18 @@ test('TV adapter installs without Chrome and follows source-isolated redirect co
   const {cookieHeader}=await import(cookieRulesUrl);assert.equal(typeof cookieHeader,'function');
   const calls=[];global.location={protocol:'http:',hostname:'127.0.0.1',pathname:`/app/${'a'.repeat(64)}/index.html`};
   const listeners={};global.window={addEventListener(name,fn){listeners[name]=fn;}};global.document={addEventListener(){}};
-  global.fetch=async(url,init)=>{calls.push(JSON.parse(init.body));const first=calls.length===1;return new Response(JSON.stringify({url:calls.at(-1).url,status:first?302:200,headers:first?[['location','https://two.example/post'],['set-cookie','private=one; Path=/']]:[],body:[]}));};
+  global.fetch=async(url,init)=>{calls.push(JSON.parse(init.body));const first=calls.length%2===1;return new Response(JSON.stringify({url:calls.at(-1).url,status:first?302:200,headers:first?[['location','https://two.example/post'],['set-cookie','private=one; Path=/']]:[],body:[]}));};
   try {
     let source=await sourceModule('platform/tvHost.ts',{'../lib/providers/cookieRules':cookieRulesUrl});
     const decoded=Buffer.from(source.split(',')[1],'base64').toString().replace('import.meta.env.VITE_TV_HOST',"'webos'");
     const {installTvHost}=await import(`data:text/javascript;base64,${Buffer.from(decoded).toString('base64')}`);installTvHost();
     assert.equal(window.vegaPlatformHost.kind,'webos');
-    const result=await window.vegaPlatformHost.request({url:'https://one.example/',method:'GET',headers:[['authorization','secret'],['x-secret','secret']],credentials:'omit',redirect:'follow'},new AbortController().signal);
-    assert.equal(result.status,200);assert.equal(calls[1].headers.some(([k])=>/cookie|authorization|x-secret/.test(k)),false);assert.equal(result.cookieUpdates.length,1);
-    listeners.pagehide();
-  } finally {Object.assign(global,previous);}
+    const result=await window.vegaPlatformHost.request({url:'https://one.example/',method:'GET',headers:[['authorization','secret'],['x-secret','secret'],['origin','https://player.example'],['referer','https://one.example/'],['x-requested-with','XMLHttpRequest']],credentials:'omit',redirect:'follow'},new AbortController().signal);
+    assert.equal(result.status,200);
+    assert.deepEqual(calls[1].headers,[['origin','https://player.example'],['referer','https://one.example/'],['x-requested-with','XMLHttpRequest']]);
+    assert.equal(result.cookieUpdates.length,1);
+    const custom=await window.vegaPlatformHost.request({url:'https://one.example/',method:'GET',headers:[['x-requested-with','custom-secret'],['authorization','secret']],credentials:'omit',redirect:'follow'},new AbortController().signal);
+    assert.equal(custom.status,200);
+    assert.equal(calls.at(-1).headers.length,0);
+  } finally {listeners.pagehide?.();Object.assign(global,previous);}
 });

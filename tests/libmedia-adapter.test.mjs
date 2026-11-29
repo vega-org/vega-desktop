@@ -17,6 +17,7 @@ const shared=moduleUrl(`export class LibmediaEngine {
  async selectAudioTrack(id){this.calls.push(['audio',id]);}async selectSubtitleTrack(id){this.calls.push(['subtitle',id]);}
  async setSubtitleEnabled(value){this.calls.push(['subtitles',value]);}
  getSubtitleTracks(){return this.subtitleTracks;}
+ getDiagnostics(){return {};}
  async loadExternalSubtitle(sub){this.calls.push(['external',sub.source.name,sub.lang]);this.subtitleTracks=[{id:70,type:'subtitle',label:'English',language:sub.lang,selected:true}];return 70;}
  async destroy(){this.destroyed=true;}
 }`);
@@ -115,5 +116,54 @@ test('blocked audio reuses the desktop Play action and clears when the audio con
   await adapter.play();assert.deepEqual(engine.calls.slice(-2),['resume','play']);
   engine.events.onStateChange({audioNeedsUserGesture:false});
   assert.equal(adapter.state.isPaused,false);
+ }finally{adapter.destroy();}
+});
+
+test('adapter infers container format from source URL and overrides generic or mismatched hints',async()=>{
+ const adapter=new LibmediaPlayerAdapter(anchor());
+ try{
+  await adapter.load('https://example.invalid/stream/master.m3u8?token=1',{streamType:'mp4'});
+  assert.equal(LibmediaEngine.latest.source.format,'hls');
+  await adapter.load('https://example.invalid/video.mkv',{streamType:'direct'});
+  assert.equal(LibmediaEngine.latest.source.format,'mkv');
+  await adapter.load('https://example.invalid/stream',{streamType:'direct'});
+  assert.equal(LibmediaEngine.latest.source.format,undefined);
+ }finally{adapter.destroy();}
+});
+
+test('subtitle selection does not call setSubtitleEnabled twice and marks bitmap codecs',async()=>{
+ const adapter=new LibmediaPlayerAdapter(anchor());
+ try{
+  await adapter.load('https://example.invalid/movie.mkv');
+  const engine=LibmediaEngine.latest;
+  engine.events.onStateChange({
+   subtitleTracks:[
+    {id:10,type:'subtitle',label:'English PGS',language:'eng',codec:'94214',selected:false},
+    {id:11,type:'subtitle',label:'English SRT',language:'eng',codec:'94225',selected:false},
+   ],
+  });
+  assert.equal(adapter.state.subtitleTracks[0].isBitmapSub,true);
+  assert.equal(adapter.state.subtitleTracks[1].isBitmapSub,false);
+  engine.calls=[];
+  await adapter.selectTrack('sid',11);
+  assert.deepEqual(engine.calls,[['subtitle',11]]);
+ }finally{adapter.destroy();}
+});
+
+test('non-fatal track switch errors reject selectTrack without polluting state.error while fatal errors surface',async()=>{
+ const adapter=new LibmediaPlayerAdapter(anchor());
+ try{
+  await adapter.load('https://example.invalid/movie.mkv');
+  const engine=LibmediaEngine.latest;
+  engine.selectAudioTrack=async()=>{
+   const err={category:'UNKNOWN_ERROR',message:'Audio track 99 was not selected',recoverable:true,timestamp:Date.now()};
+   engine.events.onError(err);
+   engine.events.onStateChange({error:err});
+  };
+  await assert.rejects(adapter.selectTrack('aid',99),/Audio track 99 was not selected/);
+  assert.equal(adapter.state.error,null);
+  const fatal={category:'DECODER_FAILURE',message:'Video decoder crashed',recoverable:false,timestamp:Date.now()};
+  engine.events.onError(fatal);
+  assert.equal(adapter.state.error,'Video decoder crashed');
  }finally{adapter.destroy();}
 });

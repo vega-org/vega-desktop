@@ -1,9 +1,22 @@
 import type {MediaSourceDescriptor} from '@vega/libmedia-engine/core/media';
 import {isTorrentSource} from '@vega/libmedia-engine/torrent-source';
-import {assertBrowserHeaders, getPlatformHost, isTauriRuntime, PlatformAccessError, waitForPlatformHost, requirePublicDestinationChecks} from './host';
+import {assertBrowserHeaders, getPlatformHost, isTauriRuntime, PlatformAccessError, waitForPlatformHost, requirePublicDestinationChecks, type PlatformHost} from './host';
 import {proxyHost} from './proxyHost';
 
 const owners = new WeakMap<MediaSourceDescriptor, (id: string) => Promise<void>>();
+const EXTENSION_LIMIT_FALLBACK_RE = /live hls needs a streaming transport|exceeds the current \d+-resource limit|extension media rule capacity reached|too many nested hls playlists|variable, steering and low-latency hls are not supported|more complex regex than allowed/i;
+
+function requiresLegacyCrossOriginOriginWorkaround(host: PlatformHost, source: MediaSourceDescriptor): boolean {
+  if (typeof source.source !== 'string' || host.kind !== 'browser-extension' || host.capabilities.crossOriginMediaOrigin || import.meta.env?.VITE_TV_HOST || !/^https:/i.test(source.source)) {
+    return false;
+  }
+  const hls = /hls|m3u8|mpegurl/i.test(source.format || '') || /\.m3u8(?:[?#]|$)/i.test(source.source);
+  if (!hls) return false;
+  const headerKeys = Object.keys(source.headers || {});
+  const hasOrigin = headerKeys.some(key => key.toLowerCase() === 'origin');
+  const hasCookie = headerKeys.some(key => key.toLowerCase() === 'cookie');
+  return hasOrigin && !hasCookie;
+}
 
 export async function releaseMediaSource(source?: MediaSourceDescriptor): Promise<void> {
   if (!source) return;
@@ -27,6 +40,13 @@ export async function prepareMediaSource(source: MediaSourceDescriptor): Promise
   const host = getPlatformHost();
   if (host?.capabilities.mediaDelivery && host.prepareMediaSource) {
     requirePublicDestinationChecks(host);
+    if (requiresLegacyCrossOriginOriginWorkaround(host, source) && proxyHost.prepareMediaSource) {
+      try {
+        return await proxyHost.prepareMediaSource({...source, headers: {...source.headers}});
+      } catch {
+        // Fall through to extension host if the hosted proxy is unavailable (e.g., local dev).
+      }
+    }
     try {
       const delivered = await host.prepareMediaSource({...source, headers: {...source.headers}});
       if (host.releaseMediaSource) owners.set(delivered, host.releaseMediaSource.bind(host));
@@ -35,11 +55,17 @@ export async function prepareMediaSource(source: MediaSourceDescriptor): Promise
       if (
         host.kind === 'browser-extension' &&
         !import.meta.env?.VITE_TV_HOST &&
+        /^https:/i.test(source.source) &&
         error instanceof Error &&
-        /live hls needs a streaming transport/i.test(error.message) &&
+        EXTENSION_LIMIT_FALLBACK_RE.test(error.message) &&
         proxyHost.prepareMediaSource
       ) {
-        return proxyHost.prepareMediaSource({...source, headers: {...source.headers}});
+        try {
+          return await proxyHost.prepareMediaSource({...source, headers: {...source.headers}});
+        } catch (proxyError) {
+          if (proxyError instanceof Error && /proxy is unavailable/i.test(proxyError.message)) throw error;
+          throw proxyError;
+        }
       }
       throw error;
     }

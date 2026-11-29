@@ -168,3 +168,129 @@ test('HLS delivery resolves child URLs against the final playlist URL and protec
   const tampered = new URL(keyUrl); tampered.searchParams.set('token', tampered.searchParams.get('token') + 'x');
   assert.equal((await handleProxy(media(tampered), environment)).status, 401);
 });
+
+test('large HLS playlist deduplicates DNS lookups per hostname and enforces child checks', async () => {
+  const environment = env(), owner = await session(environment);
+  let dnsLookups = 0;
+  const segments = Array.from({length: 120}, (_, i) => `seg-${i}.ts`).join('\n');
+  globalThis.fetch = async url => {
+    const value = String(url);
+    if (value.startsWith('https://cloudflare-dns.com/')) {dnsLookups++; return dns(url);}
+    return new Response(`#EXTM3U\n#EXT-X-TARGETDURATION:6\n${segments}\n#EXT-X-ENDLIST`, {
+      headers: {'Content-Type': 'application/vnd.apple.mpegurl'},
+    });
+  };
+  const prepared = await handleProxy(request('prepare', {url: 'https://cdn.example/master/index.m3u8'}, owner), environment);
+  const {url} = await prepared.json();
+  dnsLookups = 0;
+  const media = new Request(new URL(url, origin), {headers: {Cookie: owner, 'CF-Connecting-IP': '203.0.113.9'}});
+  const response = await handleProxy(media, environment);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  assert.equal(text.match(/\/api\/proxy\/media\?token=/g)?.length, 120);
+  assert.equal(dnsLookups, 2);
+});
+
+test('disguised nested and text/plain HLS playlists are sniffed and rewritten while binary video streams pass through', async () => {
+  const environment = env(), owner = await session(environment);
+  globalThis.fetch = async url => {
+    const lookup = dns(url); if (lookup) return lookup;
+    const value = String(url);
+    if (value.endsWith('/master.css')) {
+      return new Response('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME="En",URI="/subs/en.txt"\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n/variant/video.png', {
+        headers: {'Content-Type': 'text/plain'},
+      });
+    }
+    if (value.endsWith('/variant/video.png')) {
+      return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:6\n/chunks/001.jpg\n#EXT-X-ENDLIST', {
+        headers: {'Content-Type': 'application/octet-stream'},
+      });
+    }
+    if (value.endsWith('/subs/en.txt')) {
+      return new Response('#EXTM3U\n/subs/001.vtt\n#EXT-X-ENDLIST', {headers: {'Content-Type': 'text/plain'}});
+    }
+    if (value.endsWith('/video.bin')) {
+      return new Response(new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]), {
+        headers: {'Content-Type': 'application/octet-stream'},
+      });
+    }
+    return new Response('segment-ok');
+  };
+  const req = value => new Request(new URL(value, origin), {headers: {Cookie: owner, 'CF-Connecting-IP': '203.0.113.9'}});
+  const prepMaster = await (await handleProxy(request('prepare', {url: 'https://cdn.example/master.css'}, owner), environment)).json();
+  const masterRes = await handleProxy(req(prepMaster.url), environment);
+  assert.equal(masterRes.status, 200);
+  assert.equal(masterRes.headers.get('content-type'), 'application/vnd.apple.mpegurl');
+  const masterBody = await masterRes.text();
+  const subUrl = /URI="([^"]+)"/.exec(masterBody)[1];
+  const variantUrl = masterBody.trim().split('\n').at(-1);
+  const variantBody = await (await handleProxy(req(variantUrl), environment)).text();
+  assert.ok(variantBody.includes('/api/proxy/media?token='));
+  assert.ok(!variantBody.includes('https://cdn.example'));
+  const subBody = await (await handleProxy(req(subUrl), environment)).text();
+  assert.ok(subBody.includes('/api/proxy/media?token='));
+  assert.ok(!subBody.includes('https://cdn.example'));
+  const prepBin = await (await handleProxy(request('prepare', {url: 'https://cdn.example/video.bin'}, owner), environment)).json();
+  const binRes = await handleProxy(req(prepBin.url), environment);
+  assert.equal(binRes.status, 200);
+  assert.deepEqual([...new Uint8Array(await binRes.arrayBuffer())], [0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+});
+
+test('cross-origin HLS segments preserve explicit Origin and Referer while stripping Authorization', async () => {
+  const environment = env(), owner = await session(environment);
+  globalThis.fetch = async (url, options) => {
+    const lookup = dns(url); if (lookup) return lookup;
+    const target = String(url);
+    if (target === 'https://hls.provider.example/master.m3u8') {
+      assert.equal(options.headers.get('origin'), 'https://player.example');
+      assert.equal(options.headers.get('referer'), 'https://player.example/embed');
+      assert.equal(options.headers.get('authorization'), 'secret');
+      return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n720/playlist.m3u8\n', {
+        headers: {'Content-Type': 'application/vnd.apple.mpegurl'},
+      });
+    }
+    if (target === 'https://hls.provider.example/720/playlist.m3u8') {
+      return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:6\n//cdn.other.example/seg/000.jpg\n#EXT-X-ENDLIST', {
+        headers: {'Content-Type': 'application/vnd.apple.mpegurl'},
+      });
+    }
+    assert.equal(target, 'https://cdn.other.example/seg/000.jpg');
+    assert.equal(options.headers.get('origin'), 'https://player.example');
+    assert.equal(options.headers.get('referer'), 'https://player.example/embed');
+    assert.equal(options.headers.get('authorization'), null);
+    return new Response('segment-bytes', {status: 200});
+  };
+  const req = value => new Request(new URL(value, origin), {headers: {Cookie: owner, 'CF-Connecting-IP': '203.0.113.9'}});
+  const prepared = await (await handleProxy(request('prepare', {
+    url: 'https://hls.provider.example/master.m3u8',
+    format: 'hls',
+    headers: [['Origin', 'https://player.example'], ['Referer', 'https://player.example/embed'], ['Authorization', 'secret']],
+  }, owner), environment)).json();
+  const master = await (await handleProxy(req(prepared.url), environment)).text();
+  const variantUrl = master.trim().split('\n').at(-1);
+  const variant = await (await handleProxy(req(variantUrl), environment)).text();
+  const segmentUrl = variant.trim().split('\n').filter(line => line && !line.startsWith('#'))[0];
+  const segRes = await handleProxy(req(segmentUrl), environment);
+  assert.equal(segRes.status, 200);
+  assert.equal(await segRes.text(), 'segment-bytes');
+});
+
+test('cross-origin redirects forward XMLHttpRequest X-Requested-With while stripping custom values and Authorization', async () => {
+  const environment = env(), owner = await session(environment);
+  const seen = [];
+  globalThis.fetch = async (url, options) => {
+    const lookup = dns(url); if (lookup) return lookup;
+    seen.push({url: String(url), headers: new Headers(options.headers)});
+    if (seen.length % 2 === 1) return new Response(null, {status: 301, headers: {Location: 'https://mirror.example/ajax'}});
+    return new Response('ok');
+  };
+  const valid = await handleProxy(request('request', input('https://old.example/ajax', [['X-Requested-With', 'XMLHttpRequest'], ['Authorization', 'secret']]), owner), environment);
+  assert.equal(valid.status, 200);
+  assert.equal(seen[1].headers.get('x-requested-with'), 'XMLHttpRequest');
+  assert.equal(seen[1].headers.get('authorization'), null);
+
+  const custom = await handleProxy(request('request', input('https://old.example/ajax', [['X-Requested-With', 'custom-secret'], ['Authorization', 'secret']]), owner), environment);
+  assert.equal(custom.status, 200);
+  assert.equal(seen[3].headers.get('x-requested-with'), null);
+  assert.equal(seen[3].headers.get('authorization'), null);
+});

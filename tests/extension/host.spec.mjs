@@ -37,6 +37,39 @@ test('extension activates automatically only on Vega/local pages and delivers pr
     if (request.url === '/live.m3u8') {response.end('#EXTM3U\n#EXTINF:5,\nsegment0.ts\n'); return;}
     if (request.url === '/redirect-movie') {response.writeHead(302, {Location: '/secured/movie.mp4', 'Set-Cookie': 'stream-auth=granted; Path=/secured'}).end(); return;}
     if (request.url === '/redirect-master.m3u8') {response.writeHead(302, {Location: '/secured/master.m3u8', 'Set-Cookie': 'stream-auth=granted; Path=/secured'}).end(); return;}
+    if (request.url === '/cross-master.m3u8') {
+      if (request.headers.origin !== 'https://player.example' || request.headers.referer !== 'https://player.example/embed' || request.headers.cookie) {
+        response.writeHead(403).end('cross headers required'); return;
+      }
+      response.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      response.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\ncross-vod.m3u8\n');
+      return;
+    }
+    if (request.url === '/cross-vod.m3u8') {
+      if (request.headers.origin !== 'https://player.example' || request.headers.referer !== 'https://player.example/embed' || request.headers.cookie) {
+        response.writeHead(403).end('cross headers required'); return;
+      }
+      const crossOrigin = `http://localhost:${server.address().port}/cross-seg/`;
+      const bytes = readFileSync(path.join(directory, 'vod.m3u8'), 'utf8')
+        .replace('URI="key.bin"', `URI="${crossOrigin}key.bin"`)
+        .replace(/^(segment\d+\.ts)$/gm, `${crossOrigin}$1`);
+      response.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      response.end(bytes);
+      return;
+    }
+    if (request.url.startsWith('/cross-seg/')) {
+      if (request.headers.origin !== 'https://player.example' || request.headers.referer !== 'https://player.example/embed' || request.headers.cookie) {
+        response.writeHead(403).end('cross segment headers required'); return;
+      }
+      const segName = request.url.slice('/cross-seg/'.length).split('?')[0];
+      if (!/^(?:segment\d+\.ts|key\.bin)$/.test(segName)) {response.writeHead(404).end(); return;}
+      const bytes = readFileSync(path.join(directory, segName));
+      response.setHeader('Content-Type', segName.endsWith('.ts') ? 'video/mp2t' : 'application/octet-stream');
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range || '');
+      if (range) {const start = Number(range[1]), end = range[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1; response.writeHead(206, {'Content-Range': `bytes ${start}-${end}/${bytes.length}`, 'Accept-Ranges': 'bytes'}).end(bytes.subarray(start, end + 1));}
+      else response.end(bytes);
+      return;
+    }
     if (request.url.startsWith('/secured/') && !request.headers.cookie?.includes('stream-auth=granted')) {response.writeHead(401).end('Missing media redirect cookie'); return;}
     if (!request.headers.referer?.includes('source.example') || !request.headers.cookie?.includes('media=secret')) {response.writeHead(403).end('headers required'); return;}
     const name = request.url.replace(/^\/(?:secured\/)?/, '').split('?')[0];
@@ -147,6 +180,19 @@ test('extension activates automatically only on Vega/local pages and delivers pr
       await page.evaluate(() => window.adapter.destroy());
       await expect.poll(() => worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length)).toBe(0);
     }
+    await page.evaluate(async url => {
+      const {LibmediaPlayerAdapter} = await import('/src/lib/player/LibmediaPlayerAdapter.ts');
+      const anchor = document.createElement('video'); document.body.append(anchor);
+      window.adapter = new LibmediaPlayerAdapter(anchor);
+      await window.adapter.load(url, {streamType: 'hls', headers: {Origin: 'https://player.example', Referer: 'https://player.example/embed'}});
+    }, `${remote}/cross-master.m3u8`);
+    await expect.poll(() => page.evaluate(() => window.adapter.state.currentTime)).toBeGreaterThan(1);
+    await page.evaluate(() => window.adapter.seek(3));
+    await expect.poll(() => page.evaluate(() => window.adapter.state.currentTime)).toBeGreaterThanOrEqual(3);
+    expect(await page.evaluate(() => window.adapter.state.error)).toBeNull();
+    expect(requests.some(request => request.url === '/cross-seg/segment0.ts' && request.headers.origin === 'https://player.example' && request.headers.referer === 'https://player.example/embed' && request.headers.cookie === undefined)).toBe(true);
+    await page.evaluate(() => window.adapter.destroy());
+    await expect.poll(() => worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length)).toBe(0);
     const live = await page.evaluate(async url => {
       try {await window.vegaPlatformHost.prepareMediaSource({id: 'live', source: url, format: 'hls'});} catch (error) {return error.message;}
     }, `${remote}/live.m3u8`);

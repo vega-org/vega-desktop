@@ -9,6 +9,7 @@ export interface ProviderVerificationResult {url: string; userAgent: string; coo
 export interface HostCapabilities {
   /** URL/DNS destination checks on requests, redirects and prepared resources. */
   publicDestinationChecks?: boolean;
+  crossOriginMediaOrigin?: boolean;
   restrictedHeaders: boolean;
   isolatedCookies: boolean;
   manualRedirects: boolean;
@@ -91,6 +92,7 @@ export function getPlatformHost(): PlatformHost | undefined {
   if (host.version !== 1 || !host.capabilities || !['browser-extension', 'webos', 'amazon-vega'].includes(host.kind) ||
       ['restrictedHeaders', 'isolatedCookies', 'manualRedirects', 'mediaDelivery'].some(key => typeof host.capabilities[key as keyof HostCapabilities] !== 'boolean') ||
       (host.capabilities.publicDestinationChecks !== undefined && typeof host.capabilities.publicDestinationChecks !== 'boolean') ||
+      (host.capabilities.crossOriginMediaOrigin !== undefined && typeof host.capabilities.crossOriginMediaOrigin !== 'boolean') ||
       (host.request !== undefined && typeof host.request !== 'function') ||
       (host.verifyProvider !== undefined && typeof host.verifyProvider !== 'function') ||
       (host.releaseMediaSource !== undefined && typeof host.releaseMediaSource !== 'function') ||

@@ -160,7 +160,10 @@ export async function providerFetch(
     if (hop === 10) throw new Error('Too many provider redirects');
     const next = publicHttpUrl(new URL(location,currentUrl).href).href;
     if (new URL(next).origin !== new URL(currentUrl).origin) for (const key of Object.keys(plainHeaders)) {
-      if (!['accept','accept-language','user-agent','referer','range'].includes(key.toLowerCase())) delete plainHeaders[key];
+      const lower = key.toLowerCase();
+      const keep = ['accept','accept-language','user-agent','origin','referer','range'].includes(lower) ||
+        (lower === 'x-requested-with' && plainHeaders[key].toLowerCase() === 'xmlhttprequest');
+      if (!keep) delete plainHeaders[key];
     }
     for (const key of Object.keys(plainHeaders)) if (key.toLowerCase() === 'cookie') delete plainHeaders[key];
     const nextCookies = buildRequestCookieHeader(author,next);

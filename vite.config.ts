@@ -26,6 +26,9 @@ export default defineConfig(({ mode }) => {
   const tizen = mode === 'tizen';
   const tvHost = mode === 'webos' || legacyWebos ? 'webos' : mode === 'amazon-vega' || tizen ? mode : '';
   const webBuild = mode === "web" || !!tvHost;
+  // The hosted website is the only target that gets web analytics; packaged
+  // desktop, mobile and TV apps must not load it.
+  const website = mode === "web";
   const desktopEnv = loadEnv(mode, process.cwd(), "");
   const tmdbApiKey =
     desktopEnv.TMDB_API_KEY ||
@@ -42,7 +45,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: tvHost ? './' : '/',
-    plugins: [react(), tailwindcss(), libmediaChunkPlugin(), ...(legacyWebos ? [legacyWebosPlugin()] : (tvHost==='webos' || tizen) ? [legacyWebosPlugin({chrome:tizen ? 108 : 94,lowerSandbox:false})] : []), {
+    plugins: [react(), tailwindcss(), libmediaChunkPlugin(), ...(legacyWebos ? [legacyWebosPlugin()] : (tvHost==='webos' || tizen) ? [legacyWebosPlugin({chrome:tizen ? 108 : 94,lowerSandbox:false})] : []), ...(website ? [{
+      name: 'simple-analytics', apply:'build',
+      transformIndexHtml: {order:'pre', handler() {
+        return [{tag:'script', attrs:{async:'', src:'https://scripts.simpleanalyticscdn.com/latest.js'}, injectTo:'head'}];
+      }},
+    }] : []), {
       name:'production-script-policy', apply:'build',
       transformIndexHtml: {order:'post', handler(html) {
         const hashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
@@ -53,7 +61,8 @@ export default defineConfig(({ mode }) => {
         // predates wasm-unsafe-eval and requires unsafe-eval to compile WASM.
         // Browser, desktop and Amazon builds retain the WASM-only permission.
         const wasmPermission = tvHost === 'webos' ? "'unsafe-eval'" : "'wasm-unsafe-eval'";
-        const policy = ["default-src 'self'", `script-src 'self' ${wasmPermission} blob: ${hashes.join(' ')}`,
+        const analyticsSource = website ? ' https://scripts.simpleanalyticscdn.com' : '';
+        const policy = ["default-src 'self'", `script-src 'self' ${wasmPermission} blob:${analyticsSource} ${hashes.join(' ')}`,
           "style-src 'self' 'unsafe-inline'", "connect-src 'self' https: http: wss: blob: data: ipc: asset: tauri:",
           "img-src 'self' https: http: data: blob: asset:", "media-src 'self' https: http: blob: data: asset:",
           "font-src 'self' data:", "worker-src 'self' blob:", "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'"].join('; ');

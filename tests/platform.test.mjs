@@ -86,6 +86,88 @@ test('browser extension falls back to hosted proxy media delivery for live HLS s
   assert.deepEqual(paths, ['/api/proxy/session', '/api/proxy/prepare']);
 });
 
+test('browser extension falls back to hosted proxy on resource or DNR rule limits, but not destination blocks or missing permissions', async () => {
+  window.__vegaBrowserBridge = true;
+  const fallbackMessages = [
+    'This media source exceeds the current 700-resource limit.',
+    'Extension media rule capacity reached.',
+    'Too many nested HLS playlists.',
+    'Variable, steering and low-latency HLS are not supported by this extension yet.',
+    'Rule with id 1 specified a more complex regex than allowed as part of the "regexFilter" key.',
+  ];
+  for (const message of fallbackMessages) {
+    window.vegaPlatformHost = {
+      version: 1,
+      kind: 'browser-extension',
+      capabilities: {...capabilities, mediaDelivery: true},
+      prepareMediaSource: async () => {throw new Error(message);},
+    };
+    globalThis.fetch = async (path) => path.endsWith('/session')
+      ? Response.json({ok: true})
+      : Response.json({url: '/api/proxy/media?token=fallback-ok'});
+    const prepared = await prepareMediaSource({id: 'm1', source: 'https://cdn.example/master.m3u8', format: 'hls'});
+    assert.equal(prepared.source, '/api/proxy/media?token=fallback-ok');
+  }
+  window.vegaPlatformHost = {
+    version: 1,
+    kind: 'browser-extension',
+    capabilities: {...capabilities, mediaDelivery: true},
+    prepareMediaSource: async () => {throw new Error('Provider DNS destination is blocked or unavailable.');},
+  };
+  await assert.rejects(prepareMediaSource({id: 'm2', source: 'https://blocked.example/video.mp4'}), /blocked/);
+});
+
+test('legacy extension without crossOriginMediaOrigin routes cookieless Origin HLS via proxy with extension fallback; modern extension runs directly', async () => {
+  window.__vegaBrowserBridge = true;
+  let extCalls = 0;
+  let proxyCalls = 0;
+  window.vegaPlatformHost = {
+    version: 1,
+    kind: 'browser-extension',
+    capabilities: {...capabilities, mediaDelivery: true},
+    prepareMediaSource: async input => {
+      extCalls++;
+      return {...input, source: 'blob:ext-prepared', headers: undefined};
+    },
+  };
+  globalThis.fetch = async path => {
+    proxyCalls++;
+    if (String(path).endsWith('/session')) return Response.json({ok: true});
+    return Response.json({url: '/api/proxy/media?token=origin-hls'});
+  };
+  const hlsWithOrigin = {
+    id: 'kaa-1',
+    source: 'https://hls.example/master.m3u8',
+    format: 'hls',
+    headers: {Origin: 'https://player.example', Referer: 'https://player.example/'},
+  };
+  const proxied = await prepareMediaSource(hlsWithOrigin);
+  assert.equal(proxied.source, '/api/proxy/media?token=origin-hls');
+  assert.equal(extCalls, 0);
+  assert.equal(proxyCalls, 2);
+
+  globalThis.fetch = async () => new Response('offline', {status: 503, headers: {'content-type': 'text/html'}});
+  const fellThrough = await prepareMediaSource(hlsWithOrigin);
+  assert.equal(fellThrough.source, 'blob:ext-prepared');
+  assert.equal(extCalls, 1);
+
+  extCalls = 0;
+  proxyCalls = 0;
+  window.vegaPlatformHost = {
+    version: 1,
+    kind: 'browser-extension',
+    capabilities: {...capabilities, mediaDelivery: true, crossOriginMediaOrigin: true},
+    prepareMediaSource: async input => {
+      extCalls++;
+      return {...input, source: 'blob:modern-ext', headers: undefined};
+    },
+  };
+  const modern = await prepareMediaSource(hlsWithOrigin);
+  assert.equal(modern.source, 'blob:modern-ext');
+  assert.equal(extCalls, 1);
+  assert.equal(proxyCalls, 0);
+});
+
 test('a WAF challenge produces an actionable proxy verification error', async () => {
   localStorage.setItem('vega_web_proxy_enabled', 'true');
   globalThis.fetch = async () => new Response('<html>Challenge</html>', {status: 403, headers: {'cf-mitigated': 'challenge', 'content-type': 'text/html'}});

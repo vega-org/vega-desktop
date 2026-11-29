@@ -6,8 +6,37 @@ const token = () => crypto.randomBytes(32).toString('hex');
 const fail = message => {throw new Error(message);};
 const allowedHeaders = /^(accept|accept-language|user-agent|referer|origin|range|sec-ch-ua(?:-mobile|-platform)?)$/i;
 function headersFor(headers, original, target) {
-  return headers.filter(([name]) => !/^(host|connection|content-length|transfer-encoding|upgrade|proxy-.*|accept-encoding)$/i.test(name) &&
-    (new URL(original).origin === new URL(target).origin || allowedHeaders.test(name)));
+  const sameOrigin = new URL(original).origin === new URL(target).origin;
+  return headers.filter(([name, value]) => {
+    if (/^(host|connection|content-length|transfer-encoding|upgrade|proxy-.*|accept-encoding)$/i.test(name)) return false;
+    if (sameOrigin) return true;
+    return allowedHeaders.test(name) || (name.toLowerCase() === 'x-requested-with' && String(value || '').toLowerCase() === 'xmlhttprequest');
+  });
+}
+function peekPrefix(stream, limit = 64) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const cleanup = () => {
+      stream.removeListener('data', onData);
+      stream.removeListener('end', onEnd);
+      stream.removeListener('error', onError);
+    };
+    const onData = chunk => {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size >= limit) {
+        stream.pause();
+        cleanup();
+        resolve({initial: Buffer.concat(chunks), ended: false});
+      }
+    };
+    const onEnd = () => {cleanup(); resolve({initial: Buffer.concat(chunks), ended: true});};
+    const onError = error => {cleanup(); reject(error);};
+    stream.on('data', onData);
+    stream.on('end', onEnd);
+    stream.on('error', onError);
+  });
 }
 function collect(stream, limit = MAX) {
   return new Promise((resolve, reject) => {
@@ -84,23 +113,41 @@ async function startHost({root, port = 32177, policy, open:providedOpen} = {}) {
           const next = new URL(response.headers.location, target).href;
           currentHeaders = headersFor(currentHeaders, target, next); target = next; response.destroy();
         }
-        const mime = response.headers['content-type'] || '';
-        const playlist = /mpegurl/i.test(mime) || /\.m3u8(?:$|\?)/i.test(target);
-        if (playlist && req.method !== 'HEAD' && response.statusCode === 200) {
-          const text = (await collect(response, 512_000)).toString('utf8');
-          if (!text.trimStart().startsWith('#EXTM3U') || /\{\$|#EXT-X-(?:CONTENT-STEERING|DEFINE|PART:|PRELOAD-HINT:)/.test(text)) fail('Unsupported HLS playlist');
+        const rewriteHls = text => {
+          const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+          if (!trimmed.startsWith('#EXTM3U') || /\{\$|#EXT-X-(?:CONTENT-STEERING|DEFINE|PART:|PRELOAD-HINT:)/.test(trimmed)) fail('Unsupported HLS playlist');
           const resource = value => {
             const destination = policy.publicHttpUrl(new URL(value, target).href).href;
             let id = lease.keys.get(destination);
-            if (!id) {if (lease.urls.size >= 2000) fail('Too many playback resources'); id = token(); lease.keys.set(destination, id); lease.urls.set(id, destination);}
+            if (!id) {if (lease.urls.size >= 10_000) fail('Too many playback resources'); id = token(); lease.keys.set(destination, id); lease.urls.set(id, destination);}
             return `${base}/media/${secret}/${id}`;
           };
-          const rewritten = text.split(/\r?\n/).map(line => {
+          const rewritten = trimmed.split(/\r?\n/).map(line => {
             if (/KEYFORMAT="(?!identity")/.test(line)) fail('DRM playback is not supported');
             if (!line.trim()) return line;
             return line.startsWith('#') ? line.replace(/URI="([^"]+)"/g, (_, value) => `URI="${resource(value)}"`) : resource(line.trim());
           }).join('\n');
-          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl'); res.end(rewritten); return;
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl'); res.end(rewritten);
+        };
+        const mime = response.headers['content-type'] || '';
+        const playlist = /mpegurl/i.test(mime) || /\.m3u8(?:$|\?)/i.test(target);
+        if (playlist && req.method !== 'HEAD' && response.statusCode === 200) {
+          rewriteHls((await collect(response, 4 * 1024 * 1024)).toString('utf8')); return;
+        }
+        if (req.method !== 'HEAD' && response.statusCode === 200) {
+          const {initial, ended} = await peekPrefix(response, 64);
+          const head = initial.subarray(0, Math.min(initial.length, 256)).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+          if (head.startsWith('#EXTM3U')) {
+            if (initial.length > 4 * 1024 * 1024) {response.destroy(); fail('Response exceeds TV host limit');}
+            const rest = ended ? Buffer.alloc(0) : await collect(response, 4 * 1024 * 1024 - initial.length);
+            if (initial.length + rest.length > 4 * 1024 * 1024) fail('Response exceeds TV host limit');
+            rewriteHls(Buffer.concat([initial, rest]).toString('utf8')); return;
+          }
+          res.statusCode = response.statusCode;
+          for (const name of ['content-type','content-length','content-range','accept-ranges']) if (response.headers[name]) res.setHeader(name,response.headers[name]);
+          if (initial.length) res.write(initial);
+          if (ended) {res.end(); return;}
+          response.on('error', error => res.destroy(error)); response.pipe(res); response.resume(); return;
         }
         res.statusCode = response.statusCode;
         for (const name of ['content-type','content-length','content-range','accept-ranges']) if (response.headers[name]) res.setHeader(name,response.headers[name]);

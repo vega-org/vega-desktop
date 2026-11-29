@@ -1,11 +1,11 @@
 use axum::{
-    body::{to_bytes, Body},
+    body::{to_bytes, Body, Bytes},
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Router,
 };
-use futures_util::StreamExt;
+use futures_util::{stream, StreamExt};
 use rand::RngCore;
 use serde_json::{json, Value};
 use std::{
@@ -23,7 +23,10 @@ use url::Url;
 // Identical destination policy to Desktop; no permissive TV-only copy.
 #[path = "../../../src-tauri/src/public_network.rs"]
 mod public_network;
+#[path = "../../../src-tauri/src/hls_playlist.rs"]
+mod hls_playlist;
 const MAX: usize = 8 * 1024 * 1024;
+const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
 type Headers = Vec<(String, String)>;
 type Result<T> = std::result::Result<T, String>;
 fn secret() -> String {
@@ -56,7 +59,7 @@ static RUNNING: OnceLock<Mutex<Option<Running>>> = OnceLock::new();
 fn clean_headers(headers: &Headers, same_origin: bool) -> Headers {
     headers
         .iter()
-        .filter(|(key, _)| {
+        .filter(|(key, value)| {
             let k = key.to_ascii_lowercase();
             ![
                 "host",
@@ -80,7 +83,8 @@ fn clean_headers(headers: &Headers, same_origin: bool) -> Headers {
                         "sec-ch-ua-mobile",
                         "sec-ch-ua-platform",
                     ]
-                    .contains(&k.as_str()))
+                    .contains(&k.as_str())
+                    || (k == "x-requested-with" && value.eq_ignore_ascii_case("xmlhttprequest")))
         })
         .cloned()
         .collect()
@@ -156,6 +160,77 @@ fn response(body: impl Into<Body>, content_type: &str) -> Response {
 }
 fn same_origin(a: &str, b: &str) -> bool {
     Url::parse(a).ok().map(|u| u.origin()) == Url::parse(b).ok().map(|u| u.origin())
+}
+fn rewrite_hls_playlist(
+    host: &Host,
+    secret: &str,
+    lease: &mut Lease,
+    target: &str,
+    raw_text: &str,
+) -> Result<Response> {
+    let text = raw_text.trim_start_matches('\u{feff}').trim_start();
+    if !text.starts_with("#EXTM3U")
+        || [
+            "{$",
+            "#EXT-X-CONTENT-STEERING",
+            "#EXT-X-DEFINE",
+            "#EXT-X-PART:",
+            "#EXT-X-PRELOAD-HINT:",
+        ]
+        .iter()
+        .any(|s| text.contains(s))
+    {
+        return Err("Unsupported HLS playlist".into());
+    }
+    let uri = regex::Regex::new("URI=\"([^\"]+)\"").unwrap();
+    let mut resource = |value: &str| -> Result<String> {
+        let destination = Url::parse(target)
+            .unwrap()
+            .join(value)
+            .map_err(|e| e.to_string())?
+            .to_string();
+        public_network::validate_url(&destination)?;
+        let key = if let Some((key, _)) = lease.urls.iter().find(|(_, url)| **url == destination) {
+            key.clone()
+        } else {
+            if lease.urls.len() >= 10_000 {
+                return Err("Too many media resources".into());
+            }
+            let id = secret_key();
+            lease.urls.insert(id.clone(), destination);
+            id
+        };
+        Ok(format!("{}/media/{secret}/{key}", host.base))
+    };
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.contains("KEYFORMAT=\"") && !line.contains("KEYFORMAT=\"identity\"") {
+            return Err("DRM playback is unsupported".into());
+        }
+        if line.starts_with('#') {
+            let mut result = String::new();
+            let mut end = 0;
+            for capture in uri.captures_iter(line) {
+                let whole = capture.get(0).unwrap();
+                result.push_str(&line[end..whole.start()]);
+                result.push_str(&format!("URI=\"{}\"", resource(&capture[1])?));
+                end = whole.end();
+            }
+            result.push_str(&line[end..]);
+            lines.push(result);
+        } else if line.trim().is_empty() {
+            lines.push(line.into());
+        } else {
+            lines.push(resource(line.trim())?);
+        }
+    }
+    // Merge URLs from parallel playlist requests instead of overwriting their leases.
+    if let Some(current) = host.leases.lock().unwrap().get_mut(secret) {
+        current.urls.extend(std::mem::take(&mut lease.urls));
+    } else {
+        return Err("Playback lease was released".into());
+    }
+    Ok(response(lines.join("\n"), "application/vnd.apple.mpegurl"))
 }
 async fn handle(State(host): State<Arc<Host>>, request: Request) -> Response {
     let result = dispatch(host, request).await;
@@ -276,72 +351,9 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response> {
             && (mime.to_lowercase().contains("mpegurl")
                 || Url::parse(&target).unwrap().path().ends_with(".m3u8"))
         {
-            let text =
-                String::from_utf8(bounded(remote, 512_000).await?).map_err(|e| e.to_string())?;
-            if !text.trim_start().starts_with("#EXTM3U")
-                || [
-                    "{$",
-                    "#EXT-X-CONTENT-STEERING",
-                    "#EXT-X-DEFINE",
-                    "#EXT-X-PART:",
-                    "#EXT-X-PRELOAD-HINT:",
-                ]
-                .iter()
-                .any(|s| text.contains(s))
-            {
-                return Err("Unsupported HLS playlist".into());
-            }
-            let uri = regex::Regex::new("URI=\"([^\"]+)\"").unwrap();
-            let mut resource = |value: &str| -> Result<String> {
-                let destination = Url::parse(&target)
-                    .unwrap()
-                    .join(value)
-                    .map_err(|e| e.to_string())?
-                    .to_string();
-                public_network::validate_url(&destination)?;
-                let key = if let Some((key, _)) =
-                    lease.urls.iter().find(|(_, url)| **url == destination)
-                {
-                    key.clone()
-                } else {
-                    if lease.urls.len() >= 2000 {
-                        return Err("Too many media resources".into());
-                    }
-                    let id = secret_key();
-                    lease.urls.insert(id.clone(), destination);
-                    id
-                };
-                Ok(format!("{}/media/{secret}/{key}", host.base))
-            };
-            let mut lines = Vec::new();
-            for line in text.lines() {
-                if line.contains("KEYFORMAT=\"") && !line.contains("KEYFORMAT=\"identity\"") {
-                    return Err("DRM playback is unsupported".into());
-                }
-                if line.starts_with('#') {
-                    let mut result = String::new();
-                    let mut end = 0;
-                    for capture in uri.captures_iter(line) {
-                        let whole = capture.get(0).unwrap();
-                        result.push_str(&line[end..whole.start()]);
-                        result.push_str(&format!("URI=\"{}\"", resource(&capture[1])?));
-                        end = whole.end();
-                    }
-                    result.push_str(&line[end..]);
-                    lines.push(result);
-                } else if line.trim().is_empty() {
-                    lines.push(line.into());
-                } else {
-                    lines.push(resource(line.trim())?);
-                }
-            }
-            // Merge URLs from parallel playlist requests instead of overwriting their leases.
-            if let Some(current) = host.leases.lock().unwrap().get_mut(secret) {
-                current.urls.extend(lease.urls);
-            } else {
-                return Err("Playback lease was released".into());
-            }
-            return Ok(response(lines.join("\n"), "application/vnd.apple.mpegurl"));
+            let raw_text = String::from_utf8(bounded(remote, MAX_PLAYLIST_BYTES).await?)
+                .map_err(|e| e.to_string())?;
+            return rewrite_hls_playlist(&host, secret, &mut lease, &target, &raw_text);
         }
         let status = remote.status();
         let mut output = HeaderMap::new();
@@ -354,6 +366,46 @@ async fn dispatch(host: Arc<Host>, request: Request) -> Result<Response> {
             if let Some(value) = remote.headers().get(name) {
                 output.insert(name, value.clone());
             }
+        }
+        if request.method() != "HEAD" && status == 200 {
+            let mut upstream = remote.bytes_stream();
+            let mut prefix = Vec::new();
+            while prefix.len() < 1024 {
+                match upstream.next().await {
+                    Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
+                    Some(Err(e)) => return Err(e.to_string()),
+                    None => break,
+                }
+                if !hls_playlist::needs_more_prefix(&prefix) {
+                    break;
+                }
+            }
+            if hls_playlist::is_playlist(&prefix) {
+                if prefix.len() > MAX_PLAYLIST_BYTES {
+                    return Err("TV response exceeds limit".into());
+                }
+                while let Some(chunk) = upstream.next().await {
+                    let chunk = chunk.map_err(|e| e.to_string())?;
+                    if prefix.len() + chunk.len() > MAX_PLAYLIST_BYTES {
+                        return Err("TV response exceeds limit".into());
+                    }
+                    prefix.extend_from_slice(&chunk);
+                }
+                let raw_text = String::from_utf8(prefix).map_err(|e| e.to_string())?;
+                return rewrite_hls_playlist(&host, secret, &mut lease, &target, &raw_text);
+            }
+            let passthrough =
+                stream::once(async move { Ok::<_, reqwest::Error>(Bytes::from(prefix)) })
+                    .chain(upstream)
+                    .take_until(lease.cancel.cancelled_owned())
+                    .map(move |chunk| {
+                        let _keep_alive = &permit;
+                        chunk
+                    });
+            let mut result = Response::new(Body::from_stream(passthrough));
+            *result.status_mut() = status;
+            *result.headers_mut() = output;
+            return Ok(result);
         }
         let stream = remote
             .bytes_stream()
@@ -550,12 +602,74 @@ mod tests {
             ("Cookie".into(), "private".into()),
             ("Authorization".into(), "secret".into()),
             ("X-Key".into(), "secret".into()),
+            ("Origin".into(), "https://player.example".into()),
             ("Referer".into(), "https://video.example/".into()),
+            ("X-Requested-With".into(), "XMLHttpRequest".into()),
         ];
         assert_eq!(
             clean_headers(&input, false),
-            vec![("Referer".into(), "https://video.example/".into())]
+            vec![
+                ("Origin".into(), "https://player.example".into()),
+                ("Referer".into(), "https://video.example/".into()),
+                ("X-Requested-With".into(), "XMLHttpRequest".into()),
+            ]
         );
+        let custom_xrw = vec![("X-Requested-With".into(), "custom-secret".into())];
+        assert!(clean_headers(&custom_xrw, false).is_empty());
+    }
+    #[tokio::test]
+    async fn rewrites_disguised_bom_hls_playlists_and_blocks_drm() {
+        let secret = "lease-secret";
+        let initial_lease = Lease {
+            id: "media-1".into(),
+            source: "https://cdn.example/start".into(),
+            headers: vec![],
+            urls: HashMap::new(),
+            expires: Instant::now() + Duration::from_secs(60),
+            cancel: CancellationToken::new(),
+        };
+        let host = Host {
+            root: std::env::temp_dir(),
+            base: "http://127.0.0.1:32178".into(),
+            token: "app-token".into(),
+            leases: Mutex::new(HashMap::from([(secret.into(), initial_lease.clone())])),
+            slots: Arc::new(Semaphore::new(4)),
+        };
+        let mut lease = initial_lease;
+        let playlist = "\u{feff}#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.txt\"\n#EXTINF:6.0,\nseg01.png\n";
+        let res = rewrite_hls_playlist(
+            &host,
+            secret,
+            &mut lease,
+            "https://redirected.example/video/index.png",
+            playlist,
+        )
+        .unwrap();
+        assert_eq!(
+            res.headers().get("content-type").unwrap(),
+            "application/vnd.apple.mpegurl"
+        );
+        let body = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        let stored_urls: Vec<String> = {
+            let leases = host.leases.lock().unwrap();
+            leases.get(secret).unwrap().urls.values().cloned().collect()
+        };
+        assert!(stored_urls.contains(&"https://redirected.example/video/key.txt".to_string()));
+        assert!(stored_urls.contains(&"https://redirected.example/video/seg01.png".to_string()));
+        assert!(text.contains("http://127.0.0.1:32178/media/lease-secret/"));
+
+        let drm_playlist = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT=\"com.widevine\",URI=\"license.bin\"\nseg.png\n";
+        let mut drm_lease = lease;
+        let err = rewrite_hls_playlist(
+            &host,
+            secret,
+            &mut drm_lease,
+            "https://redirected.example/video/index.png",
+            drm_playlist,
+        )
+        .unwrap_err();
+        assert!(err.contains("DRM"));
     }
     #[tokio::test]
     async fn authenticates_api_and_blocks_private_network() {

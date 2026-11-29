@@ -250,7 +250,8 @@ function findBestMatchingSubtitleTrack(
   if (
     saved.subIndex !== undefined &&
     saved.subIndex >= 0 &&
-    saved.subIndex < tracks.length
+    saved.subIndex < tracks.length &&
+    !(tracks[saved.subIndex] as any)?.isBitmapSub
   ) {
     return tracks[saved.subIndex];
   }
@@ -1108,6 +1109,11 @@ const DesktopPlayer: React.FC<any> = ({
       console.warn("[PlayerPage] Playback error encountered:", errorMsg);
       setShowControls(true);
 
+      if (/^(?:Subtitle|Audio|Video|External subtitle)\s+(?:track|rendition|quality)\b/i.test(errorMsg)) {
+        toast(errorMsg, 3500);
+        return;
+      }
+
       const currentLink = selectedStream?.link;
       if (currentLink) {
         if (failedStreamsRef.current.has(currentLink)) {
@@ -1375,7 +1381,9 @@ const DesktopPlayer: React.FC<any> = ({
         if (targetAudio) {
           appliedAudioForStreamRef.current = streamLink;
           if (!targetAudio.selected) {
-            mpv.selectTrack("aid", targetAudio.id);
+            Promise.resolve(mpv.selectTrack("aid", targetAudio.id)).catch((err) =>
+              console.warn("[PlayerPage] Auto audio track selection failed:", err),
+            );
           }
         }
       }
@@ -1385,7 +1393,7 @@ const DesktopPlayer: React.FC<any> = ({
     const saved = getSavedTrackPreference(state);
     const hasSelectedSub = mpv.subtitleTracks.some((t) => t.selected);
     const shouldMatchSub =
-      (appliedSubtitleForStreamRef.current !== streamLink || !hasSelectedSub) &&
+      appliedSubtitleForStreamRef.current !== streamLink &&
       mpv.subtitleTracks.length > 0;
 
     if (shouldMatchSub) {
@@ -1393,7 +1401,9 @@ const DesktopPlayer: React.FC<any> = ({
         if (saved.subOff) {
           appliedSubtitleForStreamRef.current = streamLink;
           if (hasSelectedSub) {
-            mpv.selectTrack("sid", "no");
+            Promise.resolve(mpv.selectTrack("sid", "no")).catch((err) =>
+              console.warn("[PlayerPage] Auto subtitle disable failed:", err),
+            );
           }
         } else {
           const targetSub = findBestMatchingSubtitleTrack(
@@ -1403,7 +1413,9 @@ const DesktopPlayer: React.FC<any> = ({
           if (targetSub) {
             appliedSubtitleForStreamRef.current = streamLink;
             if (!targetSub.selected) {
-              mpv.selectTrack("sid", targetSub.id);
+              Promise.resolve(mpv.selectTrack("sid", targetSub.id)).catch((err) =>
+                console.warn("[PlayerPage] Auto subtitle track selection failed:", err),
+              );
             }
           }
         }
@@ -1415,7 +1427,9 @@ const DesktopPlayer: React.FC<any> = ({
         if (downloadedTrack) {
           appliedSubtitleForStreamRef.current = streamLink;
           if (!downloadedTrack.selected) {
-            mpv.selectTrack("sid", downloadedTrack.id);
+            Promise.resolve(mpv.selectTrack("sid", downloadedTrack.id)).catch((err) =>
+              console.warn("[PlayerPage] Auto downloaded subtitle selection failed:", err),
+            );
           }
         } else {
           const defaultTrack =
@@ -1437,7 +1451,9 @@ const DesktopPlayer: React.FC<any> = ({
           if (defaultTrack) {
             appliedSubtitleForStreamRef.current = streamLink;
             if (!defaultTrack.selected) {
-              mpv.selectTrack("sid", defaultTrack.id);
+              Promise.resolve(mpv.selectTrack("sid", defaultTrack.id)).catch((err) =>
+                console.warn("[PlayerPage] Auto default subtitle selection failed:", err),
+              );
             }
           }
         }
@@ -2063,9 +2079,15 @@ const DesktopPlayer: React.FC<any> = ({
           const selectedIndex = aTracks.findIndex((track) => track.selected);
           const nextIndex = (selectedIndex + 1) % aTracks.length;
           const nextTrack = aTracks[nextIndex];
-          mpvRef.current.selectTrack("aid", nextTrack.id);
-          saveAudioPreference(stateRef.current, nextTrack, nextIndex);
-          toast(`Audio: ${formatTrackLabel(nextTrack)}`);
+          Promise.resolve(mpvRef.current.selectTrack("aid", nextTrack.id))
+            .then(() => {
+              saveAudioPreference(stateRef.current, nextTrack, nextIndex);
+              toast(`Audio: ${formatTrackLabel(nextTrack)}`);
+            })
+            .catch((err) => {
+              console.warn("[PlayerPage] Audio track switch failed:", err);
+              toast(err?.message || "Failed to switch audio track", 3000);
+            });
           revealControls();
           break;
         }
@@ -2097,15 +2119,27 @@ const DesktopPlayer: React.FC<any> = ({
           const subTracks = mpvRef.current.subtitleTracks || [];
           const selectedIndex = subTracks.findIndex((track) => track.selected);
           if (!subTracks.length || selectedIndex === subTracks.length - 1) {
-            mpvRef.current.selectTrack("sid", "no");
-            saveSubtitlePreference(stateRef.current, "off");
-            toast("Subtitles: Off");
+            Promise.resolve(mpvRef.current.selectTrack("sid", "no"))
+              .then(() => {
+                saveSubtitlePreference(stateRef.current, "off");
+                toast("Subtitles: Off");
+              })
+              .catch((err) => {
+                console.warn("[PlayerPage] Subtitle disable failed:", err);
+                toast(err?.message || "Failed to switch subtitle track", 3000);
+              });
           } else {
             const nextIndex = selectedIndex + 1;
             const nextTrack = subTracks[nextIndex];
-            mpvRef.current.selectTrack("sid", nextTrack.id);
-            saveSubtitlePreference(stateRef.current, nextTrack, nextIndex);
-            toast(`Subtitles: ${formatTrackLabel(nextTrack)}`);
+            Promise.resolve(mpvRef.current.selectTrack("sid", nextTrack.id))
+              .then(() => {
+                saveSubtitlePreference(stateRef.current, nextTrack, nextIndex);
+                toast(`Subtitles: ${formatTrackLabel(nextTrack)}`);
+              })
+              .catch((err) => {
+                console.warn("[PlayerPage] Subtitle track switch failed:", err);
+                toast(err?.message || "Failed to switch subtitle track", 3000);
+              });
           }
           revealControls();
           break;
@@ -2454,46 +2488,68 @@ const DesktopPlayer: React.FC<any> = ({
           onSelectStream={(stream) => handleStreamSelect(stream, true)}
           onSelectAudioTrack={(id) => {
             appliedAudioForStreamRef.current = selectedStream?.link || null;
-            mpv.selectTrack("aid", id);
             const index = mpv.audioTracks.findIndex((item) => item.id === id);
             const track = mpv.audioTracks[index];
-            if (track) {
-              saveAudioPreference(state, track, index >= 0 ? index : undefined);
-            }
-            toast(`Audio: ${track ? formatTrackLabel(track) : String(id)}`);
+            Promise.resolve(mpv.selectTrack("aid", id))
+              .then(() => {
+                if (track) {
+                  saveAudioPreference(state, track, index >= 0 ? index : undefined);
+                }
+                toast(`Audio: ${track ? formatTrackLabel(track) : String(id)}`);
+              })
+              .catch((err) => {
+                console.warn("[PlayerPage] Audio track switch failed:", err);
+                toast(err?.message || "Failed to switch audio track", 3000);
+              });
           }}
           onSelectSubtitleTrack={(id) => {
             appliedSubtitleForStreamRef.current = selectedStream?.link || null;
-            mpv.selectTrack("sid", id);
             if (id === "no") {
-              saveSubtitlePreference(state, "off");
-              toast("Subtitles: Off");
+              Promise.resolve(mpv.selectTrack("sid", id))
+                .then(() => {
+                  saveSubtitlePreference(state, "off");
+                  toast("Subtitles: Off");
+                })
+                .catch((err) => {
+                  console.warn("[PlayerPage] Subtitle disable failed:", err);
+                  toast(err?.message || "Failed to switch subtitle track", 3000);
+                });
             } else {
               const index = mpv.subtitleTracks.findIndex(
                 (item) => item.id === id,
               );
               const track = mpv.subtitleTracks[index];
-              if (track) {
-                saveSubtitlePreference(
-                  state,
-                  track,
-                  index >= 0 ? index : undefined,
-                );
-              }
-              toast(`Subtitles: ${track ? formatTrackLabel(track) : String(id)}`);
+              Promise.resolve(mpv.selectTrack("sid", id))
+                .then(() => {
+                  if (track) {
+                    saveSubtitlePreference(
+                      state,
+                      track,
+                      index >= 0 ? index : undefined,
+                    );
+                  }
+                  toast(`Subtitles: ${track ? formatTrackLabel(track) : String(id)}`);
+                })
+                .catch((err) => {
+                  console.warn("[PlayerPage] Subtitle track switch failed:", err);
+                  toast(err?.message || "Failed to switch subtitle track", 3000);
+                });
             }
           }}
           onSelectVideoTrack={(id) => {
-            mpv.selectTrack("vid", id);
+            const track = typeof id === "number" ? mpv.videoTracks.find((t) => t.id === id) : undefined;
             if (id === "auto") {
               toast("Quality: Auto");
             } else if (typeof id === "number") {
-              const track = mpv.videoTracks.find((t) => t.id === id);
               const label = track?.demuxH
                 ? `${Math.round(track.demuxH)}p`
                 : track?.title || String(id);
               toast(`Switching quality to ${label}...`);
             }
+            Promise.resolve(mpv.selectTrack("vid", id)).catch((err) => {
+              console.warn("[PlayerPage] Quality switch failed:", err);
+              toast(err?.message || "Failed to switch quality", 3000);
+            });
           }}
           onAddSubtitleFile={(path, title) => mpv.addSubtitleFile(path, title)}
           onPlaybackRateChange={(rate) => {

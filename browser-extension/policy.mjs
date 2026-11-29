@@ -29,6 +29,20 @@ export function validateRequest(input) {
   return {...input, url: httpUrl(input.url), headers: headersOf(input.headers)};
 }
 export function exactUrl(url) {return `^${httpUrl(url).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;}
+export function exactUrlCondition(url) {
+  const normalized = httpUrl(url);
+  if (!/[*^|]/.test(normalized) && /^[\x20-\x7e]+$/.test(normalized)) {
+    return {urlFilter: `|${normalized}|`, isUrlFilterCaseSensitive: true};
+  }
+  return {regexFilter: exactUrl(normalized), isUrlFilterCaseSensitive: true};
+}
+export function prefixUrlCondition(prefix) {
+  const normalized = httpUrl(prefix);
+  if (!/[*^|]/.test(normalized) && /^[\x20-\x7e]+$/.test(normalized)) {
+    return {urlFilter: `|${normalized}`, isUrlFilterCaseSensitive: true};
+  }
+  return {regexFilter: `^${normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, isUrlFilterCaseSensitive: true};
+}
 export function requestChanges(headers) {
   const values = new Map(headers);
   // Never send the user's browser-profile cookies or HTTP authorization implicitly.
@@ -37,5 +51,9 @@ export function requestChanges(headers) {
 }
 export function redirectHeaders(headers, previous, next) {
   if (new URL(previous).origin === new URL(next).origin) return headers;
-  return headers.filter(([name]) => ['accept', 'accept-language', 'referer', 'user-agent', 'range'].includes(name) || browserIdentityHeader(name));
+  return headers.filter(([name, value]) =>
+    ['accept', 'accept-language', 'origin', 'referer', 'user-agent', 'range'].includes(name) ||
+    (name === 'x-requested-with' && value.toLowerCase() === 'xmlhttprequest') ||
+    browserIdentityHeader(name),
+  );
 }

@@ -61,8 +61,9 @@ export function installTvHost(): void {
       if (count === 10) throw new Error('Too many provider redirects.');
       if (setCookies.length) updates.push({url:result.url, headers:setCookies});
       const next = new URL(target, result.url);
-      if (new URL(current.url).origin !== next.origin) current.headers = current.headers.filter(([name]) =>
-        /^(accept|accept-language|user-agent|referer|origin|range|sec-ch-ua(?:-mobile|-platform)?)$/i.test(name));
+      if (new URL(current.url).origin !== next.origin) current.headers = current.headers.filter(([name, value]) =>
+        /^(accept|accept-language|user-agent|referer|origin|range|sec-ch-ua(?:-mobile|-platform)?)$/i.test(name) ||
+        (name.toLowerCase() === 'x-requested-with' && value.toLowerCase() === 'xmlhttprequest'));
       if (result.status === 303 && current.method !== 'HEAD' || [301,302].includes(result.status) && current.method === 'POST') {
         current = {...current, method:'GET', body:undefined, headers:current.headers.filter(([name]) => !/^content-/i.test(name))};
       }

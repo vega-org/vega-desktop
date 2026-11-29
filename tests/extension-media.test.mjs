@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+let sequence = 0;
+
+function setupExtensionEnv(handler) {
+  let sessionRules = [];
+  let sessionLeases = {};
+  const listeners = {};
+  let dnsCount = 0;
+
+  globalThis.chrome = {
+    runtime: {id: 'test-ext', getURL: () => 'https://test-ext.chromiumapp.org/'},
+    webRequest: {
+      onBeforeRequest: {addListener: cb => {listeners.onBeforeRequest = cb;}},
+      onHeadersReceived: {addListener: cb => {listeners.onHeadersReceived = cb;}},
+      onBeforeRedirect: {addListener: cb => {listeners.onBeforeRedirect = cb;}},
+    },
+    declarativeNetRequest: {
+      getSessionRules: async () => sessionRules,
+      updateSessionRules: async ({removeRuleIds = [], addRules = []}) => {
+        const drop = new Set(removeRuleIds);
+        sessionRules = sessionRules.filter(rule => !drop.has(rule.id)).concat(addRules);
+      },
+    },
+    storage: {
+      session: {
+        get: async key => (key === 'leases' ? {leases: structuredClone(sessionLeases)} : {}),
+        set: async values => {
+          if ('leases' in values) sessionLeases = structuredClone(values.leases);
+        },
+      },
+    },
+  };
+
+  globalThis.fetch = async (url, init) => {
+    const value = String(url);
+    if (value.startsWith('https://cloudflare-dns.com/dns-query')) {
+      dnsCount++;
+      return Response.json({
+        Status: 0,
+        Answer: [{type: value.includes('type=AAAA') ? 28 : 1, data: value.includes('type=AAAA') ? '2606:4700:4700::1111' : '1.1.1.1'}],
+      });
+    }
+    const headersRule = sessionRules.find(rule => rule.id === 1);
+    const activeHeaders = new Headers();
+    for (const mod of headersRule?.action?.requestHeaders || []) {
+      if (mod.operation === 'set') activeHeaders.set(mod.header, mod.value);
+    }
+    return handler(value, init, activeHeaders);
+  };
+
+  return {
+    getSessionRules: () => sessionRules,
+    getDnsCount: () => dnsCount,
+    loadMedia: () => import(`../browser-extension/media.mjs?run=${++sequence}`),
+  };
+}
+
+test('1200-segment HLS collapses into directory-prefix urlFilter rules with CORS/CORP headers', async () => {
+  const segments = Array.from({length: 1200}, (_, i) => `seg-${i}.ts?tok=${'x'.repeat(200)}`).join('\n');
+  const env = setupExtensionEnv(url => {
+    if (url.endsWith('/index.m3u8')) {
+      return new Response(`#EXTM3U\n#EXT-X-TARGETDURATION:6\n${segments}\n#EXT-X-ENDLIST`, {
+        status: 200,
+        headers: {'Content-Type': 'application/vnd.apple.mpegurl'},
+      });
+    }
+    return new Response('ok');
+  });
+  const {prepare} = await env.loadMedia();
+  const owner = {tabId: 10, documentId: 'doc-1', origin: 'https://web.vega-app.in'};
+  const result = await prepare({
+    id: 'movie-1',
+    source: 'https://cdn.example/hls/movie/index.m3u8',
+    format: 'hls',
+    headers: {Referer: 'https://provider.example/'},
+  }, owner, new AbortController().signal);
+
+  assert.equal(result.playlists.length, 1);
+  assert.equal(env.getDnsCount(), 4);
+  const rules = env.getSessionRules();
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].condition.urlFilter, '|https://cdn.example/hls/movie/');
+  assert.equal(rules[0].condition.regexFilter, undefined);
+  const respHeaders = rules[0].action.responseHeaders;
+  assert.ok(respHeaders.some(h => h.header === 'cross-origin-resource-policy' && h.operation === 'remove'));
+  assert.ok(respHeaders.some(h => h.header === 'set-cookie' && h.operation === 'remove'));
+  assert.ok(respHeaders.some(h => h.header === 'location' && h.operation === 'remove'));
+  assert.ok(respHeaders.some(h => h.header === 'access-control-allow-origin' && h.value === 'https://web.vega-app.in'));
+});
+
+test('disguised HLS handles 416 on Range bytes=0-0 and sniffs #EXTM3U without .m3u8 extension', async () => {
+  const env = setupExtensionEnv((url, _init, activeHeaders) => {
+    if (url === 'https://cdn.example/watch/abc') {
+      if (activeHeaders.get('range') === 'bytes=0-0') {
+        return new Response('Range Not Satisfiable', {status: 416});
+      }
+      return new Response(
+        '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="En",URI="/subs/en.vtt"\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n/stream/chunklist.png\n',
+        {status: 200, headers: {'Content-Type': 'text/plain'}},
+      );
+    }
+    if (url === 'https://cdn.example/stream/chunklist.png') {
+      return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:6\n/seg/001.jpg\n#EXT-X-ENDLIST', {
+        status: 200,
+        headers: {'Content-Type': 'application/octet-stream'},
+      });
+    }
+    if (url === 'https://cdn.example/subs/en.vtt') {
+      return new Response('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi', {
+        status: 200,
+        headers: {'Content-Type': 'text/vtt'},
+      });
+    }
+    return new Response('ok');
+  });
+
+  const {prepare} = await env.loadMedia();
+  const owner = {tabId: 11, documentId: 'doc-2', origin: 'https://web.vega-app.in'};
+  const result = await prepare({
+    id: 'disguised-1',
+    source: 'https://cdn.example/watch/abc',
+    headers: {Referer: 'https://provider.example/'},
+  }, owner, new AbortController().signal);
+
+  assert.equal(result.playlists.length, 2);
+  assert.ok(result.playlists.some(p => p.text.includes('https://cdn.example/subs/en.vtt')));
+  assert.ok(result.playlists.some(p => p.text.includes('https://cdn.example/seg/001.jpg')));
+});
+
+test('same-document re-preparation replaces prior lease cleanly while cross-document conflict still rejects', async () => {
+  const env = setupExtensionEnv(() => new Response(new Uint8Array([0, 0, 0, 24]), {status: 206, headers: {'Content-Type': 'video/mp4'}}));
+  const {prepare} = await env.loadMedia();
+  const doc1 = {tabId: 12, documentId: 'doc-a', origin: 'https://web.vega-app.in'};
+  const doc2 = {tabId: 12, documentId: 'doc-b', origin: 'https://web.vega-app.in'};
+
+  await prepare({id: 'first', source: 'https://cdn.example/video.mp4'}, doc1, new AbortController().signal);
+  assert.equal(env.getSessionRules().length, 1);
+
+  await prepare({id: 'retry', source: 'https://cdn.example/video.mp4'}, doc1, new AbortController().signal);
+  assert.equal(env.getSessionRules().length, 1);
+
+  await assert.rejects(
+    prepare({id: 'other-doc', source: 'https://cdn.example/video.mp4'}, doc2, new AbortController().signal),
+    /already has a media lease/,
+  );
+});
+
+test('cross-origin HLS segments receive Origin and Referer DNR rules while stripping Authorization and Cookie', async () => {
+  const segsA = Array.from({length: 200}, (_, i) => `//st1.cdn-a.example/video/${String(i).padStart(3, '0')}.jpg`);
+  const segsB = Array.from({length: 200}, (_, i) => `//st2.cdn-b.example/video/${String(i + 200).padStart(3, '0')}.jpg`);
+  const env = setupExtensionEnv(url => {
+    if (url === 'https://hls.provider.example/master.m3u8') {
+      return new Response(
+        `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${[...segsA, ...segsB].join('\n')}\n#EXT-X-ENDLIST`,
+        {status: 200, headers: {'Content-Type': 'application/vnd.apple.mpegurl'}},
+      );
+    }
+    return new Response('ok');
+  });
+  const {prepare} = await env.loadMedia();
+  const owner = {tabId: 15, documentId: 'doc-cross', origin: 'https://web.vega-app.in'};
+  const result = await prepare({
+    id: 'cross-origin-hls',
+    source: 'https://hls.provider.example/master.m3u8',
+    format: 'hls',
+    headers: {
+      Origin: 'https://player.example',
+      Referer: 'https://player.example/embed',
+      Authorization: 'secret',
+      Cookie: 'session=1',
+    },
+  }, owner, new AbortController().signal);
+
+  assert.equal(result.playlists.length, 1);
+  assert.ok(result.playlists[0].text.includes('https://st1.cdn-a.example/video/000.jpg'));
+  assert.ok(result.playlists[0].text.includes('https://st2.cdn-b.example/video/200.jpg'));
+  const rules = env.getSessionRules();
+  assert.equal(rules.length, 2);
+  assert.deepEqual(
+    rules.map(rule => rule.condition.urlFilter).sort(),
+    ['|https://st1.cdn-a.example/video/', '|https://st2.cdn-b.example/video/'],
+  );
+  for (const rule of rules) {
+    const reqHeaders = rule.action.requestHeaders;
+    assert.deepEqual(reqHeaders.find(h => h.header === 'origin'), {header: 'origin', operation: 'set', value: 'https://player.example'});
+    assert.deepEqual(reqHeaders.find(h => h.header === 'referer'), {header: 'referer', operation: 'set', value: 'https://player.example/embed'});
+    assert.deepEqual(reqHeaders.find(h => h.header === 'authorization'), {header: 'authorization', operation: 'remove'});
+    assert.deepEqual(reqHeaders.find(h => h.header === 'cookie'), {header: 'cookie', operation: 'remove'});
+  }
+});

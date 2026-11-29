@@ -16,14 +16,15 @@
         error ? reject(error) : resolve(value);
       };
       const abort = () => {window.postMessage({vegaHost: 1, direction: 'request', id, type: 'cancel'}, location.origin); finish(signal.reason || new DOMException('Aborted', 'AbortError'));};
-      const timer = setTimeout(() => {window.postMessage({vegaHost: 1, direction: 'request', id, type: 'cancel'}, location.origin); finish(new Error('Vega browser host request timed out.'));}, type === 'verify' ? 95_000 : 25_000);
+      const timeoutMs = type === 'verify' ? 95_000 : type === 'prepare' ? 65_000 : 25_000;
+      const timer = setTimeout(() => {window.postMessage({vegaHost: 1, direction: 'request', id, type: 'cancel'}, location.origin); finish(new Error('Vega browser host request timed out.'));}, timeoutMs);
       pending.set(id, finish); signal?.addEventListener('abort', abort, {once: true});
       window.postMessage({vegaHost: 1, direction: 'request', id, type, payload}, location.origin);
     });
   }
   const host = {
     version: 1, kind: 'browser-extension',
-    capabilities: {restrictedHeaders: true, isolatedCookies: true, manualRedirects: true, mediaDelivery: true, publicDestinationChecks:true},
+    capabilities: {restrictedHeaders: true, isolatedCookies: true, manualRedirects: true, mediaDelivery: true, publicDestinationChecks:true, crossOriginMediaOrigin: true},
     request: (request, signal) => call('request', request, signal),
     verifyProvider: (request, signal) => call('verify', request, signal),
     async prepareMediaSource(source) {
@@ -41,7 +42,7 @@
         }
         const sourceUrl = urls.get(result.source) || result.source;
         resources.set(id, blobs);
-        return {...source, id, source: sourceUrl, headers: undefined};
+        return {...source, id, source: sourceUrl, headers: undefined, ...(result.playlists?.length ? {format: 'hls'} : {})};
       } catch (error) {blobs.forEach(url => URL.revokeObjectURL(url)); void call('release', {id}).catch(() => {}); throw error;}
     },
     async releaseMediaSource(id) {

@@ -74,7 +74,8 @@ chrome.runtime.onConnect.addListener(port => {
     if (message?.type === 'renew') {void authorized.then(() => renew(owner)).catch(() => {}); return;}
     if (!['request', 'prepare', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id) || pending.size >= 16) return;
     const controller = new AbortController(); pending.set(message.id, controller);
-    const timer = setTimeout(() => controller.abort(new Error('Host operation timed out.')), message.type === 'verify' ? verificationTimeout(message.payload?.timeoutMs) + 1000 : 22_000);
+    const timeoutMs = message.type === 'verify' ? verificationTimeout(message.payload?.timeoutMs) + 1000 : message.type === 'prepare' ? 60_000 : 22_000;
+    const timer = setTimeout(() => controller.abort(new Error('Host operation timed out.')), timeoutMs);
     void authorized.then(async () => {
       controller.signal.throwIfAborted();
       if (disconnected) throw new Error('Vega tab closed.');

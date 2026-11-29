@@ -770,84 +770,54 @@ async fn fetch_with_retry(
     Err(StatusCode::BAD_GATEWAY)
 }
 
-async fn handle_proxy(
-    State(state): State<ProxyState>,
-    Query(query): Query<ProxyQuery>,
+const MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
+
+fn stream_with_prefix_response(
+    status: StatusCode,
+    upstream_headers: &HeaderMap,
+    prefix: Vec<u8>,
+    upstream: impl futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static,
 ) -> Result<Response, StatusCode> {
-    vlog_debug!(
-        "[stream_proxy] Received playlist request for: {}",
-        query.url
-    );
-    let headers_map = collect_request_headers(
-        &query.referer,
-        &query.ua,
-        &query.origin,
-        &query.headers,
-    );
-
-    let client = state.client.read().await;
-    let response = fetch_with_retry(
-        &client,
-        &query.url,
-        &headers_map,
-        None,
-        "playlist",
-    )
-    .await?;
-
-    let content_type = response
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-
-    // Some HLS hosts disguise playlists as images or HTML. Inspect the body
-    // before deciding whether to rewrite URLs; MIME alone is not reliable.
-    let status = response.status();
-    let upstream_headers = response.headers().clone();
-    let mut upstream = response.bytes_stream();
-    let mut prefix = Vec::new();
-    while prefix.len() < 1024 {
-        match upstream.next().await {
-            Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
-            Some(Err(error)) => {
-                vlog_warn!("[stream_proxy] Failed to read playlist prefix: {}", error);
-                return Err(StatusCode::BAD_GATEWAY);
-            }
-            None => break,
+    let body = stream::once(async move { Ok::<_, reqwest::Error>(Bytes::from(prefix)) }).chain(upstream);
+    let mut builder = Response::builder().status(status);
+    for name in [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::LAST_MODIFIED,
+        header::ETAG,
+    ] {
+        if let Some(value) = upstream_headers.get(&name) {
+            builder = builder.header(name, value);
         }
-        if !crate::hls_playlist::needs_more_prefix(&prefix) { break; }
     }
-    if !crate::hls_playlist::is_playlist(&prefix) {
-        // Replay the inspected bytes and stream a genuine video response.
-        let body = stream::once(async move { Ok::<_, reqwest::Error>(Bytes::from(prefix)) }).chain(upstream);
-        let mut builder = Response::builder().status(status).header(header::CONTENT_TYPE, content_type);
-        for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES] {
-            if let Some(value) = upstream_headers.get(&name) { builder = builder.header(name, value); }
-        }
-        return builder.body(Body::from_stream(body)).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
-    }
-    while let Some(chunk) = upstream.next().await {
-        prefix.extend_from_slice(&chunk.map_err(|error| {
-            vlog_warn!("[stream_proxy] Failed to read playlist body: {}", error);
-            StatusCode::BAD_GATEWAY
-        })?);
-    }
-    let text = String::from_utf8(prefix).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let text = text.trim_start_matches('\u{feff}').trim_start();
+    builder
+        .body(Body::from_stream(body))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
 
-    let is_master = text.contains("#EXT-X-STREAM-INF");
+async fn rewrite_hls_playlist(
+    state: &ProxyState,
+    client: &Client,
+    headers_map: &HashMap<String, String>,
+    final_url: &str,
+    is_sub: bool,
+    raw_text: &str,
+) -> Response {
+    let text = raw_text.trim_start_matches('\u{feff}').trim_start();
+    let is_master =
+        text.contains("#EXT-X-STREAM-INF") || text.contains("#EXT-X-I-FRAME-STREAM-INF");
 
     // If this is a media playlist (not a master playlist), and not already requested as a child sub-playlist (sub != Some(true)),
     // check if it has a parent master playlist containing separate audio track(s) (RFC 8216 demuxed streams).
     // If so, synthesize a master playlist linking this video playlist with the parent's audio tracks!
-    if !is_master && query.sub != Some(true) {
-        let parent_master_url = resolve_url(&query.url, "../master.m3u8");
-        if parent_master_url != query.url && !query.url.ends_with("master.m3u8") {
+    if !is_master && !is_sub {
+        let parent_master_url = resolve_url(final_url, "../master.m3u8");
+        if parent_master_url != final_url && !final_url.ends_with("master.m3u8") {
             // Best-effort probe: one short attempt, so a missing master
             // playlist never delays startup with retries.
-            if let Ok(master_res) = build_request(&client, &parent_master_url, &headers_map)
+            if let Ok(master_res) = build_request(client, &parent_master_url, headers_map)
                 .timeout(std::time::Duration::from_secs(4))
                 .send()
                 .await
@@ -870,7 +840,7 @@ async fn handle_proxy(
                                             let uri_end = uri_start + end_offset;
                                             let orig_uri = processed[uri_start..uri_end].to_string();
                                             let resolved = resolve_url(&parent_master_url, &orig_uri);
-                                            let new_uri = build_proxy_url(state.port, &resolved, true, &headers_map);
+                                            let new_uri = build_proxy_url(state.port, &resolved, true, headers_map);
                                             processed.replace_range(uri_start..uri_end, &new_uri);
                                             found_audio = true;
                                         }
@@ -889,7 +859,7 @@ async fn handle_proxy(
                                         if let Some(next) = master_lines.get(i + 1) {
                                             let next_trimmed = next.trim();
                                             let res_url = resolve_url(&parent_master_url, next_trimmed);
-                                            if res_url == query.url || query.url.ends_with(next_trimmed) {
+                                            if res_url == final_url || final_url.ends_with(next_trimmed) {
                                                 stream_inf_line = Some(mline.to_string());
                                                 break;
                                             }
@@ -904,22 +874,22 @@ async fn handle_proxy(
                                 synth.push('\n');
 
                                 // 3. The video variant playlist URL (marked with sub=true)
-                                let video_variant_url = build_proxy_url(state.port, &query.url, true, &headers_map);
+                                let video_variant_url = build_proxy_url(state.port, final_url, true, headers_map);
                                 synth.push_str(&video_variant_url);
                                 synth.push('\n');
 
                                 vlog_debug!(
                                     "[stream_proxy] Synthesized master playlist for single quality track: {}",
-                                    query.url
+                                    final_url
                                 );
 
-                                return Ok(Response::builder()
+                                return Response::builder()
                                     .header(
                                         axum::http::header::CONTENT_TYPE,
                                         "application/vnd.apple.mpegurl",
                                     )
                                     .body(Body::from(synth))
-                                    .unwrap());
+                                    .unwrap();
                             }
                         }
                     }
@@ -943,14 +913,15 @@ async fn handle_proxy(
                 if let Some(end_offset) = processed[uri_start..].find('"') {
                     let uri_end = uri_start + end_offset;
                     let original = processed[uri_start..uri_end].to_string();
-                    let resolved = resolve_url(&query.url, &original);
-                    let is_sub_playlist =
-                        resolved.contains(".m3u8") || line.contains("EXT-X-MEDIA");
+                    let resolved = resolve_url(final_url, &original);
+                    let is_sub_playlist = resolved.contains(".m3u8")
+                        || line.contains("EXT-X-MEDIA")
+                        || line.contains("EXT-X-I-FRAME-STREAM-INF");
                     let new_uri = build_proxy_url(
                         state.port,
                         &resolved,
                         is_sub_playlist,
-                        &headers_map,
+                        headers_map,
                     );
                     processed.replace_range(uri_start..uri_end, &new_uri);
                 }
@@ -961,22 +932,106 @@ async fn handle_proxy(
             new_playlist.push_str(line);
             new_playlist.push('\n');
         } else {
-            let resolved = resolve_url(&query.url, line.trim());
+            let resolved = resolve_url(final_url, line.trim());
             let new_uri =
-                build_proxy_url(state.port, &resolved, is_master, &headers_map);
+                build_proxy_url(state.port, &resolved, is_master, headers_map);
             new_playlist.push_str(&new_uri);
             new_playlist.push('\n');
         }
     }
 
-    Ok((
+    (
         [(
             axum::http::header::CONTENT_TYPE,
             "application/vnd.apple.mpegurl",
         )],
         new_playlist,
     )
-        .into_response())
+        .into_response()
+}
+
+async fn serve_playlist_or_passthrough(
+    state: &ProxyState,
+    client: &Client,
+    headers_map: &HashMap<String, String>,
+    final_url: &str,
+    is_sub: bool,
+    response: reqwest::Response,
+) -> Result<Response, StatusCode> {
+    // Some HLS hosts disguise playlists as images or HTML. Inspect the body
+    // before deciding whether to rewrite URLs; MIME alone is not reliable.
+    let status = response.status();
+    let upstream_headers = response.headers().clone();
+    let mut upstream = response.bytes_stream();
+    let mut prefix = Vec::new();
+    while prefix.len() < 1024 {
+        match upstream.next().await {
+            Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
+            Some(Err(error)) => {
+                vlog_warn!("[stream_proxy] Failed to read playlist prefix: {}", error);
+                return Err(StatusCode::BAD_GATEWAY);
+            }
+            None => break,
+        }
+        if !crate::hls_playlist::needs_more_prefix(&prefix) {
+            break;
+        }
+    }
+    if !crate::hls_playlist::is_playlist(&prefix) {
+        return stream_with_prefix_response(status, &upstream_headers, prefix, upstream);
+    }
+    if prefix.len() > MAX_PLAYLIST_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    while let Some(chunk) = upstream.next().await {
+        let chunk = chunk.map_err(|error| {
+            vlog_warn!("[stream_proxy] Failed to read playlist body: {}", error);
+            StatusCode::BAD_GATEWAY
+        })?;
+        if prefix.len() + chunk.len() > MAX_PLAYLIST_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        prefix.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(prefix).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(rewrite_hls_playlist(state, client, headers_map, final_url, is_sub, &text).await)
+}
+
+async fn handle_proxy(
+    State(state): State<ProxyState>,
+    Query(query): Query<ProxyQuery>,
+) -> Result<Response, StatusCode> {
+    vlog_debug!(
+        "[stream_proxy] Received playlist request for: {}",
+        query.url
+    );
+    let headers_map = collect_request_headers(
+        &query.referer,
+        &query.ua,
+        &query.origin,
+        &query.headers,
+    );
+
+    let client = state.client.read().await.clone();
+    let response = fetch_with_retry(
+        &client,
+        &query.url,
+        &headers_map,
+        None,
+        "playlist",
+    )
+    .await?;
+
+    let final_url = response.url().to_string();
+    serve_playlist_or_passthrough(
+        &state,
+        &client,
+        &headers_map,
+        &final_url,
+        query.sub == Some(true),
+        response,
+    )
+    .await
 }
 
 /// Offset of the first MPEG-TS packet: a 0x47 sync byte repeated at 188 byte
@@ -1107,7 +1162,21 @@ async fn handle_source(
     )
     .await?;
 
-    let mut builder = Response::builder().status(response.status());
+    let final_url = response.url().to_string();
+    let status = response.status();
+    if status == StatusCode::OK {
+        return serve_playlist_or_passthrough(
+            &state,
+            &client,
+            &headers_map,
+            &final_url,
+            false,
+            response,
+        )
+        .await;
+    }
+
+    let mut builder = Response::builder().status(status);
     for name in [
         header::CONTENT_TYPE,
         header::CONTENT_LENGTH,
@@ -2124,5 +2193,37 @@ mod local_file_tests {
         assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.bytes().await.unwrap(), b"4567".as_slice());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rewrites_hls_against_final_url_including_iframe_stream_inf() {
+        let state = super::ProxyState {
+            client: super::GLOBAL_STREAM_CLIENT.clone(),
+            port: 9911,
+            local_files: Arc::new(Mutex::new(HashMap::new())),
+            sessions: super::GLOBAL_ACTIVE_SESSIONS.clone(),
+            remux_infos: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            app: None,
+        };
+        let playlist = "\u{feff}#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=80000,URI=\"iframe.txt\"\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\n720/index.png\n";
+        let response = super::rewrite_hls_playlist(
+            &state,
+            &reqwest::Client::new(),
+            &HashMap::new(),
+            "https://redirected.example/video/master.m3u8",
+            false,
+            playlist,
+        )
+        .await;
+        assert_eq!(
+            response.headers().get(reqwest::header::CONTENT_TYPE).unwrap(),
+            "application/vnd.apple.mpegurl"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.contains("/playlist.m3u8?url=https%3A%2F%2Fredirected.example%2Fvideo%2Fiframe.txt&sub=true"));
+        assert!(text.contains("/playlist.m3u8?url=https%3A%2F%2Fredirected.example%2Fvideo%2F720%2Findex.png&sub=true"));
     }
 }

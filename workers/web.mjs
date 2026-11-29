@@ -12,9 +12,31 @@ const json = (data, status = 200) => Response.json(data, {status, headers: {'Cac
 const fail = (message, status = 400) => {throw Object.assign(new Error(message), {status});};
 const encode = bytes => btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+let cachedSecret, cachedKey, cachedKeyPromise;
 async function key(env) {
   if (!env.PROXY_SECRET || env.PROXY_SECRET.length < 32) fail('Proxy is not configured.', 503);
-  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', encoder.encode(env.PROXY_SECRET)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const secret = env.PROXY_SECRET;
+  if (cachedSecret === secret && cachedKey) return cachedKey;
+  if (cachedSecret !== secret || !cachedKeyPromise) {
+    cachedSecret = secret;
+    cachedKey = undefined;
+    const derived = crypto.subtle.digest('SHA-256', encoder.encode(secret))
+      .then(digest => crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']))
+      .then(cryptoKey => {
+        if (cachedSecret === secret) cachedKey = cryptoKey;
+        return cryptoKey;
+      })
+      .finally(() => {
+        if (cachedKeyPromise === derived) cachedKeyPromise = undefined;
+      });
+    cachedKeyPromise = derived;
+  }
+  try {
+    return await cachedKeyPromise;
+  } catch (error) {
+    if (cachedSecret === secret) {cachedSecret = undefined; cachedKey = undefined;}
+    throw error;
+  }
 }
 async function seal(data, env) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -70,15 +92,16 @@ export function proxyRequestHeaders(input, request) {
 }
 
 /** Public HTTPS destinations only, including every redirect and HLS child. */
-export async function checkedDestination(value, origin, fetcher = fetch) {
+export async function checkedDestination(value, origin, fetcher = fetch, checkedHosts) {
   const url = publicHttpUrl(value);
-  if (url.protocol !== 'https:' || url.port && url.port !== '443' || url.hostname.replace(/\.$/, '') === new URL(origin).hostname.replace(/\.$/, '')) {
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (url.protocol !== 'https:' || url.port && url.port !== '443' || host === new URL(origin).hostname.toLowerCase().replace(/\.$/, '')) {
     fail('Proxy destination is blocked: use a public HTTPS server on port 443 outside the Vega app.', 403);
   }
-  // Check both address families, including addresses returned through CNAMEs.
+  if (checkedHosts?.has(host)) return url.href;
+  // Check both address families concurrently, including addresses returned through CNAMEs.
   // Workers fetch resolves independently; these checks do not pin its connection.
-  let addresses = 0;
-  for (const type of ['A', 'AAAA']) {
+  const results = await Promise.all(['A', 'AAAA'].map(async type => {
     const response = await fetcher(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(url.hostname)}&type=${type}`, {
       headers: {Accept: 'application/dns-json'}, signal: AbortSignal.timeout(10_000),
     });
@@ -87,18 +110,19 @@ export async function checkedDestination(value, origin, fetcher = fetch) {
     if (answer.Status !== 0 || (answer.Answer || []).some(record => [1, 28].includes(record.type) && !isPublicAddress(record.data))) {
       fail('Proxy destination is not public.', 403);
     }
-    addresses += (answer.Answer || []).filter(record => [1, 28].includes(record.type)).length;
-  }
-  if (!addresses) fail('Destination lookup returned no public addresses.', 502);
+    return (answer.Answer || []).filter(record => [1, 28].includes(record.type)).length;
+  }));
+  if (!results[0] && !results[1]) fail('Destination lookup returned no public addresses.', 502);
+  checkedHosts?.add(host);
   return url.href;
 }
 
-async function upstream(input, env, origin, signal) {
+async function upstream(input, env, origin, signal, checkedHosts = new Set()) {
   let {url, method, headers, body} = input;
   let jar = input.cookies ? decodeCookieJar({version: 2, cookies: input.cookies}) : suppliedCookies([], url, new Headers(headers).get('cookie') || '');
   const cookieUpdates = [];
   for (let hop = 0; hop <= 10; hop++) {
-    url = await checkedDestination(url, origin);
+    url = await checkedDestination(url, origin, fetch, checkedHosts);
     const outgoing = new Headers(headers);
     outgoing.delete('cookie');
     const cookies = cookieHeader(jar, url);
@@ -126,25 +150,92 @@ async function upstream(input, env, origin, signal) {
   fail('Too many provider redirects.', 502);
 }
 
+function concatBytes(chunks, total) {
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {result.set(chunk, offset); offset += chunk.length;}
+  return result;
+}
+async function remainingBytes(reader, initialChunks, initialLength, limit) {
+  const chunks = [...initialChunks];
+  let length = initialLength;
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > limit) fail('Proxy response exceeds the size limit.', 413);
+      chunks.push(value);
+    }
+  } catch (error) {await reader.cancel().catch(() => {}); throw error;}
+  return concatBytes(chunks, length);
+}
+function mediaStream(initialChunks, reader) {
+  let size = 0;
+  for (const chunk of initialChunks) size += chunk.byteLength;
+  let index = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      if (index < initialChunks.length) {
+        const chunk = initialChunks[index++];
+        if (size > 2 * 1024 ** 3) {controller.error(new Error('Proxy transfer limit exceeded.')); return;}
+        controller.enqueue(chunk);
+        return;
+      }
+      const {value, done} = await reader.read();
+      if (done) {controller.close(); return;}
+      size += value.byteLength;
+      if (size > 2 * 1024 ** 3) {
+        await reader.cancel().catch(() => {});
+        controller.error(new Error('Proxy transfer limit exceeded.'));
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel() {return reader.cancel().catch(() => {});},
+  });
+}
+
 async function mediaUrl(data, owner, env) {
   return `${PREFIX}media?token=${await seal({...data, type: 'media', sid: owner.sid, exp: owner.exp}, env)}`;
 }
 export async function rewritePlaylist(text, rewrite) {
-  const trimmed = text.trimStart();
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
   if (!trimmed.startsWith('#EXTM3U')) fail('Invalid HLS playlist.', 502);
   // Preserve quoting and all non-URI tags. Includes keys, maps, audio, subtitles,
   // variant playlists, parts and preload hints.
   const lines = [];
+  let nextIsPlaylist = false;
   for (const line of trimmed.split(/\r?\n/)) {
-    if (line.trim() && !line.trimStart().startsWith('#')) {lines.push(await rewrite(line.trim())); continue;}
+    const trimmedLine = line.trim();
+    if (trimmedLine && !trimmedLine.startsWith('#')) {
+      lines.push(await rewrite(trimmedLine, {playlist: nextIsPlaylist}));
+      nextIsPlaylist = false;
+      continue;
+    }
+    const tagPlaylist = /^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF):/i.test(trimmedLine);
     let offset = 0, result = '';
     for (const match of line.matchAll(/\bURI="([^"]*)"/g)) {
-      result += line.slice(offset, match.index) + `URI="${await rewrite(match[1])}"`;
+      result += line.slice(offset, match.index) + `URI="${await rewrite(match[1], {playlist: tagPlaylist})}"`;
       offset = match.index + match[0].length;
     }
     lines.push(result + line.slice(offset));
+    if (/^#EXT-X-STREAM-INF:/i.test(trimmedLine)) nextIsPlaylist = true;
   }
   return lines.join('\n');
+}
+
+async function rewriteHlsResponse(text, finalUrl, requestUrl, token, jar, owner, env, outgoing, checkedHosts) {
+  const origin = new URL(requestUrl).origin;
+  const rewritten = await rewritePlaylist(text, async (child, meta) => {
+    const next = new URL(child, finalUrl).href;
+    await checkedDestination(next, origin, fetch, checkedHosts);
+    const hls = Boolean(meta?.playlist) || /\.m3u8(?:[?#]|$)/i.test(next);
+    return new URL(await mediaUrl({url: next, headers: redirectHeaders(token.headers, token.url, next), cookies: jar, hls}, owner, env), requestUrl).href;
+  });
+  outgoing.set('content-type', 'application/vnd.apple.mpegurl');
+  outgoing.delete('content-length'); outgoing.delete('content-range'); outgoing.delete('etag');
+  return new Response(rewritten, {status: 200, headers: outgoing});
 }
 
 async function serveMedia(request, env, owner) {
@@ -152,7 +243,8 @@ async function serveMedia(request, env, owner) {
   if (token.type !== 'media' || token.sid !== owner.sid) fail('Invalid media session.', 403);
   const headers = new Headers(token.headers);
   for (const name of ['range', 'if-range']) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
-  const {response, url, jar} = await upstream({url: token.url, method: request.method, headers: [...headers], cookies: token.cookies, redirect: 'follow'}, env, new URL(request.url).origin, request.signal);
+  const checkedHosts = new Set();
+  const {response, url, jar} = await upstream({url: token.url, method: request.method, headers: [...headers], cookies: token.cookies, redirect: 'follow'}, env, new URL(request.url).origin, request.signal, checkedHosts);
   const outgoing = new Headers({'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox"});
   for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
     if (response.headers.has(name)) outgoing.set(name, response.headers.get(name));
@@ -160,14 +252,27 @@ async function serveMedia(request, env, owner) {
   const playlist = token.hls || /mpegurl/i.test(response.headers.get('content-type') || '') || /\.m3u8(?:[?#]|$)/i.test(url);
   if (playlist && response.ok && request.method !== 'HEAD') {
     const text = new TextDecoder().decode(await bounded(response, META_LIMIT));
-    const rewritten = await rewritePlaylist(text, async child => {
-      const next = new URL(child, url).href;
-      await checkedDestination(next, new URL(request.url).origin);
-      return new URL(await mediaUrl({url: next, headers: redirectHeaders(token.headers, token.url, next), cookies: jar}, owner, env), request.url).href;
-    });
-    outgoing.set('content-type', 'application/vnd.apple.mpegurl');
-    outgoing.delete('content-length'); outgoing.delete('content-range'); outgoing.delete('etag');
-    return new Response(rewritten, {status: 200, headers: outgoing});
+    return await rewriteHlsResponse(text, url, request.url, token, jar, owner, env, outgoing, checkedHosts);
+  }
+  if (!playlist && response.ok && response.status === 200 && request.method !== 'HEAD' && response.body) {
+    const reader = response.body.getReader(), initial = [];
+    let initialLength = 0;
+    try {
+      while (initialLength < 64) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        initialLength += value.length;
+        if (initialLength > 2 * 1024 ** 3) fail('Proxy transfer limit exceeded.', 413);
+        initial.push(value);
+      }
+    } catch (error) {await reader.cancel().catch(() => {}); throw error;}
+    const prefix = new TextDecoder().decode(concatBytes(initial, initialLength)).replace(/^\uFEFF/, '').trimStart();
+    if (prefix.startsWith('#EXTM3U')) {
+      if (initialLength > META_LIMIT) {await reader.cancel().catch(() => {}); fail('Proxy response exceeds the size limit.', 413);}
+      const full = await remainingBytes(reader, initial, initialLength, META_LIMIT);
+      return await rewriteHlsResponse(new TextDecoder().decode(full), url, request.url, token, jar, owner, env, outgoing, checkedHosts);
+    }
+    return new Response(mediaStream(initial, reader), {status: response.status, headers: outgoing});
   }
   // Stream bytes without buffering a movie in Worker memory. Cap each transfer.
   let size = 0;

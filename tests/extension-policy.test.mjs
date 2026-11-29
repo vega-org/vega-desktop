@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {httpUrl, headersOf, exactUrl, redirectHeaders, requestChanges, validateRequest} from '../browser-extension/policy.mjs';
+import {httpUrl, headersOf, exactUrl, exactUrlCondition, prefixUrlCondition, redirectHeaders, requestChanges, validateRequest} from '../browser-extension/policy.mjs';
 import {APP_MATCHES, appOrigin} from '../browser-extension/app-policy.mjs';
 import {readFileSync} from 'node:fs';
 
@@ -37,9 +37,25 @@ test('provider client hints and fetch metadata reach DNR and survive redirects',
   assert.throws(() => headersOf([['Sec-CH-UA', 'value\r\nConnection: close']]));
 });
 
-test('cross-origin redirects strip credentials and custom secrets; profile credentials are removed', () => {
-  const headers = headersOf([['Cookie', 'secret=1'], ['Authorization', 'secret'], ['X-Api-Key', 'secret'], ['Referer', 'https://source.example/']]);
+test('cross-origin redirects strip credentials and custom secrets while preserving origin, referer and XMLHttpRequest; profile credentials are removed', () => {
+  const headers = headersOf([['Cookie', 'secret=1'], ['Authorization', 'secret'], ['X-Api-Key', 'secret'], ['Origin', 'https://source.example'], ['Referer', 'https://source.example/'], ['X-Requested-With', 'XMLHttpRequest']]);
   assert.deepEqual(redirectHeaders(headers, 'https://a.example/one', 'https://a.example/two'), headers);
-  assert.deepEqual(redirectHeaders(headers, 'https://a.example/', 'https://b.example/'), [['referer', 'https://source.example/']]);
+  assert.deepEqual(redirectHeaders(headers, 'https://a.example/', 'https://b.example/'), [['origin', 'https://source.example'], ['referer', 'https://source.example/'], ['x-requested-with', 'XMLHttpRequest']]);
+  assert.deepEqual(redirectHeaders(headersOf([['X-Requested-With', 'custom-secret'], ['Referer', 'https://source.example/']]), 'https://a.example/', 'https://b.example/'), [['referer', 'https://source.example/']]);
   assert.deepEqual(requestChanges([]), [{header: 'cookie', operation: 'remove'}, {header: 'authorization', operation: 'remove'}]);
+});
+
+test('DNR URL conditions avoid regexFilter on long signed URLs unless wildcards require it', () => {
+  const longSigned = `https://cdn.example/streams/token/${'a'.repeat(1100)}/master.m3u8?sig=${'b'.repeat(200)}&e=1800000000`;
+  const cond = exactUrlCondition(longSigned);
+  assert.equal(cond.urlFilter, `|${longSigned}|`);
+  assert.equal(cond.isUrlFilterCaseSensitive, true);
+  assert.equal(cond.regexFilter, undefined);
+
+  const withWildcard = exactUrlCondition('https://cdn.example/play?filter=a*b');
+  assert.ok(withWildcard.regexFilter?.startsWith('^https://'));
+  assert.equal(withWildcard.urlFilter, undefined);
+
+  const prefixCond = prefixUrlCondition('https://cdn.example/hls/123/');
+  assert.deepEqual(prefixCond, {urlFilter: '|https://cdn.example/hls/123/', isUrlFilterCaseSensitive: true});
 });

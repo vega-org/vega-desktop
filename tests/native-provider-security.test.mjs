@@ -30,3 +30,22 @@ test('native redirects reselect cookies and strip credentials across origins', a
   assert.equal(bridge.calls[2].headers['X-Api-Key'],undefined);
   assert.ok(bridge.calls.every(call=>call.isolated_cookies && call.max_redirects===0));
 });
+
+test('native cross-origin redirects preserve Origin, Referer, and XMLHttpRequest while stripping custom X-Requested-With and secrets', async()=>{
+  bridge.reset([
+    response('https://old.example/ajax',301,[['Location','https://mirror.example/ajax']]),
+    response('https://mirror.example/ajax'),
+    response('https://old.example/custom',301,[['Location','https://mirror.example/custom']]),
+    response('https://mirror.example/custom'),
+  ]);
+  await providerFetch('source-a','https://old.example/ajax',{headers:{Origin:'https://player.example',Referer:'https://old.example/watch','X-Requested-With':'XMLHttpRequest',Authorization:'Bearer secret','X-Api-Key':'secret'}});
+  assert.equal(bridge.calls[1].headers.Origin,'https://player.example');
+  assert.equal(bridge.calls[1].headers.Referer,'https://old.example/watch');
+  assert.equal(bridge.calls[1].headers['X-Requested-With'],'XMLHttpRequest');
+  assert.equal(bridge.calls[1].headers.Authorization,undefined);
+  assert.equal(bridge.calls[1].headers['X-Api-Key'],undefined);
+
+  await providerFetch('source-a','https://old.example/custom',{headers:{'X-Requested-With':'custom-secret',Authorization:'Bearer secret'}});
+  assert.equal(bridge.calls[3].headers['X-Requested-With'],undefined);
+  assert.equal(bridge.calls[3].headers.Authorization,undefined);
+});

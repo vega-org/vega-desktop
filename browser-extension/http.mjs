@@ -1,4 +1,4 @@
-import {MAX_BODY, exactUrl, requestChanges, redirectHeaders, validateRequest, httpUrl} from './policy.mjs';
+import {MAX_BODY, exactUrlCondition, requestChanges, redirectHeaders, validateRequest, httpUrl} from './policy.mjs';
 import {cookieHeader, decodeCookieJar, responseCookies, suppliedCookies} from './cookieRules.mjs';
 import {assertPublicDestination} from './network-guard.mjs';
 
@@ -60,13 +60,30 @@ async function readBounded(response, signal) {
   return Array.from(bytes);
 }
 
+async function readPrefix(response, limit, signal) {
+  if (!response.body || limit <= 0) return [];
+  const reader = response.body.getReader(), chunks = []; let length = 0;
+  try {
+    while (length < limit) {
+      signal.throwIfAborted();
+      const {done, value} = await reader.read(); if (done) break;
+      const take = value.subarray(0, Math.max(0, limit - length));
+      length += take.length;
+      chunks.push(take);
+    }
+  } finally {await reader.cancel().catch(() => {});}
+  const bytes = new Uint8Array(length); let offset = 0;
+  for (const chunk of chunks) {bytes.set(chunk, offset); offset += chunk.length;}
+  return Array.from(bytes);
+}
+
 export function request(input, signal, delivery = {}) {
   const validated = validateRequest(input);
-  const task = queue.then(() => perform({...validated, cookies: delivery.cookies ?? validated.cookies}, signal, delivery.headersOnly === true));
+  const task = queue.then(() => perform({...validated, cookies: delivery.cookies ?? validated.cookies}, signal, delivery.headersOnly === true, delivery.peekBytes || 0));
   queue = task.catch(() => {}); return task;
 }
 
-async function perform(input, signal, headersOnly) {
+async function perform(input, signal, headersOnly, peekBytes = 0) {
   let url = input.url, method = input.method, headers = input.headers, body = input.body;
   let jar = input.cookies ? decodeCookieJar({version: 2, cookies: input.cookies}) : suppliedCookies([], url, new Map(headers).get('cookie') || '');
   const cookieUpdates = [];
@@ -76,7 +93,7 @@ async function perform(input, signal, headersOnly) {
     let response, captured;
     try {
       await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [1], addRules: [{
-        id: 1, priority: 1, condition: {regexFilter: exactUrl(url), isUrlFilterCaseSensitive: true, tabIds: [-1], initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest']},
+        id: 1, priority: 1, condition: {...exactUrlCondition(url), tabIds: [-1], initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest']},
         action: {type: 'modifyHeaders', requestHeaders: requestChanges(headers)},
       }]});
       signal.throwIfAborted(); const session = active = {url};
@@ -93,8 +110,14 @@ async function perform(input, signal, headersOnly) {
       const setCookies = responseHeaders.filter(([name]) => name.toLowerCase() === 'set-cookie').map(([, value]) => value);
       jar = responseCookies(jar, url, setCookies);
       if (!redirect || !location || input.redirect === 'manual') {
-        if (headersOnly) await response.body?.cancel();
-        return {url, status, headers: responseHeaders, cookieUpdates, body: headersOnly || redirect || method === 'HEAD' ? [] : await readBounded(response, signal)};
+        if (headersOnly) {
+          await response.body?.cancel();
+          return {url, status, headers: responseHeaders, cookieUpdates, body: []};
+        }
+        const responseBody = redirect || method === 'HEAD' ? []
+          : peekBytes > 0 ? await readPrefix(response, peekBytes, signal)
+          : await readBounded(response, signal);
+        return {url, status, headers: responseHeaders, cookieUpdates, body: responseBody};
       }
       await response.body?.cancel();
       if (input.redirect === 'error') throw new Error('Redirects are disabled for this request.');
