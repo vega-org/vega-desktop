@@ -17,9 +17,12 @@ import useThemeStore from './zustand/themeStore';
 import useWatchHistoryStore from './zustand/watchHistrory';
 import {
   createLibraryBackup,
+  getExistingLibraryItemCount,
+  hasExistingLibraryData,
   restoreLibraryBackup,
   validateLibraryBackup,
   type LibraryBackup,
+  type LibraryRestoreMode,
 } from './libraryBackup';
 
 // Bump only when older apps would misread the file. New optional sections
@@ -33,6 +36,29 @@ export type BackupSelection = {
   history: boolean;
   progress: boolean;
 };
+
+export type BackupRestoreMode = LibraryRestoreMode;
+
+export type BackupConflictSection = 'library' | 'providers' | 'history' | 'progress';
+
+export type BackupImportModes = Partial<Record<BackupConflictSection, BackupRestoreMode>>;
+
+export interface BackupImportSectionInfo {
+  key: BackupConflictSection;
+  title: string;
+  description: string;
+  hasExisting: boolean;
+  existingCount: number;
+  backupCount: number;
+  existingLabel?: string;
+  backupLabel?: string;
+}
+
+export interface BackupImportInspection {
+  hasSettings: boolean;
+  sections: BackupImportSectionInfo[];
+  hasAnyConflict: boolean;
+}
 
 export const ALL_BACKUP_SECTIONS: BackupSelection = {
   settings: true,
@@ -412,37 +438,67 @@ const mergeCacheProgress = (key: string, imported: WatchProgress): void => {
   }
 };
 
-export const restoreHistoryBackup = (history?: BackupHistoryItem[]): void => {
+const clearStoredWatchProgress = (): void => {
+  for (const key of cacheStorage.getKeys()) {
+    if (!key) continue;
+    if (parseWatchProgress(cacheStorage.getString(key)) !== null) {
+      cacheStorage.delete(key);
+    }
+  }
+};
+
+const countStoredWatchProgress = (): number => {
+  let count = 0;
+  for (const key of cacheStorage.getKeys()) {
+    if (key && parseWatchProgress(cacheStorage.getString(key)) !== null) {
+      count += 1;
+    }
+  }
+  return count;
+};
+
+const toWatchHistoryItem = (item: BackupHistoryItem): WatchHistoryItem => {
+  const convertedId =
+    item.episode.sourceLink || item.episode.id || item.episode.link || item.id;
+  return {
+    id: convertedId,
+    title: item.title,
+    link: item.infoUrl,
+    provider: item.providerValue,
+    timestamp: item.updatedAt,
+    lastPlayed: item.updatedAt,
+    progress: item.position,
+    currentTime: item.position,
+    duration: item.duration,
+    type: item.type,
+    isSeries: item.type === 'series',
+    episode: {
+      ...item.episode,
+      id: item.episode.id || item.episode.link,
+    },
+    ...(item.episodeTitle !== undefined ? {episodeTitle: item.episodeTitle} : {}),
+    ...(item.seasonTitle !== undefined ? {seasonTitle: item.seasonTitle} : {}),
+    ...(item.poster !== undefined ? {poster: item.poster} : {}),
+    ...(item.background !== undefined ? {background: item.background} : {}),
+  };
+};
+
+export const restoreHistoryBackup = (
+  history?: BackupHistoryItem[],
+  mode: BackupRestoreMode = 'merge',
+  syncProgress = true,
+): void => {
   if (history === undefined) return;
   validateHistoryBackup(history);
   const itemMap = new Map<string, WatchHistoryItem>();
-  for (const existing of watchHistoryStorage.getWatchHistory()) {
-    itemMap.set(existing.id, existing);
+  if (mode === 'merge') {
+    for (const existing of watchHistoryStorage.getWatchHistory()) {
+      itemMap.set(existing.id, existing);
+    }
   }
   for (const item of history) {
-    const convertedId =
-      item.episode.sourceLink || item.episode.id || item.episode.link || item.id;
-    const converted: WatchHistoryItem = {
-      id: convertedId,
-      title: item.title,
-      link: item.infoUrl,
-      provider: item.providerValue,
-      timestamp: item.updatedAt,
-      lastPlayed: item.updatedAt,
-      progress: item.position,
-      currentTime: item.position,
-      duration: item.duration,
-      type: item.type,
-      isSeries: item.type === 'series',
-      episode: {
-        ...item.episode,
-        id: item.episode.id || item.episode.link,
-      },
-      ...(item.episodeTitle !== undefined ? {episodeTitle: item.episodeTitle} : {}),
-      ...(item.seasonTitle !== undefined ? {seasonTitle: item.seasonTitle} : {}),
-      ...(item.poster !== undefined ? {poster: item.poster} : {}),
-      ...(item.background !== undefined ? {background: item.background} : {}),
-    };
+    const converted = toWatchHistoryItem(item);
+    const convertedId = converted.id;
     const existing = itemMap.get(convertedId) ?? itemMap.get(item.id);
     const existingTime = existing ? existing.timestamp ?? existing.lastPlayed ?? 0 : -1;
     if (!existing || item.updatedAt > existingTime) {
@@ -451,7 +507,7 @@ export const restoreHistoryBackup = (history?: BackupHistoryItem[]): void => {
       }
       itemMap.set(convertedId, converted);
     }
-    if (item.duration > 0) {
+    if (syncProgress && item.duration > 0) {
       const progress: WatchProgress = {position: item.position, duration: item.duration};
       const keys = [item.episode.id, item.episode.sourceLink, item.episode.link].filter(
         (key): key is string => Boolean(key),
@@ -461,12 +517,12 @@ export const restoreHistoryBackup = (history?: BackupHistoryItem[]): void => {
       }
     }
   }
-  const merged = Array.from(itemMap.values())
+  const nextHistory = Array.from(itemMap.values())
     .sort((a, b) => (b.timestamp ?? b.lastPlayed ?? 0) - (a.timestamp ?? a.lastPlayed ?? 0))
     .slice(0, 100);
-  mainStorage.setArray(WatchHistoryKeys.WATCH_HISTORY, merged);
+  mainStorage.setArray(WatchHistoryKeys.WATCH_HISTORY, nextHistory);
   useWatchHistoryStore.setState({
-    history: merged.map(item => ({
+    history: nextHistory.map(item => ({
       ...item,
       lastPlayed: item.timestamp,
       currentTime: item.progress || 0,
@@ -474,9 +530,22 @@ export const restoreHistoryBackup = (history?: BackupHistoryItem[]): void => {
   });
 };
 
-export const restoreProgressBackup = (progress?: Record<string, WatchProgress>): void => {
+export const restoreProgressBackup = (
+  progress?: Record<string, WatchProgress>,
+  mode: BackupRestoreMode = 'merge',
+): void => {
   if (progress === undefined) return;
   validateProgressBackup(progress);
+  if (mode === 'replace') {
+    clearStoredWatchProgress();
+    for (const [key, imported] of Object.entries(progress)) {
+      cacheStorage.setString(
+        key,
+        JSON.stringify({position: imported.position, duration: imported.duration}),
+      );
+    }
+    return;
+  }
   for (const [key, imported] of Object.entries(progress)) {
     mergeCacheProgress(key, imported);
   }
@@ -587,13 +656,225 @@ export const parseBackup = (text: string): VegaBackup => {
   return data;
 };
 
-export const restoreBackup = (backup: VegaBackup): void => {
+const EMPTY_PROVIDER: ProviderExtension = {
+  value: '',
+  display_name: '',
+  type: 'global',
+  installed: false,
+  disabled: false,
+  version: '0.0.1',
+  icon: '',
+  source: {author: '', url: ''},
+};
+
+const restoreProvidersBackup = (
+  providersData?: VegaBackup['providers'],
+  mode: BackupRestoreMode = 'replace',
+): void => {
+  if (providersData === undefined) return;
+  const {installed, sources, modules, disabled, selected} = providersData;
+
+  if (mode === 'replace') {
+    const providers = Array.isArray(installed) ? installed.filter(isProvider) : undefined;
+    if (providers) {
+      mainStorage.setArray(ExtensionKeys.INSTALLED_PROVIDERS, providers);
+      useContentStore.getState().setInstalledProviders(providers);
+    }
+    if (Array.isArray(sources)) {
+      mainStorage.setArray(
+        ExtensionKeys.PROVIDER_SOURCES,
+        sources.filter(isProviderSource),
+      );
+    }
+    if (Array.isArray(modules)) {
+      mainStorage.setArray(
+        ExtensionKeys.PROVIDER_MODULES,
+        modules.filter(isProviderModule),
+      );
+    }
+    mainStorage.setArray(
+      ProvidersKeys.DISABLED_PROVIDERS,
+      isStringArray(disabled) ? disabled : [],
+    );
+    if (isProvider(selected)) {
+      useContentStore.getState().setProvider(selected);
+    } else if (providers) {
+      useContentStore.getState().setProvider(providers[0] ?? EMPTY_PROVIDER);
+    }
+    return;
+  }
+
+  if (Array.isArray(installed)) {
+    const mergedMap = new Map<string, ProviderExtension>();
+    const providerKey = (item: ProviderExtension) =>
+      `${item.source?.author || ''}:${item.value}`;
+    for (const item of mainStorage.getArray<ProviderExtension>(ExtensionKeys.INSTALLED_PROVIDERS) || []) {
+      if (isProvider(item)) mergedMap.set(providerKey(item), item);
+    }
+    for (const item of installed.filter(isProvider)) {
+      mergedMap.set(providerKey(item), item);
+    }
+    const merged = Array.from(mergedMap.values());
+    mainStorage.setArray(ExtensionKeys.INSTALLED_PROVIDERS, merged);
+    useContentStore.getState().setInstalledProviders(merged);
+  }
+  if (Array.isArray(sources)) {
+    const mergedMap = new Map<string, ProviderSource>();
+    let hasDefault = false;
+    for (const item of mainStorage.getArray<ProviderSource>(ExtensionKeys.PROVIDER_SOURCES) || []) {
+      if (!isProviderSource(item)) continue;
+      const author = item.author.trim();
+      if (!author) continue;
+      const normalized: ProviderSource = {...item, author};
+      if (normalized.isDefault) {
+        if (hasDefault) {
+          normalized.isDefault = false;
+        } else {
+          hasDefault = true;
+        }
+      }
+      mergedMap.set(author, normalized);
+    }
+    for (const item of sources.filter(isProviderSource)) {
+      const author = item.author.trim();
+      if (!author) continue;
+      const existing = mergedMap.get(author);
+      let nextIsDefault = false;
+      if (existing?.isDefault) {
+        nextIsDefault = true;
+      } else if (item.isDefault && !hasDefault) {
+        nextIsDefault = true;
+        hasDefault = true;
+      }
+      mergedMap.set(author, {
+        ...item,
+        author,
+        isDefault: nextIsDefault,
+      });
+    }
+    const mergedSources = Array.from(mergedMap.values());
+    if (mergedSources.length > 0 && !mergedSources.some(s => s.isDefault)) {
+      mergedSources[0] = {...mergedSources[0], isDefault: true};
+    }
+    mainStorage.setArray(ExtensionKeys.PROVIDER_SOURCES, mergedSources);
+  }
+  if (Array.isArray(modules)) {
+    const mergedMap = new Map<string, ProviderModule>();
+    const moduleKey = (item: ProviderModule) =>
+      `${item.sourceAuthor || ''}:${item.value}`;
+    for (const item of mainStorage.getArray<ProviderModule>(ExtensionKeys.PROVIDER_MODULES) || []) {
+      if (isProviderModule(item)) mergedMap.set(moduleKey(item), item);
+    }
+    for (const item of modules.filter(isProviderModule)) {
+      const key = moduleKey(item);
+      const existing = mergedMap.get(key);
+      if (!existing || (item.cachedAt ?? 0) >= (existing.cachedAt ?? 0)) {
+        mergedMap.set(key, item);
+      }
+    }
+    mainStorage.setArray(ExtensionKeys.PROVIDER_MODULES, Array.from(mergedMap.values()));
+  }
+  if (isStringArray(disabled)) {
+    const mergedDisabled = Array.from(
+      new Set([
+        ...(mainStorage.getArray<string>(ProvidersKeys.DISABLED_PROVIDERS) || []),
+        ...disabled,
+      ]),
+    );
+    mainStorage.setArray(ProvidersKeys.DISABLED_PROVIDERS, mergedDisabled);
+  }
+  if (!useContentStore.getState().provider?.value && isProvider(selected)) {
+    useContentStore.getState().setProvider(selected);
+  }
+};
+
+export const inspectBackupImport = (backup: VegaBackup): BackupImportInspection => {
+  const sections: BackupImportSectionInfo[] = [];
+
+  if (backup.library !== undefined) {
+    sections.push({
+      key: 'library',
+      title: 'Library',
+      description: 'Saved watchlist titles, categories and assignments',
+      hasExisting: hasExistingLibraryData(),
+      existingCount: getExistingLibraryItemCount(),
+      backupCount: backup.library.items.length,
+    });
+  }
+
+  if (backup.history !== undefined) {
+    const existingCount = watchHistoryStorage.getWatchHistory().length;
+    sections.push({
+      key: 'history',
+      title: 'Continue watching & history',
+      description: 'Continue watching titles and resume positions',
+      hasExisting: existingCount > 0,
+      existingCount,
+      backupCount: backup.history.length,
+    });
+  }
+
+  if (backup.progress !== undefined) {
+    const existingCount = countStoredWatchProgress();
+    sections.push({
+      key: 'progress',
+      title: 'Watch progress',
+      description: 'Watched and partly watched episodes',
+      hasExisting: existingCount > 0,
+      existingCount,
+      backupCount: Object.keys(backup.progress).length,
+    });
+  }
+
+  if (backup.providers !== undefined) {
+    const existingProviders =
+      mainStorage.getArray<ProviderExtension>(ExtensionKeys.INSTALLED_PROVIDERS) || [];
+    const existingSources =
+      mainStorage.getArray<ProviderSource>(ExtensionKeys.PROVIDER_SOURCES) || [];
+    const existingLabel =
+      existingProviders.length === 0 && existingSources.length > 0
+        ? `${existingSources.length} ${existingSources.length === 1 ? 'source' : 'sources'} existing`
+        : undefined;
+    const backupLabel = existingLabel
+      ? `${backup.providers.installed.length} providers in backup`
+      : undefined;
+    sections.push({
+      key: 'providers',
+      title: 'Providers',
+      description: 'Installed providers and sources',
+      hasExisting: existingProviders.length > 0 || existingSources.length > 0,
+      existingCount: existingProviders.length,
+      backupCount: backup.providers.installed.length,
+      ...(existingLabel ? {existingLabel} : {}),
+      ...(backupLabel ? {backupLabel} : {}),
+    });
+  }
+
+  return {
+    hasSettings: backup.settings !== undefined,
+    sections,
+    hasAnyConflict: sections.some(section => section.hasExisting),
+  };
+};
+
+export const restoreBackup = (
+  backup: VegaBackup,
+  options?: {modes?: BackupImportModes},
+): void => {
   validateLibraryBackup(backup.library);
   validateHistoryBackup(backup.history);
   validateProgressBackup(backup.progress);
-  restoreLibraryBackup(backup.library);
-  restoreHistoryBackup(backup.history);
-  restoreProgressBackup(backup.progress);
+
+  const libraryMode = options?.modes?.library ?? 'replace';
+  const providersMode = options?.modes?.providers ?? 'replace';
+  const historyMode = options?.modes?.history ?? 'merge';
+  const progressMode = options?.modes?.progress ?? 'merge';
+
+  restoreLibraryBackup(backup.library, libraryMode);
+  const syncHistoryProgress =
+    backup.progress === undefined || progressMode !== 'replace';
+  restoreHistoryBackup(backup.history, historyMode, syncHistoryProgress);
+  restoreProgressBackup(backup.progress, progressMode);
 
   if (backup.settings !== undefined) {
     const settings = backup.settings || {};
@@ -618,32 +899,7 @@ export const restoreBackup = (backup: VegaBackup): void => {
     });
   }
 
-  if (backup.providers !== undefined) {
-    const {installed, sources, modules, disabled, selected} = backup.providers;
-    if (Array.isArray(installed)) {
-      const providers = installed.filter(isProvider);
-      mainStorage.setArray(ExtensionKeys.INSTALLED_PROVIDERS, providers);
-      useContentStore.getState().setInstalledProviders(providers);
-    }
-    if (Array.isArray(sources)) {
-      mainStorage.setArray(
-        ExtensionKeys.PROVIDER_SOURCES,
-        sources.filter(isProviderSource),
-      );
-    }
-    if (Array.isArray(modules)) {
-      mainStorage.setArray(
-        ExtensionKeys.PROVIDER_MODULES,
-        modules.filter(isProviderModule),
-      );
-    }
-    if (isStringArray(disabled)) {
-      mainStorage.setArray(ProvidersKeys.DISABLED_PROVIDERS, disabled);
-    }
-    if (isProvider(selected)) {
-      useContentStore.getState().setProvider(selected);
-    }
-  }
+  restoreProvidersBackup(backup.providers, providersMode);
 };
 
 export const describeBackupSections = (backup: VegaBackup): string =>

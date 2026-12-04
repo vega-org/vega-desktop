@@ -1,6 +1,12 @@
 import {mainStorage} from './storage/StorageService';
-import {watchListStorage} from './storage/WatchListStorage';
-import {WatchListKeys, type WatchListItem, type LibraryCollection} from './storage/WatchListStorage';
+import {
+  DEFAULT_COLLECTION,
+  DEFAULT_COLLECTION_ID,
+  watchListStorage,
+  WatchListKeys,
+  type LibraryCollection,
+  type WatchListItem,
+} from './storage/WatchListStorage';
 import useWatchListStore from './zustand/watchListStore';
 
 export interface LibraryBackup {
@@ -8,10 +14,39 @@ export interface LibraryBackup {
   collections: LibraryCollection[];
 }
 
+export type LibraryRestoreMode = 'merge' | 'replace';
+
 export const createLibraryBackup = (): LibraryBackup => ({
   items: watchListStorage.getWatchList(),
   collections: watchListStorage.getCollections(),
 });
+
+export const getExistingLibraryItemCount = (): number =>
+  watchListStorage.getWatchList().length;
+
+export const hasExistingLibraryData = (): boolean => {
+  if (watchListStorage.getWatchList().length > 0) {
+    return true;
+  }
+  const collections = (
+    mainStorage.getArray<LibraryCollection>(WatchListKeys.COLLECTIONS) || []
+  ).filter(c => Boolean(c?.id && c.name));
+  if (collections.length > 1) {
+    return true;
+  }
+  if (collections.length === 1) {
+    const [only] = collections;
+    return (
+      only.id !== DEFAULT_COLLECTION_ID ||
+      only.name !== DEFAULT_COLLECTION.name ||
+      only.icon !== DEFAULT_COLLECTION.icon ||
+      only.createdAt !== 0 ||
+      only.updatedAt !== 0 ||
+      Boolean(only.color)
+    );
+  }
+  return false;
+};
 
 export const validateLibraryBackup = (value: unknown): void => {
   if (value === undefined) return;
@@ -31,12 +66,81 @@ export const validateLibraryBackup = (value: unknown): void => {
   }
 };
 
-export const restoreLibraryBackup = (library?: LibraryBackup): void => {
+const mergeCollections = (
+  existing: LibraryCollection[],
+  imported: LibraryCollection[],
+): LibraryCollection[] => {
+  const byId = new Map<string, LibraryCollection>();
+  for (const collection of existing) {
+    if (collection?.id && collection.name) {
+      byId.set(collection.id, collection);
+    }
+  }
+  for (const collection of imported) {
+    const current = byId.get(collection.id);
+    if (!current) {
+      byId.set(collection.id, collection);
+      continue;
+    }
+    const newer = collection.updatedAt > current.updatedAt ? collection : current;
+    byId.set(collection.id, {
+      ...newer,
+      createdAt: Math.min(current.createdAt, collection.createdAt),
+      updatedAt: Math.max(current.updatedAt, collection.updatedAt),
+    });
+  }
+  return Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
+};
+
+const mergeItems = (
+  existing: WatchListItem[],
+  imported: WatchListItem[],
+): WatchListItem[] => {
+  const byLink = new Map<string, WatchListItem>();
+  for (const item of existing) {
+    if (item?.link) {
+      byLink.set(item.link, item);
+    }
+  }
+  for (const item of imported) {
+    const current = byLink.get(item.link);
+    if (!current) {
+      byLink.set(item.link, item);
+      continue;
+    }
+    const currentTime = current.updatedAt ?? 0;
+    const importedTime = item.updatedAt ?? 0;
+    const newer = importedTime > currentTime ? item : current;
+    const mergedUpdatedAt = Math.max(currentTime, importedTime);
+    const collections = Array.from(
+      new Set([...(current.collections || []), ...(item.collections || [])]),
+    );
+    byLink.set(item.link, {
+      ...newer,
+      ...(collections.length > 0 ? {collections} : {}),
+      ...(mergedUpdatedAt > 0 ? {updatedAt: mergedUpdatedAt} : {}),
+    });
+  }
+  return Array.from(byLink.values());
+};
+
+export const restoreLibraryBackup = (
+  library?: LibraryBackup,
+  mode: LibraryRestoreMode = 'replace',
+): void => {
   if (library === undefined) return;
   validateLibraryBackup(library);
-  mainStorage.setArray(WatchListKeys.WATCH_LIST, library.items);
-  mainStorage.setArray(WatchListKeys.COLLECTIONS, library.collections);
+  const nextCollections =
+    mode === 'merge'
+      ? mergeCollections(watchListStorage.getCollections(), library.collections)
+      : library.collections;
+  const nextItems =
+    mode === 'merge'
+      ? mergeItems(watchListStorage.getWatchList(), library.items)
+      : library.items;
+  mainStorage.setArray(WatchListKeys.WATCH_LIST, nextItems);
+  mainStorage.setArray(WatchListKeys.COLLECTIONS, nextCollections);
   // Preserve an intentionally deleted default category, including an empty library.
   mainStorage.setBool(WatchListKeys.DEFAULT_COLLECTION_ADDED, true);
-  useWatchListStore.setState({watchList: library.items, collections: library.collections});
+  useWatchListStore.setState({watchList: nextItems, collections: nextCollections});
 };
