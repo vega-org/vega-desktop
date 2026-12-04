@@ -49,6 +49,7 @@ async function wafEval<T>(script: string, label: string): Promise<T | undefined>
 }
 
 const GRAB_HTML_JS = '(function(){try{return document.documentElement.outerHTML;}catch(e){return "";}})()';
+const GRAB_UA_JS = '(function(){try{return navigator.userAgent;}catch(e){return "";}})()';
 
 /**
  * Script for OpenWebViewOptions.injectedJavaScript, same contract as mobile.
@@ -139,6 +140,8 @@ export const WafDialog: React.FC = () => {
         // Page response like mobile: the injected script's payload, else the
         // rendered HTML of the page.
         const pageData = dismissed ? '' : data ?? (await wafEval<string>(GRAB_HTML_JS, labelFor(req))) ?? '';
+        // cf_clearance is bound to the solving browser's User-Agent; retries must reuse it.
+        const realUserAgent = dismissed ? undefined : await wafEval<string>(GRAB_UA_JS, labelFor(req));
         const cookiesRaw = await invoke<CookieInfo[]>('get_cookies_for_url', {
           webviewLabel: labelFor(req),
           url: req.url,
@@ -176,7 +179,7 @@ export const WafDialog: React.FC = () => {
           cookies,
           cookieMap,
           url: req.url,
-          userAgent: req.headers?.['User-Agent'] || '',
+          userAgent: (typeof realUserAgent === 'string' && realUserAgent) || req.headers?.['User-Agent'] || '',
           expires: expiresAt || undefined,
         };
         if (dismissed) req.reject(new Error('WAF_DIALOG_CANCELLED'));
@@ -222,15 +225,15 @@ export const WafDialog: React.FC = () => {
       }
       if (disposed || request.signal?.aborted) return;
 
-      const customUserAgent = request.headers?.['User-Agent'] || request.headers?.['user-agent'];
-
+      // Keep WebView2's own User-Agent. A spoofed one (e.g. the Mac Chrome
+      // default) contradicts the engine's client hints and navigator.platform,
+      // and Turnstile then never clears.
       const webview = new WebviewWindow(labelFor(request), {
         url: request.url,
         title: request.title || 'Security Check - Please complete the challenge',
         width: 800,
         height: 600,
         center: true,
-        userAgent: customUserAgent,
         // A private session per solve: no cookies from earlier solves (maybe
         // another author's) and none left behind. The solved cookies are
         // read before the window closes and saved to the author's jar.
