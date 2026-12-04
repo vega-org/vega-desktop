@@ -9,6 +9,9 @@ import {
   LuCaptions as Captions,
   LuSlidersHorizontal as Sliders,
   LuInfo as Info,
+  LuSearch as Search,
+  LuX as X,
+  LuHistory as History,
 } from "react-icons/lu";
 import { PlayerSettings } from "../components/settings/PlayerSettings";
 import { SubtitleSettings } from "../components/settings/SubtitleSettings";
@@ -20,6 +23,13 @@ import { useAppUpdateStore } from "../lib/zustand/appUpdateStore";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { Switch } from "../components/ui/switch";
 import { settingsStorage } from "../lib/storage";
+import type { UpdateChannel } from "../lib/storage/SettingsStorage";
+import {
+  getRecentSettingsSearches,
+  recordSettingsSearch,
+  searchDesktopSettings,
+  type SettingsSearchEntry,
+} from "../lib/settingsSearch";
 import {
   exportLogs,
   isDetailedLoggingEnabled,
@@ -74,6 +84,95 @@ export const SettingsPage: React.FC = () => {
   const [pendingImportBackup, setPendingImportBackup] = React.useState<VegaBackup | null>(null);
   const [pendingImportInspection, setPendingImportInspection] =
     React.useState<BackupImportInspection | null>(null);
+  const [updateChannel, setUpdateChannel] = React.useState<UpdateChannel>(() =>
+    settingsStorage.getUpdateChannel(),
+  );
+  const [internalUnlocked, setInternalUnlocked] = React.useState<boolean>(() =>
+    settingsStorage.isInternalChannelUnlocked(),
+  );
+  const versionTapCountRef = React.useRef(0);
+  const versionTapTimerRef = React.useRef<number | null>(null);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [searchFocused, setSearchFocused] = React.useState(false);
+  const [recentSearches, setRecentSearches] = React.useState<string[]>(() =>
+    getRecentSettingsSearches(),
+  );
+  const settingsContentRef = React.useRef<HTMLDivElement>(null);
+  const highlightTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (versionTapTimerRef.current) {
+        clearTimeout(versionTapTimerRef.current);
+      }
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const searchResults = React.useMemo(
+    () => searchDesktopSettings(searchQuery),
+    [searchQuery],
+  );
+
+  const jumpToSetting = (entry: SettingsSearchEntry) => {
+    const container = settingsContentRef.current;
+    if (!container) return;
+    const matchTargets = (
+      entry.targets?.length ? entry.targets : [entry.target || entry.label]
+    ).map((target) => target.toLowerCase());
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>(".settings-row"),
+    );
+    const matchedRow =
+      rows.find((row) => {
+        const heading = row.querySelector("h3")?.textContent?.trim().toLowerCase();
+        return Boolean(heading && matchTargets.some((target) => heading.includes(target)));
+      }) ||
+      rows.find((row) => {
+        const text = row.textContent?.toLowerCase();
+        return Boolean(text && matchTargets.some((target) => text.includes(target)));
+      });
+    if (matchedRow) {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+      rows.forEach((row) => row.classList.remove("settings-row-highlight"));
+      matchedRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      matchedRow.classList.add("settings-row-highlight");
+      highlightTimerRef.current = window.setTimeout(() => {
+        matchedRow.classList.remove("settings-row-highlight");
+        highlightTimerRef.current = null;
+      }, 1800);
+    }
+    if (searchQuery.trim()) {
+      setRecentSearches(recordSettingsSearch(searchQuery));
+    }
+    setSearchFocused(false);
+  };
+
+  const handleVersionTap = () => {
+    if (internalUnlocked) return;
+    if (versionTapTimerRef.current) {
+      clearTimeout(versionTapTimerRef.current);
+    }
+    versionTapCountRef.current += 1;
+    if (versionTapCountRef.current >= 7) {
+      versionTapCountRef.current = 0;
+      settingsStorage.unlockInternalChannel();
+      setInternalUnlocked(true);
+      toast({
+        title: "Internal Channel Unlocked",
+        message: "You can now select the Internal update channel in About.",
+        type: "success",
+      });
+      return;
+    }
+    versionTapTimerRef.current = window.setTimeout(() => {
+      versionTapCountRef.current = 0;
+    }, 2000);
+  };
 
   const handleConfirmExport = async (selection: BackupSelection) => {
     if (backupBusy) return;
@@ -145,7 +244,88 @@ export const SettingsPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="settings-content">
+      <div className="settings-search-container">
+        <div className="settings-search-input-wrap">
+          <Search size={17} className="settings-search-icon" aria-hidden="true" />
+          <input
+            type="text"
+            className="settings-search-input"
+            placeholder="Search settings..."
+            aria-label="Search settings"
+            value={searchQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && searchResults.length > 0) {
+                e.preventDefault();
+                jumpToSetting(searchResults[0]);
+              } else if (e.key === "Escape") {
+                setSearchQuery("");
+                setSearchFocused(false);
+              }
+            }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="settings-search-clear"
+              aria-label="Clear search"
+              onClick={() => setSearchQuery("")}
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+        {searchFocused &&
+          (searchQuery.trim() ? (
+            <div className="settings-search-dropdown" role="listbox">
+              {searchResults.length > 0 ? (
+                searchResults.map((entry) => (
+                  <button
+                    key={`${entry.section}:${entry.label}`}
+                    type="button"
+                    className="settings-search-result"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      jumpToSetting(entry);
+                    }}
+                  >
+                    <span className="settings-search-result-label">
+                      {entry.label}
+                    </span>
+                    <span className="settings-search-result-section">
+                      {entry.section}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="settings-search-empty">No matching settings</div>
+              )}
+            </div>
+          ) : recentSearches.length > 0 ? (
+            <div className="settings-search-dropdown" role="listbox">
+              <div className="settings-search-heading">Recent searches</div>
+              {recentSearches.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  className="settings-search-result"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setSearchQuery(term);
+                  }}
+                >
+                  <span className="settings-search-result-label">
+                    <History size={14} aria-hidden="true" /> {term}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null)}
+      </div>
+
+      <div className="settings-content" ref={settingsContentRef}>
         {/* Appearance Group */}
         <section className="settings-group">
           <h2
@@ -292,7 +472,13 @@ export const SettingsPage: React.FC = () => {
             <div className="settings-row">
               <div className="settings-info">
                 <h3 className="label-lg">{isTauriRuntime() ? "Vega Desktop" : "Vega"}</h3>
-                <p className="body-md text-muted">{appVersion}</p>
+                <p
+                  className="body-md text-muted"
+                  onClick={handleVersionTap}
+                  style={{ cursor: "default", userSelect: "none" }}
+                >
+                  {appVersion}
+                </p>
                 {(isTauriRuntime() || webosVersion) && (
                   <FocusableButton
                     className="theme-toggle-btn active"
@@ -323,6 +509,42 @@ export const SettingsPage: React.FC = () => {
                 )}
               </div>
             </div>
+            {((isTauriRuntime() && import.meta.env?.VITE_IS_MS_STORE !== "true") ||
+              Boolean(webosVersion)) && (
+              <>
+                <div className="settings-divider" />
+                <div className="settings-row">
+                  <div className="settings-info">
+                    <h3 className="label-lg">Update Channel</h3>
+                    <p className="body-md text-muted">
+                      Choose between stable releases or beta pre-releases.
+                    </p>
+                  </div>
+                  <div className="theme-toggle-group">
+                    {(
+                      [
+                        ["stable", "Stable"],
+                        ["beta", "Beta"],
+                        ...(internalUnlocked
+                          ? [["internal", "Internal"] as const]
+                          : []),
+                      ] as Array<[UpdateChannel, string]>
+                    ).map(([channel, label]) => (
+                      <FocusableButton
+                        key={channel}
+                        className={`theme-toggle-btn ${updateChannel === channel ? "active" : ""}`}
+                        onClick={() => {
+                          settingsStorage.setUpdateChannel(channel);
+                          setUpdateChannel(settingsStorage.getUpdateChannel());
+                        }}
+                      >
+                        {label}
+                      </FocusableButton>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
             {isTauriRuntime() && <><div className="settings-divider" />
             <div className="settings-row">
               <div className="settings-info">

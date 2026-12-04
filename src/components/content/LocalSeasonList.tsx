@@ -10,7 +10,7 @@ import {
 import { localContentLink } from "../../lib/localContent/library";
 import { listLocalFolder } from "../../lib/localContent/files";
 import useLocalContentStore from "../../lib/zustand/localContentStore";
-import { cacheStorage } from "../../lib/storage";
+import { cacheStorage, settingsStorage } from "../../lib/storage";
 import { EpisodeRow } from "./EpisodeRow";
 import { SeasonSelector } from "./SeasonSelector";
 import {
@@ -113,6 +113,7 @@ export function LocalSeasonList({
             progress.duration > 0
               ? Math.min(100, (progress.position / progress.duration) * 100)
               : 0;
+          const watchedThresholdPercent = settingsStorage.getWatchedPercent();
           return (
             <EpisodeRow
               key={episode.uri}
@@ -122,7 +123,7 @@ export function LocalSeasonList({
               image={matched?.thumbnail}
               localFilePath={episode.uri}
               progressPercent={percent}
-              watched={percent >= 85}
+              watched={percent > watchedThresholdPercent}
               extracting={false}
               hideDownload
               onDownload={() => {}}

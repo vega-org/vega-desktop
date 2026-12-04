@@ -7,10 +7,15 @@ import { providerManager } from "../services/ProviderManager";
 import { settingsStorage } from "../storage";
 
 import { Stream } from "../providers/types";
+import { isExcludedQuality } from "../streamQuality";
+import { createEpisodeDownloadId } from "../downloadId";
+import {
+  findEpisodeDownload,
+  findEpisodeSubtitleDownloads,
+} from "../downloadLibrary";
 import {
   useDownloadStore,
   isVideoDownloadItem,
-  isSubtitleDownloadItem,
 } from "../zustand/downloadStore";
 
 interface UseStreamOptions {
@@ -39,23 +44,37 @@ const getCompletedDownload = (activeEpisode: any, routeParams: any) => {
         item.filePath === activeEpisode.link,
     );
   }
-  const sourceMatch = Object.values(downloads).find(
-    (item) =>
-      isVideoDownloadItem(item) &&
-      item.status === "completed" &&
-      item.sourceLink &&
-      item.sourceLink === activeEpisode?.link,
-  );
-  if (sourceMatch) {
-    return sourceMatch;
-  }
   const baseTitle = routeParams?.primaryTitle || "Unknown Title";
-  const id =
+  const groupTitle = routeParams?.secondaryTitle || "Default";
+  const baseId = createEpisodeDownloadId({
+    baseTitle,
+    groupTitle,
+    itemIndex: routeParams?.linkIndex || 0,
+    episodeName: activeEpisode?.title,
+    link: activeEpisode?.sourceLink || activeEpisode?.link,
+    isDirect: routeParams?.type !== "series",
+    isSingleMovie: routeParams?.type !== "series" && (routeParams?.episodeList?.length || 0) <= 1,
+  });
+  const legacyId =
     routeParams?.type === "series"
       ? `${baseTitle}_S${routeParams?.secondaryTitle}_E${(routeParams?.linkIndex || 0) + 1}`
       : `${baseTitle}_direct_${routeParams?.linkIndex || 0}`;
-  const item = downloads[id];
-  return isVideoDownloadItem(item) && item?.status === "completed" ? item : undefined;
+  const completed = Object.values(downloads).filter(
+    (item) => isVideoDownloadItem(item) && item.status === "completed",
+  );
+  return (
+    findEpisodeDownload(completed, {
+      downloadId: baseId,
+      infoUrl: routeParams?.link || routeParams?.infoUrl,
+      link: activeEpisode?.sourceLink || activeEpisode?.link,
+      seasonTitle: routeParams?.secondaryTitle,
+      episodeName: activeEpisode?.title,
+    }) ||
+    (isVideoDownloadItem(downloads[legacyId]) &&
+    downloads[legacyId]?.status === "completed"
+      ? downloads[legacyId]
+      : undefined)
+  );
 };
 
 const getDownloadedSubtitles = async (
@@ -65,23 +84,32 @@ const getDownloadedSubtitles = async (
   if (!isTauriRuntime()) return [];
   const downloads = useDownloadStore.getState().downloads;
   const baseTitle = routeParams?.primaryTitle || "Unknown Title";
-  const episodeBaseId =
-    routeParams?.type === "series"
-      ? `${baseTitle}_S${routeParams?.secondaryTitle}_E${(routeParams?.linkIndex || 0) + 1}`
-      : `${baseTitle}_direct_${routeParams?.linkIndex || 0}`;
+  const groupTitle = routeParams?.secondaryTitle || "Default";
+  const episodeBaseId = createEpisodeDownloadId({
+    baseTitle,
+    groupTitle,
+    itemIndex: routeParams?.linkIndex || 0,
+    episodeName: activeEpisode?.title,
+    link: activeEpisode?.sourceLink || activeEpisode?.link,
+    isDirect: routeParams?.type !== "series",
+    isSingleMovie:
+      routeParams?.type !== "series" &&
+      (routeParams?.episodeList?.length || 0) <= 1,
+  });
+  const downloadedItem = getCompletedDownload(activeEpisode, routeParams);
 
   const downloadedSubs: any[] = [];
-  const completedSubItems = Object.values(downloads).filter(
-    (item) =>
-      isSubtitleDownloadItem(item) &&
-      item.status === "completed" &&
-      (item.id.startsWith(`${episodeBaseId}_subtitle_`) ||
-        (item.infoUrl &&
-          (item.infoUrl === routeParams?.link ||
-            item.infoUrl === routeParams?.infoUrl) &&
-          item.sourceLink === activeEpisode?.link) ||
-        (item.sourceLink && item.sourceLink === activeEpisode?.link)),
-  );
+  const completedSubItems = findEpisodeSubtitleDownloads(
+    Object.values(downloads),
+    {
+      downloadId: downloadedItem?.id || episodeBaseId,
+      videoDownloadId: downloadedItem?.id,
+      infoUrl: routeParams?.link || routeParams?.infoUrl,
+      link: activeEpisode?.sourceLink || activeEpisode?.link,
+      seasonTitle: routeParams?.secondaryTitle,
+      episodeName: activeEpisode?.title,
+    },
+  ).filter((item) => item.status === "completed");
 
   for (const sub of completedSubItems) {
     if (!sub.filePath) continue;
@@ -102,7 +130,6 @@ const getDownloadedSubtitles = async (
     });
   }
 
-  const downloadedItem = getCompletedDownload(activeEpisode, routeParams);
   if (downloadedItem?.baseDir && downloadedItem?.filePath) {
     try {
       const files = await invoke<{ path: string; language: string }[]>(
@@ -233,7 +260,7 @@ export const useStream = ({
       // Filter out excluded qualities
       const excludedQualities = settingsStorage.getExcludedQualities() || [];
       const filteredQualities = data?.filter(
-        (streamItem) => !excludedQualities.includes(streamItem?.quality + "p"),
+        (streamItem) => !isExcludedQuality(streamItem?.quality, excludedQualities),
       );
 
       let finalStreams =

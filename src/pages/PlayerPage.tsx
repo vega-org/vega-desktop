@@ -31,7 +31,10 @@ import {
 } from "@noriginmedia/norigin-spatial-navigation-react";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { AnimatedHourglass } from "../components/AnimatedHourglass";
-import { syncFromSharedFolder } from "../lib/sync/syncService";
+import {
+  getProgressClearedAt,
+  syncFromSharedFolder,
+} from "../lib/sync/syncService";
 import { settingsStorage } from "../lib/storage/SettingsStorage";
 import { useArtworkPalette } from "../lib/hooks/useArtworkPalette";
 import { ControlsFocusProvider } from "../lib/context/ControlsFocusContext";
@@ -475,7 +478,11 @@ const TvPlayer: React.FC<any> = ({
 
         if (isTorrentUrl(playUrl)) {
           try {
-            playUrl = await resolveTorrentStreamUrl(playUrl);
+            playUrl = await resolveTorrentStreamUrl(playUrl, {
+              episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
+              episodeTitle: activeEpisode?.title,
+              seasonTitle: state.secondaryTitle,
+            });
           } catch (e) {
             console.error(
               "Failed to resolve torrent stream for external player",
@@ -505,7 +512,15 @@ const TvPlayer: React.FC<any> = ({
         setTimeout(() => setIsLaunching(false), 2000);
       }
     },
-    [isAndroid, useExternalPlayer, useVlc],
+    [
+      isAndroid,
+      useExternalPlayer,
+      useVlc,
+      activeEpisode?.sourceLink,
+      activeEpisode?.link,
+      activeEpisode?.title,
+      state.secondaryTitle,
+    ],
   );
 
   if (streamLoading) {
@@ -1023,7 +1038,11 @@ const DesktopPlayer: React.FC<any> = ({
       let playUrl = selectedStream.link;
       if (isTorrentUrl(playUrl)) {
         toast("Preparing torrent stream for VLC...");
-        playUrl = await resolveTorrentStreamUrl(playUrl);
+        playUrl = await resolveTorrentStreamUrl(playUrl, {
+          episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
+          episodeTitle: activeEpisode?.title,
+          seasonTitle: state.secondaryTitle,
+        });
       }
       await invoke("open_external_player", {
         url: playUrl,
@@ -1036,7 +1055,14 @@ const DesktopPlayer: React.FC<any> = ({
       console.error("Failed to open VLC:", error);
       window.alert(message);
     }
-  }, [selectedStream, toast]);
+  }, [
+    selectedStream,
+    toast,
+    activeEpisode?.sourceLink,
+    activeEpisode?.link,
+    activeEpisode?.title,
+    state.secondaryTitle,
+  ]);
 
   const copyStreamLink = useCallback(async () => {
     if (!selectedStream?.link) return;
@@ -1202,11 +1228,15 @@ const DesktopPlayer: React.FC<any> = ({
       }
       const historyKey =
         activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link;
-      const syncedProgress = history.find(
-        (item) => item.id === historyKey,
-      )?.progress;
-      if (syncedProgress !== undefined) {
-        if (syncedProgress > 5) mpv.seek(syncedProgress);
+      const historyEntry = history.find((item) => item.id === historyKey);
+      const historyTime = historyEntry
+        ? historyEntry.timestamp || historyEntry.lastPlayed || 0
+        : 0;
+      if (
+        historyEntry?.progress !== undefined &&
+        historyTime > getProgressClearedAt()
+      ) {
+        if (historyEntry.progress > 5) mpv.seek(historyEntry.progress);
         return;
       }
       const uniqueEpisodeKey =
@@ -1493,7 +1523,16 @@ const DesktopPlayer: React.FC<any> = ({
 
   useEffect(() => {
     if (!mpv.isInitialized || !selectedStream?.link) return;
-    const loadKey = JSON.stringify([activeEngine, selectedStream.link, selectedStream.server, Boolean(selectedStream.drm)]);
+    const episodeLink = activeEpisode?.sourceLink || activeEpisode?.link || "";
+    const episodeTitle = activeEpisode?.title || "";
+    const loadKey = JSON.stringify([
+      activeEngine,
+      selectedStream.link,
+      selectedStream.server,
+      Boolean(selectedStream.drm),
+      episodeLink,
+      episodeTitle,
+    ]);
     if (prevStreamLinkRef.current === loadKey) return;
     prevStreamLinkRef.current = loadKey;
 
@@ -1513,6 +1552,11 @@ const DesktopPlayer: React.FC<any> = ({
         if (isTorrentUrl(selectedStream.link)) {
           toast("Connecting to torrent...", 3500);
         }
+        const torrentEpisode = {
+          episodeLink: episodeLink || undefined,
+          episodeTitle: episodeTitle || undefined,
+          seasonTitle: state.secondaryTitle,
+        };
         await mpv.loadFile(
           selectedStream.link,
           selectedStream.headers,
@@ -1520,6 +1564,7 @@ const DesktopPlayer: React.FC<any> = ({
           selectedStream.type,
           selectedStream.localBaseDir,
           selectedStream.drm,
+          torrentEpisode,
         );
       } catch (err: any) {
         console.error("loadFile failed:", err);
@@ -1534,6 +1579,10 @@ const DesktopPlayer: React.FC<any> = ({
     selectedStream?.type,
     selectedStream?.localBaseDir,
     selectedStream?.drm,
+    activeEpisode?.sourceLink,
+    activeEpisode?.link,
+    activeEpisode?.title,
+    state.secondaryTitle,
     activeEngine,
     externalSubs,
     mpv.loadFile,
@@ -1541,7 +1590,13 @@ const DesktopPlayer: React.FC<any> = ({
   ]);
 
   useEffect(() => {
-    if (mpv.currentTime > 0 && mpv.duration > 0) {
+    if (
+      !mpv.isLive &&
+      !selectedStream?.isLive &&
+      mpv.currentTime > 0 &&
+      Number.isFinite(mpv.duration) &&
+      mpv.duration > 0
+    ) {
       handleProgress({
         currentTime: mpv.currentTime,
         seekableDuration: mpv.duration,
@@ -2426,6 +2481,9 @@ const DesktopPlayer: React.FC<any> = ({
           currentTime={mpv.currentTime}
           duration={mpv.duration}
           cacheDuration={mpv.cacheDuration}
+          isLive={Boolean(selectedStream?.isLive || mpv.isLive)}
+          isSeekable={mpv.isSeekable}
+          liveEdge={mpv.liveEdge}
           primaryTitle={state.primaryTitle}
           secondaryTitle={activeEpisode?.title || state.secondaryTitle}
           nextEpisodeTitle={nextEpisodeTitle}

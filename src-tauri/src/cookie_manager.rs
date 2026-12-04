@@ -67,6 +67,21 @@ pub async fn clear_cookies_for_url<R: Runtime>(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn clear_webview_data<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    for (label, webview) in app.webview_windows() {
+        if label != "main" {
+            let _ = webview.clear_all_browsing_data();
+        }
+        if let Ok(cookies) = webview.cookies() {
+            for cookie in cookies {
+                let _ = webview.delete_cookie(cookie);
+            }
+        }
+    }
+    Ok(())
+}
+
 const WAF_WEBVIEW_LABEL: &str = "waf-solver";
 const WAF_EVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 

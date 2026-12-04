@@ -7,6 +7,9 @@ import type { SkipInterval } from "../../lib/providers/types";
 
 interface TimelineScrubberProps {
   isLive?: boolean;
+  canSeek?: boolean;
+  leftTimeLabel?: string;
+  rightTimeLabel?: string;
   duration: number;
   renderedTime: number;
   progressPercent: number;
@@ -27,6 +30,9 @@ interface TimelineScrubberProps {
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   isLive = false,
+  canSeek: canSeekProp,
+  leftTimeLabel,
+  rightTimeLabel,
   duration,
   renderedTime,
   progressPercent,
@@ -65,7 +71,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     },
   });
 
-  const canSeek = !isLive && duration > 0;
+  const canSeek =
+    canSeekProp !== undefined ? canSeekProp && duration > 0 : !isLive && duration > 0;
   const clampedProgress = Math.min(100, Math.max(0, progressPercent));
   const clampedCache = Math.min(100, Math.max(0, cachePercent));
   const stop = (e: React.MouseEvent) => e.stopPropagation();
@@ -77,7 +84,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       onClick={stop}
       onDoubleClick={stop}
     >
-      {!isLive && <span className="timeline-time">{formatTime(renderedTime)}</span>}
+      {(!isLive || canSeek) && (
+        <span className="timeline-time">
+          {leftTimeLabel ?? formatTime(renderedTime)}
+        </span>
+      )}
       <div
         ref={trackRef}
         className="timeline-track"
@@ -189,7 +200,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             return gaps;
           })}
       </div>
-      {!isLive && <span className="timeline-time right">{formatTime(duration)}</span>}
+      {(!isLive || canSeek) && (
+        <span className="timeline-time right">
+          {rightTimeLabel ?? formatTime(duration)}
+        </span>
+      )}
     </div>
   );
 };

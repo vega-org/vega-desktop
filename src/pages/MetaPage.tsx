@@ -30,15 +30,31 @@ import type { EpisodeLink, Link, Stream, SkipInterval } from "../lib/providers/t
 import { providerManager } from "../lib/services/ProviderManager";
 import { cacheStorage, type WatchHistoryItem } from "../lib/storage";
 import { settingsStorage } from "../lib/storage/SettingsStorage";
+import { getProgressClearedAt } from "../lib/sync/syncService";
+import { hasExcludedQualityInText } from "../lib/streamQuality";
+import { createEpisodeDownloadId } from "../lib/downloadId";
+import {
+  findEpisodeDownload,
+  findEpisodeSubtitleDownloads,
+  resolveEpisodeDownloadId,
+} from "../lib/downloadLibrary";
+import {
+  buildOfflinePlayerStateForDownload,
+  findCompletedDownloadForInfo,
+} from "../lib/player/offlineContinueWatching";
+import {
+  episodesUpTo,
+  markEpisodesWatched,
+  readEpisodeProgress,
+  toChronologicalEpisodes,
+} from "../lib/utils/episodeProgress";
 import useContentStore from "../lib/zustand/contentStore";
-import { useDownloadStore, isVideoDownloadItem, isSubtitleDownloadItem } from "../lib/zustand/downloadStore";
+import { useDownloadStore } from "../lib/zustand/downloadStore";
 import useWatchHistoryStore from "../lib/zustand/watchHistrory";
 import useWatchListStore from "../lib/zustand/watchListStore";
 import "./MetaPage.css";
 
 const EPISODE_SORT_ORDER_KEY_PREFIX = "episodeSortOrder";
-/** Watched fraction past which the Resume button moves on to the next episode. */
-const WATCHED_FRACTION = 0.85;
 
 type EpisodeIdentity = { id?: string; sourceLink?: string; link?: string };
 
@@ -58,7 +74,11 @@ const seasonRows = (season: Link | null, episodeList: EpisodeLink[] | undefined,
 
 /** Watched position of an episode: its history entry, else the player's saved progress. */
 const readWatched = (entry: WatchHistoryItem, episode: EpisodeIdentity) => {
-  if (entry.duration && entry.duration > 0) {
+  if (
+    entry.duration &&
+    entry.duration > 0 &&
+    (entry.timestamp || entry.lastPlayed || 0) > getProgressClearedAt()
+  ) {
     return { position: entry.progress ?? entry.currentTime ?? 0, duration: entry.duration };
   }
   for (const key of episodeKeys(episode)) {
@@ -206,6 +226,7 @@ export const MetaPage: React.FC = () => {
   const [isDialogLoading, setIsDialogLoading] = useState(false);
   const [extractingId, setExtractingId] = useState<string | null>(null);
   const [episodesProgress, setEpisodesProgress] = useState<Record<string, { position: number; duration: number }>>({});
+  const [progressVersion, setProgressVersion] = useState(0);
   const [episodeSearch, setEpisodeSearch] = useState("");
   const [selectedEpisodes, setSelectedEpisodes] = useState<Set<string>>(new Set());
   const [selectingEpisodes, setSelectingEpisodes] = useState(false);
@@ -248,8 +269,8 @@ export const MetaPage: React.FC = () => {
   const filteredLinkList = useMemo(() => {
     if (!info?.linkList) return [];
     if (!excludedQualities.length) return info.linkList;
-    const filtered = info.linkList.filter((item: Link) =>
-      !excludedQualities.some((quality) => item.title.toLowerCase().includes(quality.toLowerCase())),
+    const filtered = info.linkList.filter(
+      (item: Link) => !hasExcludedQualityInText(item.title, excludedQualities),
     );
     return filtered.length ? filtered : info.linkList;
   }, [info?.linkList, excludedQualities]);
@@ -308,29 +329,22 @@ export const MetaPage: React.FC = () => {
   useEffect(() => {
     const secondaryTitle = activeSeason?.title || "";
     const progressMap: Record<string, { position: number; duration: number }> = {};
-    const readEpisodeProgress = (episode: EpisodeLink, index: number) => {
-      const keys = [
-        episode.id,
-        episode.sourceLink,
-        episode.link,
-        `resume_${title}_${secondaryTitle}_${index}`,
-      ].filter((key): key is string => Boolean(key));
-      return keys.map((key) => cacheStorage.getString(key)).find(Boolean);
-    };
+    const readEpisodeProgressEntry = (episode: EpisodeLink, index: number) =>
+      readEpisodeProgress(episode, [`resume_${title}_${secondaryTitle}_${index}`]);
     episodeList?.forEach((episode, index) => {
-      const stored = readEpisodeProgress(episode, index);
+      const stored = readEpisodeProgressEntry(episode, index);
       if (stored) {
-        try { progressMap[index] = JSON.parse(stored); } catch { /* Ignore invalid legacy progress. */ }
+        progressMap[index] = stored;
       }
     });
     activeSeason?.directLinks?.forEach((episode, index) => {
-      const stored = readEpisodeProgress(episode, index);
+      const stored = readEpisodeProgressEntry(episode, index);
       if (stored) {
-        try { progressMap[`direct_${index}`] = JSON.parse(stored); } catch { /* Ignore invalid legacy progress. */ }
+        progressMap[`direct_${index}`] = stored;
       }
     });
     setEpisodesProgress(progressMap);
-  }, [episodeList, activeSeason, title]);
+  }, [episodeList, activeSeason, title, progressVersion]);
 
   // Newest history entry for this title. History syncs between devices, so
   // episodes played in the mobile app count too.
@@ -372,25 +386,27 @@ export const MetaPage: React.FC = () => {
     if (!pendingResume || !lastWatched || activeSeason?.title !== pendingResume.season) return;
     if (activeSeason.episodesLink && episodeLoading) return;
     setPendingResume(null);
-    const { rows: seasonItems, type } = seasonRows(activeSeason, episodeList, info?.type);
-    const index = findEpisodeIndex(seasonItems, pendingResume.episode);
+    const { rows: seasonItems, type } = seasonRows(activeSeason, episodeList, info?.type); const chronologicalItems = toChronologicalEpisodes(seasonItems, activeSeason.title);
+    const index = findEpisodeIndex(chronologicalItems, pendingResume.episode);
     if (index < 0) return;
     const { position, duration } = readWatched(lastWatched, pendingResume.episode);
-    const watched = duration > 0 && position / duration > WATCHED_FRACTION;
-    play(seasonItems, watched && seasonItems[index + 1] ? index + 1 : index, type);
+    const watched = duration > 0 && position / duration > settingsStorage.getWatchedFraction();
+    play(chronologicalItems, watched && chronologicalItems[index + 1] ? index + 1 : index, type);
   }, [pendingResume, activeSeason, episodeList, episodeLoading]);
+
+  const downloadList = useMemo(() => Object.values(downloads), [downloads]);
 
   const dialogDownloadedSubtitles = useMemo(() => {
     if (!dialogContext) return [];
-    return Object.values(downloads)
-      .filter(
-        (item) =>
-          item.status === "completed" &&
-          (item.id.startsWith(`${dialogContext.id}_subtitle_`) ||
-            (item.infoUrl === link &&
-              item.sourceLink === dialogContext.sourceLink &&
-              item.id.includes("_subtitle_"))),
-      )
+    return findEpisodeSubtitleDownloads(downloadList, {
+      downloadId: dialogContext.id,
+      videoDownloadId: dialogContext.downloadId,
+      infoUrl: link,
+      link: dialogContext.sourceLink,
+      seasonTitle: dialogContext.seasonTitle,
+      episodeName: dialogContext.episodeName,
+    })
+      .filter((item) => item.status === "completed")
       .map((s) => {
         let subTitle = s.title;
         if (s.id.includes("_subtitle_")) {
@@ -404,14 +420,14 @@ export const MetaPage: React.FC = () => {
           filePath: s.filePath,
         };
       });
-  }, [downloads, dialogContext, link]);
+  }, [downloadList, dialogContext, link]);
 
   const isThemeLoading = dynamicThemeEnabled && (isLoading || !paletteReady);
   if ((isLoading && !info) || isThemeLoading) {
     return <ContentDetailSkeleton />;
   }
 
-  if (error || !info) {
+  if (error && !info) { const offlineDownload = findCompletedDownloadForInfo(downloads, link, activeProviderValue);
     return (
       <main className="content-detail-state">
         <span className="content-state-icon"><LuCircleAlert size={30} /></span>
@@ -419,13 +435,13 @@ export const MetaPage: React.FC = () => {
         <p>{error instanceof Error ? error.message : "Content was not found."}</p>
         <div className="content-state-actions">
           <FocusableButton className="content-secondary-button" onClick={() => navigate(-1)}><LuArrowLeft size={18} /> Go back</FocusableButton>
-          <FocusableButton className="content-primary-button" onClick={() => void refetch()}><LuRefreshCw size={18} /> Retry</FocusableButton>
+          {offlineDownload && <FocusableButton className="content-primary-button" onClick={() => navigate("/player", { state: buildOfflinePlayerStateForDownload(offlineDownload, downloads, { fallbackProvider: activeProviderValue, fallbackInfoUrl: link }) })}>Play downloaded</FocusableButton>} <FocusableButton className={offlineDownload ? "content-secondary-button" : "content-primary-button"} onClick={() => void refetch()}><LuRefreshCw size={18} /> Retry</FocusableButton>
         </div>
       </main>
     );
   }
 
-  const isInWatchList = localTitle ? localTitle.inLibrary !== false : watchList.some((item) => item.link === link);
+  if (!info) { return <ContentDetailSkeleton />; } const isInWatchList = localTitle ? localTitle.inLibrary !== false : watchList.some((item) => item.link === link);
   const toggleWatchList = () => {
     if (localTitle) {setCollectionPickerOpen(true); return;}
     // With one category, save to it or remove directly. With none or several,
@@ -447,17 +463,37 @@ export const MetaPage: React.FC = () => {
     isLongPress = false,
   ) => {
     if (!canDownload) return;
-    const id = exactId || `${title}_S${groupTitle}_E${index + 1}`;
-    const stored =
-      (downloads[id] && isVideoDownloadItem(downloads[id])
-        ? downloads[id]
-        : null) ||
-      Object.values(downloads).find(
-        (item) =>
-          isVideoDownloadItem(item) &&
-          item.infoUrl === link &&
-          item.sourceLink === episode.link,
-      );
+    const isSingleMovie =
+      type !== "series" &&
+      !activeSeason?.episodesLink &&
+      (activeSeason?.directLinks?.length || 0) <= 1;
+    const baseId =
+      exactId ||
+      createEpisodeDownloadId({
+        baseTitle: title,
+        groupTitle,
+        itemIndex: index,
+        episodeName: episode.title,
+        link: episode.link,
+        isDirect: !activeSeason?.episodesLink,
+        isSingleMovie,
+      });
+    const stored = findEpisodeDownload(Object.values(downloads), {
+      downloadId: baseId,
+      infoUrl: link,
+      link: episode.link,
+      seasonTitle: groupTitle,
+      episodeName: episode.title,
+    });
+    const id =
+      stored?.id ||
+      resolveEpisodeDownloadId(baseId, downloads, {
+        downloadId: baseId,
+        infoUrl: link,
+        link: episode.link,
+        seasonTitle: groupTitle,
+        episodeName: episode.title,
+      });
     const finalTitle = `${title} S${groupTitle} E${index + 1}`;
     const newContext: DialogContext = {
       id,
@@ -623,10 +659,14 @@ export const MetaPage: React.FC = () => {
       setIsDownloadDialogOpen(false);setDialogStreams([]);setDialogContext(null);setDialogError(null);
       return;
     }
-    const subId = `${dialogContext.id}_subtitle_${sub.title}`;
+    const subLabel =
+      sub.language && sub.title.toLowerCase() === "online sub"
+        ? `${sub.language}_${sub.title}`
+        : sub.title;
+    const subId = `${dialogContext.id}_subtitle_${subLabel}`;
     await addDownload({
       id: subId,
-      title: `${dialogContext.title} ${sub.title} Subtitle`,
+      title: `${dialogContext.title} ${subLabel} Subtitle`,
       url: sub.uri,
       server: "Subtitle",
       poster: dialogContext.poster,
@@ -638,6 +678,7 @@ export const MetaPage: React.FC = () => {
       showName: dialogContext.showName,
       episodeName: dialogContext.episodeName,
       seasonTitle: dialogContext.seasonTitle,
+      episodeIndex: dialogContext.episodeIndex,
       type: dialogContext.type,
       imdbId: dialogContext.imdbId,
       isSubtitle: true,
@@ -650,13 +691,20 @@ export const MetaPage: React.FC = () => {
   };
 
   const { rows, type: rowType } = seasonRows(activeSeason, episodeList, info.type);
+  const chronologicalRows = useMemo(
+    () => toChronologicalEpisodes(rows, activeSeason?.title || ""),
+    [rows, activeSeason?.title],
+  );
   const displayedRows = rows
     .map((episode: any, sourceIndex: number) => ({ episode, sourceIndex }))
     .filter(({ episode }) =>
       !episodeSearch.trim() || episode.title?.toLowerCase().includes(episodeSearch.trim().toLowerCase()),
     );
   if (sortOrder === "desc") displayedRows.reverse();
-  const playableRows = displayedRows.map(({ episode }) => episode);
+  const playableRows =
+    !episodeSearch.trim() && sortOrder === "asc"
+      ? chronologicalRows
+      : displayedRows.map(({ episode }) => episode);
   const runSelectedEpisodes = async (action: "copy" | "download") => {
     if (batchController.current || !selectedEpisodes.size) return;
     const controller = new AbortController();
@@ -673,14 +721,45 @@ export const MetaPage: React.FC = () => {
         setBatchProgress(`${action === "copy" ? "Finding links" : "Starting downloads"} ${index + 1}/${selected.length}`);
         try {
           const groupTitle = activeSeason?.title || "Default";
-          const id = `${title}_S${groupTitle}_E${sourceIndex + 1}`;
-          if (action === "download" && Object.values(useDownloadStore.getState().downloads).some(
-            (item) => isVideoDownloadItem(item) && item.status !== "error" &&
-              (item.id === id || (item.infoUrl === link && item.sourceLink === episode.link)),
-          )) {
+          const isSingleMovie =
+            rowType !== "series" &&
+            !activeSeason?.episodesLink &&
+            (activeSeason?.directLinks?.length || 0) <= 1;
+          const baseId = createEpisodeDownloadId({
+            baseTitle: title,
+            groupTitle,
+            itemIndex: sourceIndex,
+            episodeName: episode.title,
+            link: episode.link,
+            isDirect: !activeSeason?.episodesLink,
+            isSingleMovie,
+          });
+          const currentDownloads = useDownloadStore.getState().downloads;
+          const existingDownload = findEpisodeDownload(
+            Object.values(currentDownloads),
+            {
+              downloadId: baseId,
+              infoUrl: link,
+              link: episode.link,
+              seasonTitle: groupTitle,
+              episodeName: episode.title,
+            },
+          );
+          if (
+            action === "download" &&
+            existingDownload &&
+            existingDownload.status !== "error"
+          ) {
             skipped++;
             continue;
           }
+          const id = resolveEpisodeDownloadId(baseId, currentDownloads, {
+            downloadId: baseId,
+            infoUrl: link,
+            link: episode.link,
+            seasonTitle: groupTitle,
+            episodeName: episode.title,
+          });
           const streams = await providerManager.getStream({
             link: episode.link, type: rowType, signal: controller.signal,
             providerValue: activeProviderValue, isDownload: true,
@@ -722,11 +801,32 @@ export const MetaPage: React.FC = () => {
     }
   };
 
+  const applyManualWatch = (episodesToMark: EpisodeLink[], watched: boolean) => {
+    const secondaryTitle = activeSeason?.title || "";
+    markEpisodesWatched(episodesToMark, watched, {
+      title,
+      poster: posterImage,
+      background: bgImage,
+      provider: activeProviderValue,
+      infoUrl: link,
+      type: rowType,
+      seasonTitle: secondaryTitle || undefined,
+      seasonEpisodes: chronologicalRows,
+      getFallbackKeys: (ep) => {
+        const idx = rows.findIndex((row) => row.link === ep.link);
+        return idx >= 0 ? [`resume_${title}_${secondaryTitle}_${idx}`] : [];
+      },
+    });
+    setProgressVersion((v) => v + 1);
+  };
+
   const showEpisodeSearch = rows.length > 8 || Boolean(episodeSearch);
   const showEpisodeSort = rows.length > 1;
 
   // Same targets as the mobile app: resume the last episode, move on to the
   // next one once it is mostly watched, or start from the first.
+  const watchedFraction = settingsStorage.getWatchedFraction();
+  const watchedPercentThreshold = settingsStorage.getWatchedPercent();
   const lastSeason =
     lastWatched?.seasonTitle && lastWatched.seasonTitle !== activeSeason?.title
       ? filteredLinkList.find((season: Link) => season.title === lastWatched.seasonTitle)
@@ -739,12 +839,12 @@ export const MetaPage: React.FC = () => {
       title: lastWatched.episode.title || lastWatched.episodeTitle || "Last episode",
     };
   } else {
-    const index = lastWatched ? findEpisodeIndex(rows, lastWatched.episode) : -1;
-    const episodeTitle = (i: number) => rows[i].title?.trim() || `Episode ${i + 1}`;
+    const index = lastWatched ? findEpisodeIndex(chronologicalRows, lastWatched.episode) : -1;
+    const episodeTitle = (i: number) => chronologicalRows[i].title?.trim() || `Episode ${i + 1}`;
     if (lastWatched && index >= 0) {
-      const { position, duration } = readWatched(lastWatched, rows[index]);
+      const { position, duration } = readWatched(lastWatched, chronologicalRows[index]);
       const fraction = duration > 0 ? position / duration : 0;
-      if (fraction <= WATCHED_FRACTION) {
+      if (fraction <= watchedFraction) {
         resumeTarget = {
           mode: "resume",
           title: episodeTitle(index),
@@ -752,10 +852,10 @@ export const MetaPage: React.FC = () => {
           progress: fraction || undefined,
           remainingSeconds: duration > 0 ? duration - position : undefined,
         };
-      } else if (rows[index + 1]) {
+      } else if (chronologicalRows[index + 1]) {
         resumeTarget = { mode: "next", title: episodeTitle(index + 1), index: index + 1 };
       }
-    } else if (rows.length > 1) {
+    } else if (chronologicalRows.length > 1) {
       resumeTarget = { mode: "start", title: episodeTitle(0), index: 0 };
     }
   }
@@ -766,7 +866,7 @@ export const MetaPage: React.FC = () => {
       localStorage.setItem(`vega_season_${link}`, lastSeason.title);
       return;
     }
-    if (resumeTarget?.index !== undefined) play(rows, resumeTarget.index, rowType);
+    if (resumeTarget?.index !== undefined) play(chronologicalRows, resumeTarget.index, rowType);
   };
   const sortButton = showEpisodeSort ? (
     <FocusableButton
@@ -869,6 +969,42 @@ export const MetaPage: React.FC = () => {
                 <span>{selectedEpisodes.size} selected</span>
                 <FocusableButton disabled={Boolean(batchProgress)} onClick={() => setSelectedEpisodes(new Set(displayedRows.map(({ episode }) => episode.link)))}>Select all</FocusableButton>
                 <FocusableButton disabled={Boolean(batchProgress)} onClick={() => setSelectedEpisodes(new Set())}>Clear</FocusableButton>
+                <FocusableButton
+                  disabled={Boolean(batchProgress) || !selectedEpisodes.size}
+                  onClick={() => {
+                    const marked = chronologicalRows.filter((ep) => selectedEpisodes.has(ep.link));
+                    applyManualWatch(marked, true);
+                    setSelectingEpisodes(false);
+                    setSelectedEpisodes(new Set());
+                  }}
+                >
+                  Mark watched
+                </FocusableButton>
+                <FocusableButton
+                  disabled={Boolean(batchProgress) || !selectedEpisodes.size}
+                  onClick={() => {
+                    const marked = chronologicalRows.filter((ep) => selectedEpisodes.has(ep.link));
+                    applyManualWatch(marked, false);
+                    setSelectingEpisodes(false);
+                    setSelectedEpisodes(new Set());
+                  }}
+                >
+                  Mark unwatched
+                </FocusableButton>
+                {selectedEpisodes.size === 1 && (
+                  <FocusableButton
+                    disabled={Boolean(batchProgress)}
+                    onClick={() => {
+                      const selectedLink = Array.from(selectedEpisodes)[0];
+                      const marked = episodesUpTo(chronologicalRows, selectedLink);
+                      applyManualWatch(marked, true);
+                      setSelectingEpisodes(false);
+                      setSelectedEpisodes(new Set());
+                    }}
+                  >
+                    Mark up to here
+                  </FocusableButton>
+                )}
                 <FocusableButton disabled={Boolean(batchProgress) || !selectedEpisodes.size} onClick={() => void runSelectedEpisodes("copy")}>Copy links</FocusableButton>
                 {isTauriRuntime() && <FocusableButton disabled={Boolean(batchProgress) || !selectedEpisodes.size} onClick={() => void runSelectedEpisodes("download")}>Download</FocusableButton>}
                 {batchProgress ? <FocusableButton onClick={() => batchController.current?.abort()}>Cancel</FocusableButton> :
@@ -890,7 +1026,7 @@ export const MetaPage: React.FC = () => {
                   </div>
                 ))}
               </div>
-            ) : episodeError ? (
+            ) : episodeError && !rows.length ? (
               <div className="episodes-inline-state error"><LuCircleAlert size={22} /><span>Episodes could not be loaded.</span></div>
             ) : displayedRows.length ? (
               <div className="content-episode-list">
@@ -898,25 +1034,40 @@ export const MetaPage: React.FC = () => {
                   const progressKey = activeSeason?.episodesLink ? String(sourceIndex) : `direct_${sourceIndex}`;
                   const progressData = episodesProgress[progressKey];
                   const progressPercent = progressData?.duration ? Math.min((progressData.position / progressData.duration) * 100, 100) : 0;
+                  const isEpisodeWatched = progressPercent > watchedPercentThreshold;
                   const groupTitle = activeSeason?.title || "Default";
-                  const id = `${title}_S${groupTitle}_E${sourceIndex + 1}`;
-                  const storedDownload =
-                    (downloads[id] && isVideoDownloadItem(downloads[id])
-                      ? downloads[id]
-                      : null) ||
-                    Object.values(downloads).find(
-                      (item) =>
-                        isVideoDownloadItem(item) &&
-                        item.infoUrl === link &&
-                        item.sourceLink === episode.link,
-                    );
-                  const hasDownloadedSubtitles = Object.values(downloads).some(
-                    (item) =>
-                      isSubtitleDownloadItem(item) &&
-                      item.status === "completed" &&
-                      (item.id.startsWith(`${id}_subtitle_`) ||
-                        (item.infoUrl === link && item.sourceLink === episode.link)),
-                  );
+                  const isSingleMovie =
+                    rowType !== "series" &&
+                    !activeSeason?.episodesLink &&
+                    (activeSeason?.directLinks?.length || 0) <= 1;
+                  const baseId = createEpisodeDownloadId({
+                    baseTitle: title,
+                    groupTitle,
+                    itemIndex: sourceIndex,
+                    episodeName: episode.title,
+                    link: episode.link,
+                    isDirect: !activeSeason?.episodesLink,
+                    isSingleMovie,
+                  });
+                  const storedDownload = findEpisodeDownload(downloadList, {
+                    downloadId: baseId,
+                    infoUrl: link,
+                    link: episode.link,
+                    seasonTitle: groupTitle,
+                    episodeName: episode.title,
+                  });
+                  const id = storedDownload?.id || baseId;
+                  const hasDownloadedSubtitles = findEpisodeSubtitleDownloads(
+                    downloadList,
+                    {
+                      downloadId: baseId,
+                      videoDownloadId: storedDownload?.id,
+                      infoUrl: link,
+                      link: episode.link,
+                      seasonTitle: groupTitle,
+                      episodeName: episode.title,
+                    },
+                  ).some((item) => item.status === "completed");
                   const storedDownloadId = storedDownload?.id || id;
                   const displayTitle =
                     episode.title?.trim() ||
@@ -925,6 +1076,10 @@ export const MetaPage: React.FC = () => {
                         ? activeSeason.title
                         : "Play"
                       : `${activeSeason?.title || "Episode"} ${sourceIndex + 1}`);
+                  const playIndex =
+                    !episodeSearch.trim() && sortOrder === "asc"
+                      ? Math.max(0, findEpisodeIndex(playableRows, episode))
+                      : index;
                   return (
                     <EpisodeRow
                       key={`${episode.link}-${index}`}
@@ -933,13 +1088,14 @@ export const MetaPage: React.FC = () => {
                       description={episode.description}
                       image={episode.image}
                       progressPercent={progressPercent}
-                      watched={progressPercent > 85}
+                      watched={isEpisodeWatched}
                       download={storedDownload}
                       hideDownload={!canDownload}
                       hasDownloadedSubtitles={hasDownloadedSubtitles}
                       extracting={extractingId === id}
                       selecting={selectingEpisodes}
                       selected={selectedEpisodes.has(episode.link)}
+                      onToggleWatched={() => applyManualWatch([episode], !isEpisodeWatched)}
                       onPlay={(event) => {
                         if (selectingEpisodes || event?.ctrlKey || event?.metaKey) {
                           if (batchProgress) return;
@@ -951,7 +1107,7 @@ export const MetaPage: React.FC = () => {
                             else next.add(episode.link);
                             return next;
                           });
-                        } else play(playableRows, index, rowType);
+                        } else play(playableRows, playIndex, rowType);
                       }}
                       onDownload={(e) => {
                         const isLongPress = Boolean(e?.ctrlKey || e?.metaKey);
@@ -992,6 +1148,19 @@ export const MetaPage: React.FC = () => {
           downloadedSubtitles={dialogDownloadedSubtitles}
           onSelectSubtitle={selectSubtitle}
           onDeleteSubtitle={(subId) => void cancelDownload(subId)}
+          subtitleSearchContext={
+            dialogContext
+              ? {
+                  query: dialogContext.imdbId || dialogContext.showName || title,
+                  season: dialogContext.seasonTitle?.match(/\d+/)?.[0],
+                  episode:
+                    dialogContext.episodeName?.match(/(?:episode|ep|e)\s*(\d+)/i)?.[1] ||
+                    (dialogContext.type === "series" && dialogContext.episodeIndex !== undefined
+                      ? String(dialogContext.episodeIndex + 1)
+                      : undefined),
+                }
+              : undefined
+          }
           onDelete={() => {
             if (dialogContext?.downloadId) {
               void cancelDownload(dialogContext.downloadId);

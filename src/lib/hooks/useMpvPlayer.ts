@@ -10,7 +10,12 @@ import {
   type MpvObservableProperty,
 } from "tauri-plugin-libmpv-api";
 import { settingsStorage } from "../storage/SettingsStorage";
-import type { MpvChapter, MpvTrack } from "../player/PlayerEngine";
+import type { MpvChapter, MpvTrack, PlayerEngineOptions } from "../player/PlayerEngine";
+import {
+  acquireTorrentConsumer,
+  deleteTorrentStream,
+} from "../services/torrentStreamService";
+import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
 
 /*
  * mpv player engine (Windows only, Settings > Player). libmpv draws into the
@@ -39,7 +44,6 @@ let globalDestroyTimer: ReturnType<typeof setTimeout> | null = null;
 let activeInstances = 0;
 let destroyPromise: Promise<void> | null = null;
 let currentActiveTorrentInfoHash: string | null = null;
-let currentActiveTorrentApiPort: number | null = null;
 let currentActiveTorrentUrl: string | null = null;
 let currentLoadFileAbortController: AbortController | null = null;
 
@@ -425,13 +429,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           try {
             await destroy();
             console.log("mpv: destroyed");
-            if (currentActiveTorrentInfoHash && currentActiveTorrentApiPort) {
-              await fetch(
-                `http://127.0.0.1:${currentActiveTorrentApiPort}/torrents/${currentActiveTorrentInfoHash}/delete`,
-                { method: "POST" },
-              ).catch(() => {});
+            if (currentActiveTorrentInfoHash) {
+              await deleteTorrentStream(currentActiveTorrentInfoHash).catch(() => {});
               currentActiveTorrentInfoHash = null;
-              currentActiveTorrentApiPort = null;
               currentActiveTorrentUrl = null;
             }
           } catch (err) {
@@ -456,20 +456,17 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       subtitles?: any[],
       type?: string,
       localBaseDir?: string,
+      _drm?: PlayerEngineOptions["drm"],
+      torrentEpisode?: PlayerEngineOptions["torrentEpisode"],
     ) => {
       if (!isInitialized) return;
 
       if (
         currentActiveTorrentUrl !== url &&
-        currentActiveTorrentInfoHash &&
-        currentActiveTorrentApiPort
+        currentActiveTorrentInfoHash
       ) {
-        fetch(
-          `http://127.0.0.1:${currentActiveTorrentApiPort}/torrents/${currentActiveTorrentInfoHash}/delete`,
-          { method: "POST" },
-        ).catch(() => {});
+        deleteTorrentStream(currentActiveTorrentInfoHash).catch(() => {});
         currentActiveTorrentInfoHash = null;
-        currentActiveTorrentApiPort = null;
         currentActiveTorrentUrl = null;
       }
 
@@ -536,7 +533,6 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
             const apiPort = await invoke<number>("get_torrent_api_port");
             console.log("[MPV debug] get_torrent_api_port returned:", apiPort);
             if (apiPort) {
-              currentActiveTorrentApiPort = apiPort;
               console.log("[MPV torrent] api port:", apiPort);
 
               let infoHash = currentActiveTorrentInfoHash;
@@ -564,6 +560,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                 torrentFiles = addData.details.files || [];
                 currentActiveTorrentInfoHash = infoHash;
                 currentActiveTorrentUrl = url;
+                acquireTorrentConsumer(infoHash);
               }
               // Wait for torrent to leave "initializing" state
               const liveDeadline = Date.now() + 120000;
@@ -589,8 +586,36 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                 await new Promise((r) => setTimeout(r, 500));
               }
 
-              const fileId = 0;
-              const rawName = torrentFiles[0]?.name || "";
+              if (torrentFiles.length === 0) {
+                const detailRes = await fetch(
+                  `http://127.0.0.1:${apiPort}/torrents/${infoHash}`,
+                  { signal: abortController.signal },
+                ).catch(() => null);
+                if (detailRes?.ok) {
+                  const fullDetails = await detailRes.json().catch(() => null);
+                  torrentFiles = fullDetails?.files || [];
+                }
+              }
+
+              const torrentFileList = torrentFiles.map((f: any, idx: number) => ({
+                index: typeof f.index === "number" ? f.index : idx,
+                name: f.name || "",
+                path: typeof f.path === "string" ? f.path : f.name,
+                size: f.length || 0,
+              }));
+              const target = episodeTargetFromMetadata(
+                torrentEpisode?.episodeLink,
+                torrentEpisode?.episodeTitle,
+                torrentEpisode?.seasonTitle,
+              );
+              const fileId = pickVideoFileIndex(torrentFileList, target);
+              const rawName =
+                torrentFiles.find(
+                  (f: any, idx: number) =>
+                    (typeof f.index === "number" ? f.index : idx) === fileId,
+                )?.name ||
+                torrentFiles[fileId]?.name ||
+                "";
               const fileName = rawName.substring(
                 Math.max(rawName.lastIndexOf("/"), rawName.lastIndexOf("\\")) +
                   1,
@@ -968,6 +993,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     isPaused,
     currentTime,
     duration,
+    isLive: false as boolean | undefined,
+    isSeekable: undefined as boolean | undefined,
+    liveEdge: undefined as number | undefined,
     volume,
     speed,
     isBuffering,

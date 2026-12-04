@@ -22,6 +22,7 @@ interface ContentSliderProps {
   providerValue?: string;
   filter?: string;
   searchQuery?: string;
+  onPostClick?: (post: Post) => void;
   onRemove?: (post: Post, e: React.MouseEvent) => void;
   windowRows?: boolean;
   defer?: boolean;
@@ -46,6 +47,7 @@ export const ContentSlider = memo(function ContentSlider({
   providerValue,
   filter,
   searchQuery,
+  onPostClick,
   onRemove,
   windowRows = false,
   defer = false,
@@ -108,6 +110,10 @@ export const ContentSlider = memo(function ContentSlider({
   };
 
   const handlePostClick = useCallback((post: Post) => {
+    if (onPostClick) {
+      onPostClick(post);
+      return;
+    }
     const finalProvider = post.providerValue || providerValue;
 
     let url = `/content/${encodeURIComponent(post.link)}`;
@@ -120,7 +126,7 @@ export const ContentSlider = memo(function ContentSlider({
       url += `?${queryString}`;
     }
     navigate(url);
-  }, [navigate, providerValue]);
+  }, [navigate, onPostClick, providerValue]);
 
   if (isLoading) {
     return (

@@ -13,6 +13,7 @@ function engineFor(userAgent, native, saved) {
     '../../platform/host':{isTauriRuntime:()=>native},
     '../../platform/deviceLayout':{},
     './StorageService':{mainStorage:{getString:()=>saved}},
+    '../player/controlStyle':{},
   };
   runInNewContext(`(function(require,module,exports){${code}\n})`,{navigator:{userAgent}})(name=>{
     assert.ok(name in mocks,`Unexpected dependency: ${name}`);

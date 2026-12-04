@@ -1,5 +1,6 @@
 import {getEpisodeLabel, naturalCompare, type LocalTitle} from './model';
 import {localContentInfo, localContentLink} from './library';
+import {settingsStorage} from '../storage/SettingsStorage';
 
 export interface LocalPlayback {
   episodeUri: string;
@@ -28,13 +29,14 @@ export function getLocalResume(title: LocalTitle, readProgress: (uri: string) =>
   let mode: 'resume' | 'next' | 'start' = index < 0 ? 'start' : 'resume';
   if (index < 0) index = 0;
   const progressFor = (i: number) => saved?.episodeUri === episodes[i].uri ? saved : readProgress(episodes[i].uri);
+  const watchedThreshold = settingsStorage.getWatchedFraction();
   let progress = progressFor(index);
-  if (progress && progress.duration > 0 && progress.position / progress.duration > 0.85) {
+  if (progress && progress.duration > 0 && progress.position / progress.duration > watchedThreshold) {
     if (movie) return null;
     let next = index + 1;
     while (next < episodes.length) {
       const watched = progressFor(next);
-      if (!watched || watched.duration <= 0 || watched.position / watched.duration <= 0.85) break;
+      if (!watched || watched.duration <= 0 || watched.position / watched.duration <= watchedThreshold) break;
       next++;
     }
     if (next >= episodes.length) return null;

@@ -36,6 +36,11 @@ import {
   MdForward10,
 } from "react-icons/md";
 import type { MpvChapter, MpvTrack } from "../lib/player/PlayerEngine";
+import {
+  liveTimeLabel,
+  playbackTimeline,
+} from "../lib/player/liveTimeline";
+import type { PlayerControlStyle } from "../lib/player/controlStyle";
 import type { SkipInterval } from "../lib/providers/types";
 import { SearchSubtitlesModal } from "../components/SearchSubtitlesModal";
 import { settingsStorage } from "../lib/storage";
@@ -110,6 +115,8 @@ interface PlayerControlsProps {
   onMenuOpenChange?: (open: boolean) => void;
   onScrubbingChange?: (scrubbing: boolean) => void;
   isLive?: boolean;
+  isSeekable?: boolean;
+  liveEdge?: number;
   isTV?: boolean;
 }
 
@@ -209,8 +216,19 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onScrubbingChange,
   onMenuOpenChange,
   isLive,
+  isSeekable,
+  liveEdge,
 }) => {
   const tvMode = settingsStorage.isTvModeEnabled();
+  const [controlStyle, setControlStyle] = useState<PlayerControlStyle>(() =>
+    settingsStorage.getPlayerControlStyle(),
+  );
+  useEffect(() => {
+    const update = () => setControlStyle(settingsStorage.getPlayerControlStyle());
+    window.addEventListener("vega-player-control-style-change", update);
+    return () =>
+      window.removeEventListener("vega-player-control-style-change", update);
+  }, []);
   const controlsPresent = useExitPresence(visible, 250);
 
   const { ref: containerRef, focusKey, focusSelf } = useFocusable({
@@ -268,7 +286,18 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
     Boolean(selectedStream?.isLive) ||
     (typeof duration === "number" && !Number.isFinite(duration)) ||
     (duration > 0 && Number.isFinite(currentTime) && currentTime > duration + 10);
-  const showSeekButtons = !isLiveStream && !settingsStorage.hideSeekButtons();
+  const timeline = playbackTimeline(
+    {
+      isLive: isLiveStream,
+      isSeekable: isSeekable ?? (Number.isFinite(duration) && duration > 0),
+      seekableDuration: duration,
+      liveEdge,
+    },
+    duration,
+  );
+  const canSeekTimeline = timeline.canSeek;
+  const showSeekButtons =
+    (!isLiveStream || canSeekTimeline) && !settingsStorage.hideSeekButtons();
 
   const hasOpenMenu = Boolean(openMenu || showOnlineSearch);
   useEffect(() => {
@@ -385,16 +414,29 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
       : pendingSeekTime !== null
         ? pendingSeekTime
         : currentTime;
-  const progressPercent = isLiveStream
-    ? 100
-    : duration > 0
-      ? Math.min(100, Math.max(0, (renderedTime / duration) * 100))
-      : 0;
-  const cachePercent = isLiveStream
-    ? 100
-    : duration > 0
-      ? Math.min(100, Math.max(0, ((currentTime + (cacheDuration || 0)) / duration) * 100))
-      : 0;
+  const effectiveDuration = isLiveStream ? timeline.duration : duration;
+  const isBehindLive =
+    isLiveStream &&
+    canSeekTimeline &&
+    timeline.liveEdge - renderedTime > 5;
+  const progressPercent =
+    isLiveStream && !canSeekTimeline
+      ? 100
+      : effectiveDuration > 0
+        ? Math.min(100, Math.max(0, (renderedTime / effectiveDuration) * 100))
+        : 0;
+  const cachePercent =
+    isLiveStream && !canSeekTimeline
+      ? 100
+      : effectiveDuration > 0
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              ((currentTime + (cacheDuration || 0)) / effectiveDuration) * 100,
+            ),
+          )
+        : 0;
   let activeChapterIndex = -1;
   for (let index = 0; index < chapters.length; index++) {
     if (chapters[index].time <= renderedTime + 0.25) activeChapterIndex = index;
@@ -427,14 +469,15 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
 
   const updateTimelinePreview = useCallback(
     (e: MouseEvent | React.MouseEvent) => {
-      if (!trackRef.current || !duration) return null;
+      if (!trackRef.current || !effectiveDuration) return null;
       const rect = trackRef.current.getBoundingClientRect();
       const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
-      const time = (x / rect.width) * duration;
+      const time = (x / rect.width) * effectiveDuration;
       const percent = rect.width > 0 ? (x / rect.width) * 100 : 0;
-      const bucketSize = duration >= 7200 ? 15 : duration >= 1800 ? 10 : 5;
+      const bucketSize =
+        effectiveDuration >= 7200 ? 15 : effectiveDuration >= 1800 ? 10 : 5;
       const bucket = Math.min(
-        duration,
+        effectiveDuration,
         Math.max(0, Math.round(time / bucketSize) * bucketSize),
       );
       const cached = thumbnailCacheRef.current.get(bucket);
@@ -498,7 +541,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
 
       return time;
     },
-    [duration, onRequestThumbnail],
+    [effectiveDuration, onRequestThumbnail],
   );
 
   const handleTrackPointerDown = useCallback(
@@ -571,7 +614,10 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
 
   const handleCenterSeek = useCallback(
     (targetTime: number) => {
-      const clamped = Math.max(0, Math.min(duration || targetTime, targetTime));
+      const clamped = Math.max(
+        0,
+        Math.min(effectiveDuration || targetTime, targetTime),
+      );
       pendingSeekRef.current = clamped;
       setPendingSeekTime(clamped);
       onScrubbingChange?.(true);
@@ -591,7 +637,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
         setPendingSeekTime(null);
       }, 15000);
     },
-    [duration, onSeek, onScrubbingChange],
+    [effectiveDuration, onSeek, onScrubbingChange],
   );
   const handleRelativeSeek = (offset: number) =>
     handleCenterSeek((pendingSeekRef.current ?? currentTime) + offset);
@@ -694,12 +740,34 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               <span className="player-secondary-title">{secondaryTitle}</span>
             )}
           </div>
-          {isLiveStream && (
-            <div className="player-live-badge" aria-label="Live stream">
-              <span className="player-live-dot" aria-hidden="true" />
-              <span>LIVE</span>
-            </div>
-          )}
+          {isLiveStream &&
+            (isBehindLive ? (
+              <FocusableButton
+                focusable={true}
+                focusKey="PLAYER_GO_LIVE"
+                className="player-live-badge go-live"
+                onClick={(event) => {
+                  stop(event);
+                  if (seekCommitTimerRef.current) {
+                    clearTimeout(seekCommitTimerRef.current);
+                    seekCommitTimerRef.current = null;
+                  }
+                  pendingSeekRef.current = null;
+                  setPendingSeekTime(null);
+                  onSeek(timeline.liveEdge);
+                }}
+                title="Jump to live edge"
+                aria-label="Go live"
+              >
+                <span className="player-live-dot" aria-hidden="true" />
+                <span>Go Live</span>
+              </FocusableButton>
+            ) : (
+              <div className="player-live-badge" aria-label="Live stream">
+                <span className="player-live-dot" aria-hidden="true" />
+                <span>LIVE</span>
+              </div>
+            ))}
         </div>
 
         {/* Center playback controls */}
@@ -765,9 +833,14 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
         {/* Bottom bar */}
         <div className="player-bottom-bar">
           <TimelineScrubber
-            focusable={visible && tvMode && !isLiveStream}
+            focusable={visible && tvMode && canSeekTimeline}
             isLive={isLiveStream}
-            duration={duration}
+            canSeek={canSeekTimeline}
+            leftTimeLabel={
+              isLiveStream ? liveTimeLabel(renderedTime, timeline) : undefined
+            }
+            rightTimeLabel={isLiveStream ? "LIVE" : undefined}
+            duration={effectiveDuration}
             renderedTime={renderedTime}
             progressPercent={progressPercent}
             cachePercent={cachePercent}
@@ -784,7 +857,15 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
             handleTrackPointerDown={handleTrackPointerDown}
           />
 
-          <div className="player-actions-row">
+          <div
+            className={[
+              "player-actions-row",
+              `align-${controlStyle.alignment}`,
+              controlStyle.splitBottomBar ? "is-split" : "is-unified",
+              `left-labels-${controlStyle.labels}`,
+              `right-labels-${controlStyle.splitBottomBar ? controlStyle.rightLabels : controlStyle.labels}`,
+            ].join(" ")}
+          >
             <div
               className="player-actions-left"
               onClick={stop}
@@ -822,6 +903,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   focusKey="PLAYER_AUDIO"
                   className={`action-btn text-btn ${openMenu === "audio" ? "active" : ""}`}
                   onClick={(e) => toggleMenu(e, "audio")}
+                  title="Audio"
+                  aria-label="Audio"
                 >
                   <LuAudioLines size={20} />
                   <span>
@@ -852,6 +935,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   focusKey="PLAYER_SUBTITLES"
                   className={`action-btn text-btn ${openMenu === "subtitle" ? "active" : ""}`}
                   onClick={(e) => toggleMenu(e, "subtitle")}
+                  title="Subtitles"
+                  aria-label="Subtitles"
                 >
                   <Subtitles size={20} />
                   <span>
@@ -884,6 +969,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                     focusKey="PLAYER_SPEED"
                     className={`action-btn text-btn ${openMenu === "speed" ? "active" : ""}`}
                     onClick={(e) => toggleMenu(e, "speed")}
+                    title="Playback speed"
+                    aria-label="Playback speed"
                   >
                     <Gauge size={20} />
                     <span>{playbackRate.toFixed(1)}x</span>
@@ -932,6 +1019,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                 focusKey="PLAYER_PIP"
                 className={`action-btn text-btn ${isPip ? "active" : ""}`}
                 onClick={onTogglePip}
+                title="Picture-in-Picture"
+                aria-label="Picture-in-Picture"
               >
                 <PictureInPicture size={20} />
                 <span>PIP</span>
@@ -968,6 +1057,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   focusKey="PLAYER_QUALITY"
                   className={`action-btn text-btn ${openMenu === "quality" ? "active" : ""}`}
                   onClick={(e) => toggleMenu(e, "quality")}
+                  title="Video quality"
+                  aria-label="Video quality"
                 >
                   {(() => {
                     const sel = videoTracks.find((t) => t.selected);
@@ -1006,15 +1097,11 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                 focusKey="PLAYER_CROP"
                 className={`action-btn text-btn ${isCropped ? "active" : ""}`}
                 onClick={onToggleCrop}
+                title="Aspect ratio"
+                aria-label="Aspect ratio"
               >
                 <RectangleHorizontal size={20} />
-                <span
-                  style={{
-                    display: "inline-block",
-                    minWidth: "32px",
-                    textAlign: "left",
-                  }}
-                >
+                <span className="crop-action-label">
                   {isCropped ? "Crop" : "Fit"}
                 </span>
               </FocusableButton>
@@ -1024,6 +1111,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                 focusKey="PLAYER_FULLSCREEN"
                 className="action-btn text-btn"
                 onClick={onToggleFullscreen}
+                title="Toggle fullscreen"
+                aria-label="Toggle fullscreen"
               >
                 {isFullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
               </FocusableButton>

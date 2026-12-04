@@ -15,12 +15,14 @@ import {
   LuPlus as Plus,
 } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
+import useContentStore from "../../lib/zustand/contentStore";
 import { useDownloadStore } from "../../lib/zustand/downloadStore";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { CustomSelect } from "../CustomSelect";
-import { syncFromSharedFolder } from "../../lib/sync/syncService";
+import { syncFromSharedFolder, clearSyncedWatchProgress } from "../../lib/sync/syncService";
 import { clearAppCache } from "../../lib/clearAppCache";
+import { clearWebViewData } from "../../lib/clearWebViewData";
 import {updateProvidersService} from '../../lib/services/UpdateProviders';
 import { getWebosUpdateVersion } from '../../lib/updater/appUpdater';
 import { ProxyPreferenceSection } from "./ProxyPreferenceSection";
@@ -51,6 +53,13 @@ export const PreferencesSettings: React.FC = () => {
   const [tmdbApiKey, setTmdbApiKey] = useState<string>("");
   const [tmdbKeySaved, setTmdbKeySaved] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
+  const [progressCleared, setProgressCleared] = useState(false);
+  const [webViewCleared, setWebViewCleared] = useState(false);
+  const [hideAdultProviders, setHideAdultProviders] = useState(() =>
+    settingsStorage.hideAdultProviders(),
+  );
+  const [hideAdultFromContinueWatching, setHideAdultFromContinueWatching] =
+    useState(() => settingsStorage.hideAdultFromContinueWatching());
   const [verificationPolicy, setVerificationPolicy] = useState<VerificationWindowPolicy>(() => settingsStorage.getVerificationWindowPolicy());
   useEffect(() => {
     const update = () => setVerificationPolicy(settingsStorage.getVerificationWindowPolicy());
@@ -174,6 +183,18 @@ export const PreferencesSettings: React.FC = () => {
     await clearAppCache();
     setCacheCleared(true);
     window.setTimeout(() => setCacheCleared(false), 2000);
+  };
+
+  const handleClearWatchProgress = () => {
+    clearSyncedWatchProgress();
+    setProgressCleared(true);
+    window.setTimeout(() => setProgressCleared(false), 2000);
+  };
+
+  const handleClearWebViewData = async () => {
+    await clearWebViewData();
+    setWebViewCleared(true);
+    window.setTimeout(() => setWebViewCleared(false), 2000);
   };
 
   return (
@@ -312,6 +333,60 @@ export const PreferencesSettings: React.FC = () => {
           <div className="settings-divider" />
         </>
       )}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Hide NSFW providers</h3>
+          <p className="body-md text-muted">
+            Hide providers marked NSFW from browsing and Extensions
+          </p>
+        </div>
+        <Switch
+          checked={hideAdultProviders}
+          aria-label="Hide NSFW providers"
+          onCheckedChange={(enabled) => {
+            setHideAdultProviders(enabled);
+            settingsStorage.setHideAdultProviders(enabled);
+            if (enabled) {
+              const { provider, installedProviders, setProvider } =
+                useContentStore.getState();
+              if (provider?.adult === true) {
+                const fallback = installedProviders.find((p) => p.adult !== true);
+                setProvider(
+                  fallback ?? {
+                    value: "",
+                    display_name: "",
+                    type: "global",
+                    installed: false,
+                    disabled: false,
+                    version: "0.0.1",
+                    icon: "",
+                    source: { author: "", url: "" },
+                  },
+                );
+              }
+            }
+            window.dispatchEvent(new Event("vega-adult-providers-change"));
+          }}
+        />
+      </div>
+      <div className="settings-divider" />
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Hide NSFW from Continue Watching</h3>
+          <p className="body-md text-muted">
+            Keep NSFW providers out of Continue Watching and watch history
+          </p>
+        </div>
+        <Switch
+          checked={hideAdultFromContinueWatching}
+          aria-label="Hide NSFW from Continue Watching"
+          onCheckedChange={(enabled) => {
+            setHideAdultFromContinueWatching(enabled);
+            settingsStorage.setHideAdultFromContinueWatching(enabled);
+          }}
+        />
+      </div>
+      <div className="settings-divider" />
       <div className="settings-row">
         <div className="settings-info">
           <h3 className="label-lg">Auto update providers</h3>
@@ -511,6 +586,60 @@ export const PreferencesSettings: React.FC = () => {
             })}
           </div>
         </div>
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Clear Watch Progress */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Clear Watch Progress</h3>
+          <p className="body-md text-muted">
+            Clear saved episode and video playback positions across synced devices.
+          </p>
+        </div>
+        <FocusableButton
+          className={`theme-toggle-btn ${progressCleared ? "active" : ""}`}
+          style={{ display: "flex", alignItems: "center", gap: "8px" }}
+          onClick={handleClearWatchProgress}
+        >
+          {progressCleared ? (
+            <>
+              <Check size={16} /> Cleared
+            </>
+          ) : (
+            <>
+              <Trash2 size={16} /> Clear Progress
+            </>
+          )}
+        </FocusableButton>
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Clear WebView Data */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Clear WebView Data</h3>
+          <p className="body-md text-muted">
+            Remove verification browser cookies and provider site storage without clearing app settings.
+          </p>
+        </div>
+        <FocusableButton
+          className={`theme-toggle-btn ${webViewCleared ? "active" : ""}`}
+          style={{ display: "flex", alignItems: "center", gap: "8px" }}
+          onClick={() => void handleClearWebViewData()}
+        >
+          {webViewCleared ? (
+            <>
+              <Check size={16} /> Cleared
+            </>
+          ) : (
+            <>
+              <Trash2 size={16} /> Clear WebView
+            </>
+          )}
+        </FocusableButton>
       </div>
 
       <div className="settings-divider" />

@@ -9,6 +9,8 @@ import React, {
 import {
   LuCheck as Check,
   LuDownload as Download,
+  LuEye as Eye,
+  LuEyeOff as EyeOff,
   LuListEnd as Queued,
   LuLoaderCircle as Loader,
   LuPause as Pause,
@@ -97,6 +99,7 @@ interface EpisodeRowProps {
   ) => void;
   onDeleteDownload?: () => void;
   onShowDetails?: () => void;
+  onToggleWatched?: () => void;
 }
 
 const EpisodeMedia: React.FC<{ image?: string; localFilePath?: string }> = ({ image, localFilePath }) => {
@@ -154,6 +157,7 @@ export const EpisodeRow: React.FC<EpisodeRowProps> = ({
   onDownload,
   onDeleteDownload: _onDeleteDownload,
   onShowDetails,
+  onToggleWatched,
 }) => {
   const episodeDescription = description?.trim();
   const descriptionRef = useRef<HTMLElement | null>(null);
@@ -326,6 +330,22 @@ export const EpisodeRow: React.FC<EpisodeRowProps> = ({
         </span>
       </FocusableButton>
 
+      {onToggleWatched && (
+        <div className="content-episode-watch-toggle">
+          <FocusableButton
+            className={`episode-action-button${watched ? " watched-active" : ""}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleWatched();
+            }}
+            focusKey={`EPISODE_WATCHED_${index}`}
+            title={watched ? "Mark as unwatched" : "Mark as watched"}
+            aria-label={watched ? `Mark ${title} as unwatched` : `Mark ${title} as watched`}
+          >
+            {watched ? <EyeOff size={17} /> : <Eye size={17} />}
+          </FocusableButton>
+        </div>
+      )}
       {!hideDownload && <div className="content-episode-download">
         {extracting ? (
           <span

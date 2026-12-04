@@ -377,6 +377,50 @@ mod path_tests {
     }
 }
 
+/// Strips a prepended PNG container when it immediately precedes verified MPEG-TS packets.
+fn unwrap_png_ts_segment(data: &[u8]) -> &[u8] {
+    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    if data.len() < 24 || data[0..8] != PNG_SIG {
+        return data;
+    }
+    let mut offset = 8usize;
+    while offset + 12 <= data.len() {
+        let len = u32::from_be_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
+        let Some(next) = offset.checked_add(12).and_then(|v| v.checked_add(len)) else {
+            return data;
+        };
+        if next > data.len() {
+            return data;
+        }
+        let is_iend = &data[offset + 4..offset + 8] == b"IEND";
+        offset = next;
+        if is_iend {
+            let tail = &data[offset..];
+            if tail.len() >= 188 * 5 {
+                for start in 0..=(tail.len() - 188 * 5).min(4096) {
+                    if (0..=4).all(|packet| tail[start + packet * 188] == 0x47) {
+                        vlog_debug!("Unwrapped {} bytes of PNG wrapper from HLS segment", offset + start);
+                        return &tail[start..];
+                    }
+                }
+            } else if tail.len() >= 188 * 2 {
+                let packets = (tail.len() / 188).min(5);
+                if (0..packets).all(|packet| tail[packet * 188] == 0x47) {
+                    vlog_debug!("Unwrapped {} bytes of PNG wrapper from short HLS segment", offset);
+                    return tail;
+                }
+            }
+            return data;
+        }
+    }
+    data
+}
+
 fn sanitize_first_segment(data: &[u8]) -> (&[u8], bool) {
     // Check if it's already a valid MP4 (starts with ftyp or moov after 4 byte length)
     if data.len() >= 8 {
@@ -643,6 +687,10 @@ pub async fn download_m3u8(
                 .map_err(|e| e.to_string())?
                 .to_vec();
             final_data = &decrypted_vec;
+        }
+
+        if !is_fmp4 {
+            final_data = unwrap_png_ts_segment(final_data);
         }
 
         if downloaded_segments == 0 && !is_fmp4 {

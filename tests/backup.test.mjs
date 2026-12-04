@@ -1033,3 +1033,28 @@ test("inspectBackupImport sets source existingLabel when sources are present", (
   assert.equal(inspection.sections[0]?.existingLabel, "1 source existing");
   assert.equal(inspection.sections[0]?.backupLabel, "1 providers in backup");
 });
+
+test("playerControlStyle round-trips in backup", () => {
+  const style = {
+    splitBottomBar: false,
+    labels: "short",
+    rightLabels: "hidden",
+    alignment: "center",
+  };
+  mainStorage.setObject("playerControlStyle", style);
+
+  const raw = JSON.stringify(
+    createBackup({
+      settings: true,
+      library: false,
+      providers: false,
+      history: false,
+      progress: false,
+    }),
+  );
+  store.clear();
+
+  const parsed = parseBackup(raw);
+  restoreBackup(parsed);
+  assert.deepEqual(mainStorage.getObject("playerControlStyle"), style);
+});

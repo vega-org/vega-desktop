@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cacheStorage, mainStorage } from "../storage";
 import {localContentId} from '../localContent/library';
 import useLocalContentStore from '../zustand/localContentStore';
+import { shouldExcludeAdultHistory } from "../providers/adultProvider";
 
 interface UsePlayerProgressOptions {
   activeEpisode: any;
@@ -35,79 +36,6 @@ export const usePlayerProgress = ({
       saveLocalProgress(position, duration);
     };
   }, [localId, saveLocalProgress]);
-
-  // Memoized progress handler
-  const handleProgress = useCallback(
-    (e: { currentTime: number; seekableDuration: number }) => {
-      const { currentTime, seekableDuration } = e;
-
-      videoPositionRef.current = {
-        position: currentTime,
-        duration: seekableDuration,
-      };
-
-      // Update playback info for watch history
-      if (
-        routeParams?.episodeList &&
-        routeParams?.linkIndex !== undefined &&
-        !routeParams?.doNotTrack
-      ) {
-        if (Math.abs(currentTime - lastHistoryPositionRef.current) >= 5) {
-          updatePlaybackInfo(
-            activeEpisode.sourceLink ||
-              activeEpisode.id ||
-              routeParams.episodeList[routeParams.linkIndex].link,
-            {
-              currentTime,
-              duration: seekableDuration,
-              playbackRate,
-            },
-          );
-          lastHistoryPositionRef.current = currentTime;
-        }
-      }
-
-      // Store progress data for watch history display
-      if (!routeParams?.doNotTrack) {
-        storeWatchProgressForHistory(
-          routeParams.episodeList[routeParams.linkIndex].link,
-          currentTime,
-          seekableDuration,
-        );
-      }
-
-      // Save progress periodically (every 5 seconds)
-      if (
-        Math.abs(currentTime - lastSavedPositionRef.current) > 5 ||
-        currentTime - lastSavedPositionRef.current > 5
-      ) {
-        const uniqueEpisodeKey =
-          activeEpisode.id ||
-          `resume_${routeParams?.primaryTitle}_${routeParams?.secondaryTitle}_${routeParams?.linkIndex}`;
-        cacheStorage.setString(
-          uniqueEpisodeKey,
-          JSON.stringify({
-            position: currentTime,
-            duration: seekableDuration,
-          }),
-        );
-        saveLocalProgress(currentTime, seekableDuration);
-        lastSavedPositionRef.current = currentTime;
-      }
-    },
-    [
-      activeEpisode.id,
-      activeEpisode.link,
-      routeParams.episodeList,
-      routeParams.linkIndex,
-      routeParams.infoUrl,
-      routeParams.primaryTitle,
-      routeParams.secondaryTitle,
-      updatePlaybackInfo,
-      playbackRate,
-      saveLocalProgress,
-    ],
-  );
 
   // Dedicated function to store watch progress for history display
   const storeWatchProgressForHistory = useCallback(
@@ -147,6 +75,88 @@ export const usePlayerProgress = ({
       }
     },
     [routeParams],
+  );
+
+  // Memoized progress handler
+  const handleProgress = useCallback(
+    (e: { currentTime: number; seekableDuration: number }) => {
+      const { currentTime, seekableDuration } = e;
+
+      videoPositionRef.current = {
+        position: currentTime,
+        duration: seekableDuration,
+      };
+
+      const excludeAdult = shouldExcludeAdultHistory(routeParams?.providerValue);
+      const trackHistory = !routeParams?.doNotTrack && !excludeAdult;
+
+      // Update playback info for watch history
+      if (
+        routeParams?.episodeList &&
+        routeParams?.linkIndex !== undefined &&
+        trackHistory
+      ) {
+        if (Math.abs(currentTime - lastHistoryPositionRef.current) >= 5) {
+          updatePlaybackInfo(
+            activeEpisode.sourceLink ||
+              activeEpisode.id ||
+              routeParams.episodeList[routeParams.linkIndex].link,
+            {
+              currentTime,
+              duration: seekableDuration,
+              playbackRate,
+            },
+          );
+          lastHistoryPositionRef.current = currentTime;
+        }
+      }
+
+      // Store progress data for watch history display
+      const currentEp = routeParams?.episodeList?.[routeParams?.linkIndex];
+      if (trackHistory && currentEp?.link) {
+        storeWatchProgressForHistory(
+          currentEp.link,
+          currentTime,
+          seekableDuration,
+        );
+      }
+
+      // Save progress periodically (every 5 seconds)
+      if (
+        !excludeAdult &&
+        (Math.abs(currentTime - lastSavedPositionRef.current) > 5 ||
+          currentTime - lastSavedPositionRef.current > 5)
+      ) {
+        const uniqueEpisodeKey =
+          activeEpisode.id ||
+          `resume_${routeParams?.primaryTitle}_${routeParams?.secondaryTitle}_${routeParams?.linkIndex}`;
+        cacheStorage.setString(
+          uniqueEpisodeKey,
+          JSON.stringify({
+            position: currentTime,
+            duration: seekableDuration,
+          }),
+        );
+        saveLocalProgress(currentTime, seekableDuration);
+        lastSavedPositionRef.current = currentTime;
+      }
+    },
+    [
+      activeEpisode.id,
+      activeEpisode.link,
+      activeEpisode.sourceLink,
+      routeParams.episodeList,
+      routeParams.linkIndex,
+      routeParams.infoUrl,
+      routeParams.primaryTitle,
+      routeParams.secondaryTitle,
+      routeParams?.providerValue,
+      routeParams?.doNotTrack,
+      updatePlaybackInfo,
+      playbackRate,
+      saveLocalProgress,
+      storeWatchProgressForHistory,
+    ],
   );
 
   return {

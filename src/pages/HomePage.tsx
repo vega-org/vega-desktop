@@ -11,6 +11,10 @@ import { ContentSlider } from "../components/home/ContentSlider";
 import { LuRefreshCw as RefreshCw } from "react-icons/lu";
 import useWatchHistoryStore from "../lib/zustand/watchHistrory";
 import { settingsStorage } from "../lib/storage";
+import { shouldExcludeAdultHistory } from "../lib/providers/adultProvider";
+import { isWatched } from "../lib/player/upNext";
+import { resolveHistoryOfflinePlayback } from "../lib/player/offlineContinueWatching";
+import { useDownloadStore } from "../lib/zustand/downloadStore";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { PostCardItem, parseAspectRatio } from "../components/home/PostCardItem";
 import { Spinner } from "../components/ui/spinner";
@@ -77,7 +81,7 @@ export const HomePage: React.FC = () => {
         });
       });
     }
-    const localHistory = localTitles.flatMap(title => {
+    const localHistory: Array<(typeof history)[number]> = localTitles.flatMap(title => {
       const target = getLocalContinueWatching(title, uri => {
         try { return JSON.parse(cacheStorage.getString(uri) || 'null') || undefined; } catch { return undefined; }
       });
@@ -89,12 +93,23 @@ export const HomePage: React.FC = () => {
         timestamp: target.updatedAt, episodeTitle: target.title,
         isSeries: localContentInfo(title).type === 'series'}];
     });
-    [...history.filter(item => item.provider !== 'local'), ...localHistory]
+    [...history.filter(item => item.provider !== 'local' && !shouldExcludeAdultHistory(item.provider)), ...localHistory]
       .filter(
-        (item) =>
-          item.progress !== undefined &&
-          item.duration !== undefined &&
-          (item.provider === 'local' || (item.progress > 0 && item.duration > 0)),
+        (item) => {
+          if (item.provider === 'local') {
+            return item.progress !== undefined && item.duration !== undefined;
+          }
+          const isMovie = !item.isSeries && item.type !== 'series';
+          const pos = item.progress ?? item.currentTime ?? 0;
+          const dur = item.duration ?? 0;
+          if (isMovie && isWatched(pos, dur)) {
+            return false;
+          }
+          if (pos > 0 && dur > 0) {
+            return true;
+          }
+          return Boolean(item.isSeries && item.episode && (item.timestamp || 0) > 0);
+        },
       )
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
       .forEach((item) => {
@@ -114,7 +129,7 @@ export const HomePage: React.FC = () => {
             : undefined) ||
           item.poster ||
           "",
-        progress: item.duration! > 0 ? Math.min(item.progress! / item.duration!, 1) : 0,
+        progress: item.duration && item.duration > 0 ? Math.min((item.progress || 0) / item.duration, 1) : 0,
         providerValue: item.provider,
         type: item.isSeries ? "series" : "movie",
         episodeTitle:
@@ -125,10 +140,40 @@ export const HomePage: React.FC = () => {
       }));
   }, [history, homeData, provider?.value, localTitles]);
 
+  const handleContinueWatchingClick = useCallback((post: { link: string; providerValue?: string; image?: string }) => {
+    const entry = history
+      .filter(
+        (item) =>
+          item.link === post.link &&
+          (!post.providerValue || item.provider === post.providerValue),
+      )
+      .reduce<(typeof history)[number] | undefined>((latest, item) => {
+        const time = item.timestamp || item.lastPlayed || 0;
+        return !latest || time > (latest.timestamp || latest.lastPlayed || 0)
+          ? item
+          : latest;
+      }, undefined);
+    if (entry) {
+      const offlineState = resolveHistoryOfflinePlayback(
+        entry,
+        useDownloadStore.getState().downloads,
+      );
+      if (offlineState) {
+        navigate("/player", { state: offlineState });
+        return;
+      }
+    }
+    const params = new URLSearchParams();
+    if (post.providerValue) params.append("provider", post.providerValue);
+    if (post.image) params.append("poster", post.image);
+    const queryString = params.toString();
+    navigate(`/content/${encodeURIComponent(post.link)}${queryString ? `?${queryString}` : ""}`);
+  }, [history, navigate]);
+
   if (!installedProviders || installedProviders.length === 0) {
     return (
       <div className="home-page" style={{paddingTop: 80}}>
-        {showContinueWatching && continueWatchingPosts.length > 0 && <ContentSlider title="Continue Watching" posts={continueWatchingPosts} onRemove={removeHistoryPost} />}
+        {showContinueWatching && continueWatchingPosts.length > 0 && <ContentSlider title="Continue Watching" posts={continueWatchingPosts} onPostClick={handleContinueWatchingClick} onRemove={removeHistoryPost} />}
       <div className="empty-state">
         <h2 className="headline-lg">Welcome to Vega</h2>
         <p className="body-lg text-muted">
@@ -208,17 +253,27 @@ export const HomePage: React.FC = () => {
 
   if (homeError && (!homeData || homeData.length === 0)) {
     return (
-      <div className="error-state">
-        <h2 className="headline-md">Failed to load content</h2>
-        <p className="body-md text-muted mb-md">{homeError.message}</p>
-        <FocusableButton
-          className="btn-primary"
-          onClick={() => refetch()}
-          disabled={isRefetching}
-        >
-          <RefreshCw className={isRefetching ? "spin" : ""} />
-          Retry
-        </FocusableButton>
+      <div className="home-page" style={{ paddingTop: 80 }}>
+        {showContinueWatching && continueWatchingPosts.length > 0 && (
+          <ContentSlider
+            title="Continue Watching"
+            posts={continueWatchingPosts}
+            onPostClick={handleContinueWatchingClick}
+            onRemove={removeHistoryPost}
+          />
+        )}
+        <div className="error-state">
+          <h2 className="headline-md">Failed to load content</h2>
+          <p className="body-md text-muted mb-md">{homeError.message}</p>
+          <FocusableButton
+            className="btn-primary"
+            onClick={() => refetch()}
+            disabled={isRefetching}
+          >
+            <RefreshCw className={isRefetching ? "spin" : ""} />
+            Retry
+          </FocusableButton>
+        </div>
       </div>
     );
   }
@@ -247,6 +302,7 @@ export const HomePage: React.FC = () => {
           <ContentSlider
             title="Continue Watching"
             posts={continueWatchingPosts}
+            onPostClick={handleContinueWatchingClick}
             onRemove={removeHistoryPost}
           />
         )}
