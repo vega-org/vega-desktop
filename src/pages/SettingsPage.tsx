@@ -28,13 +28,17 @@ import {
 import { toast } from "../lib/zustand/toastStore";
 
 import {
-  describeBackupSections,
   exportBackup,
+  inspectBackupImport,
   pickBackup,
   restoreBackup,
+  type BackupImportInspection,
+  type BackupImportModes,
   type BackupSelection,
+  type VegaBackup,
 } from "../lib/backup";
 import { BackupExportDialog } from "../components/settings/BackupExportDialog";
+import { BackupImportDialog } from "../components/settings/BackupImportDialog";
 import "./SettingsPage.css";
 import {CustomSelect} from '../components/CustomSelect';
 
@@ -67,6 +71,9 @@ export const SettingsPage: React.FC = () => {
 
   const [backupBusy, setBackupBusy] = React.useState(false);
   const [showBackupExportDialog, setShowBackupExportDialog] = React.useState(false);
+  const [pendingImportBackup, setPendingImportBackup] = React.useState<VegaBackup | null>(null);
+  const [pendingImportInspection, setPendingImportInspection] =
+    React.useState<BackupImportInspection | null>(null);
 
   const handleConfirmExport = async (selection: BackupSelection) => {
     if (backupBusy) return;
@@ -88,20 +95,25 @@ export const SettingsPage: React.FC = () => {
     try {
       const backup = await pickBackup();
       if (!backup) return;
-      const { ask } = await import("@tauri-apps/plugin-dialog");
-      if (
-        !(await ask(
-          `This restores ${describeBackupSections(backup)}. Sections absent from the backup stay unchanged. Vega will reload after restoring.`,
-          { title: "Restore backup?", kind: "warning" },
-        ))
-      ) {
-        return;
-      }
-      restoreBackup(backup);
-      window.location.reload();
+      setPendingImportBackup(backup);
+      setPendingImportInspection(inspectBackupImport(backup));
     } catch (error) {
       toast(error instanceof Error ? error.message : "Could not process backup");
     } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleConfirmImport = (modes: BackupImportModes) => {
+    if (!pendingImportBackup || backupBusy) return;
+    setBackupBusy(true);
+    try {
+      restoreBackup(pendingImportBackup, { modes });
+      setPendingImportBackup(null);
+      setPendingImportInspection(null);
+      window.location.reload();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not process backup");
       setBackupBusy(false);
     }
   };
@@ -363,6 +375,7 @@ export const SettingsPage: React.FC = () => {
                 </FocusableButton>
                 <FocusableButton
                   className="theme-toggle-btn active"
+                  focusKey="SETTINGS_BACKUP_IMPORT"
                   disabled={backupBusy}
                   onClick={() => void handleImportBackup()}
                 >
@@ -399,13 +412,29 @@ export const SettingsPage: React.FC = () => {
         </section>
       </div>
       {isTauriRuntime() && (
-        <BackupExportDialog
-          open={showBackupExportDialog}
-          busy={backupBusy}
-          onOpenChange={setShowBackupExportDialog}
-          onExport={(selection) => void handleConfirmExport(selection)}
-          restoreFocusKey="SETTINGS_BACKUP_EXPORT"
-        />
+        <>
+          <BackupExportDialog
+            open={showBackupExportDialog}
+            busy={backupBusy}
+            onOpenChange={setShowBackupExportDialog}
+            onExport={(selection) => void handleConfirmExport(selection)}
+            restoreFocusKey="SETTINGS_BACKUP_EXPORT"
+          />
+          <BackupImportDialog
+            open={pendingImportBackup !== null}
+            backup={pendingImportBackup}
+            inspection={pendingImportInspection}
+            busy={backupBusy}
+            onOpenChange={(open) => {
+              if (!open) {
+                setPendingImportBackup(null);
+                setPendingImportInspection(null);
+              }
+            }}
+            onConfirm={handleConfirmImport}
+            restoreFocusKey="SETTINGS_BACKUP_IMPORT"
+          />
+        </>
       )}
     </div>
   );

@@ -60,6 +60,8 @@ const settingsStorageUrl = moduleUrl(`
     IS_CUSTOM_THEME: "isCustomTheme",
     SHOW_TAB_BAR_LABELS: "showTabBarLabels",
     SHOW_CONTINUE_WATCHING: "showContinueWatching",
+    HIDE_ADULT_PROVIDERS: "hideAdultProviders",
+    HIDE_ADULT_FROM_CONTINUE_WATCHING: "hideAdultFromContinueWatching",
     CUSTOM_COLOR: "customColor",
     UI_SCALE: "uiScale",
     VERIFICATION_WINDOWS: "verificationWindows",
@@ -68,12 +70,15 @@ const settingsStorageUrl = moduleUrl(`
     NOTIFICATIONS_ENABLED: "notificationsEnabled",
     AUTO_CHECK_UPDATE: "autoCheckUpdate",
     AUTO_DOWNLOAD: "autoDownload",
+    UPDATE_CHANNEL: "updateChannel",
     SHOW_MEDIA_CONTROLS: "showMediaControls",
     SHOW_HAMBURGER_MENU: "showHamburgerMenu",
     HIDE_SEEK_BUTTONS: "hideSeekButtons",
     SHOW_PLAYER_EPISODE_SIDEBAR: "showPlayerEpisodeSidebar",
     ENABLE_2X_GESTURE: "enable2xGesture",
     ENABLE_SWIPE_GESTURE: "enableSwipeGesture",
+    WATCHED_PERCENT: "watchedPercent",
+    PLAYER_CONTROL_STYLE: "playerControlStyle",
     EXCLUDED_QUALITIES: "excludedQualities",
     DOWNLOAD_CONCURRENCY: "downloadConcurrency",
     DOWNLOAD_CONNECTIONS: "downloadConnections",
@@ -181,10 +186,12 @@ const backupUrl = await compileModule("../src/lib/backup.ts", {
 
 const { mainStorage, cacheStorage } = await import(storageUrl);
 const { watchHistoryStorage } = await import(watchHistoryStorageUrl);
+const { restoreLibraryBackup } = await import(libraryBackupUrl);
 const {
   BACKUP_VERSION,
   createBackup,
   describeBackupSections,
+  inspectBackupImport,
   parseBackup,
   restoreBackup,
 } = await import(backupUrl);
@@ -620,4 +627,409 @@ test("merges history by keeping newer entries and progress by keeping higher wat
   assert.deepEqual(JSON.parse(cacheStorage.getString("kept")), { position: 900, duration: 1000 });
   assert.deepEqual(JSON.parse(cacheStorage.getString("raised")), { position: 950, duration: 1000 });
   assert.deepEqual(JSON.parse(cacheStorage.getString("added")), { position: 50, duration: 100 });
+});
+
+test("inspectBackupImport detects existing non-settings data without false positives on default watchlist", () => {
+  mainStorage.setArray("library-collections", [
+    { id: "watchlist", name: "Watchlist", icon: "bookmark", createdAt: 0, updatedAt: 0 },
+  ]);
+
+  const backup = {
+    app: "vega",
+    version: 2,
+    createdAt: "",
+    settings: { uiScale: 110 },
+    library: {
+      items: [{ title: "Andor", poster: "", link: "/andor", provider: "vega" }],
+      collections: [{ id: "watchlist", name: "Watchlist", icon: "bookmark", createdAt: 0, updatedAt: 0 }],
+    },
+    history: [
+      {
+        id: "/andor",
+        title: "Andor",
+        episode: { title: "Ep 1", link: "ep-1" },
+        type: "series",
+        providerValue: "vega",
+        infoUrl: "/andor",
+        position: 50,
+        duration: 500,
+        updatedAt: 1000,
+      },
+    ],
+    progress: { "ep-1": { position: 50, duration: 500 } },
+    providers: { installed: [sampleProvider], sources: [], modules: [] },
+  };
+
+  const cleanInspection = inspectBackupImport(backup);
+  assert.equal(cleanInspection.hasSettings, true);
+  assert.equal(cleanInspection.hasAnyConflict, false);
+  assert.deepEqual(
+    cleanInspection.sections.map((s) => [s.key, s.hasExisting]),
+    [
+      ["library", false],
+      ["history", false],
+      ["progress", false],
+      ["providers", false],
+    ],
+  );
+
+  mainStorage.setArray("watchlist", [{ title: "Existing", poster: "", link: "/existing", provider: "vega" }]);
+  watchHistoryStorage.addToWatchHistory({
+    id: "ep-old",
+    title: "Old Show",
+    link: "/old",
+    provider: "vega",
+    timestamp: 200,
+    progress: 10,
+    duration: 100,
+  });
+  cacheStorage.setString("ep-old", JSON.stringify({ position: 10, duration: 100 }));
+  mainStorage.setArray("installedProviders", [sampleProvider]);
+
+  const conflictInspection = inspectBackupImport(backup);
+  assert.equal(conflictInspection.hasAnyConflict, true);
+  assert.deepEqual(
+    conflictInspection.sections.map((s) => [s.key, s.hasExisting, s.existingCount, s.backupCount]),
+    [
+      ["library", true, 1, 1],
+      ["history", true, 1, 1],
+      ["progress", true, 1, 1],
+      ["providers", true, 1, 1],
+    ],
+  );
+});
+
+test("supports merge and replace modes across library, history, progress, and providers", () => {
+  mainStorage.setArray("watchlist", [
+    {
+      title: "Local Only",
+      poster: "p1",
+      link: "/local-only",
+      provider: "vega",
+      collections: ["watchlist"],
+      updatedAt: 100,
+    },
+    {
+      title: "Shared Show Old",
+      poster: "p2",
+      link: "/shared",
+      provider: "vega",
+      collections: ["watchlist"],
+      updatedAt: 100,
+    },
+  ]);
+  mainStorage.setArray("library-collections", [
+    { id: "watchlist", name: "Watchlist", icon: "bookmark", createdAt: 0, updatedAt: 0 },
+    { id: "c-local", name: "Local Cat", icon: "star", createdAt: 10, updatedAt: 10 },
+  ]);
+  watchHistoryStorage.addToWatchHistory({
+    id: "ep-local",
+    title: "Local History",
+    link: "/local-history",
+    provider: "vega",
+    timestamp: 900,
+    progress: 120,
+    duration: 1000,
+  });
+  cacheStorage.setString("ep-local", JSON.stringify({ position: 120, duration: 1000 }));
+  cacheStorage.setString("unrelated-metadata", JSON.stringify({ title: "Keep Me" }));
+  mainStorage.setArray("installedProviders", [sampleProvider]);
+  mainStorage.setArray("providerSources", [{ author: "vega", url: "https://example.com" }]);
+  contentState.provider = sampleProvider;
+
+  const otherProvider = {
+    ...sampleProvider,
+    value: "other",
+    display_name: "Other",
+    source: { author: "other", url: "https://other.example" },
+  };
+  const backup = {
+    app: "vega",
+    version: 2,
+    createdAt: "",
+    library: {
+      items: [
+        {
+          title: "Shared Show New",
+          poster: "p2-new",
+          link: "/shared",
+          provider: "vega",
+          collections: ["c-backup"],
+          updatedAt: 500,
+        },
+        {
+          title: "Imported Only",
+          poster: "p3",
+          link: "/imported-only",
+          provider: "other",
+          collections: ["c-backup"],
+          updatedAt: 400,
+        },
+      ],
+      collections: [
+        { id: "watchlist", name: "Watchlist", icon: "bookmark", createdAt: 0, updatedAt: 0 },
+        { id: "c-backup", name: "Backup Cat", icon: "film", createdAt: 20, updatedAt: 20 },
+      ],
+    },
+    history: [
+      {
+        id: "/imported-history",
+        title: "Imported History",
+        episode: { id: "ep-imported", title: "Ep 1", link: "ep-imported" },
+        type: "series",
+        providerValue: "other",
+        infoUrl: "/imported-history",
+        position: 300,
+        duration: 1000,
+        updatedAt: 400,
+      },
+    ],
+    progress: {
+      "ep-imported": { position: 300, duration: 1000 },
+    },
+    providers: {
+      installed: [otherProvider],
+      sources: [{ author: "other", url: "https://other.example" }],
+      modules: [],
+      selected: otherProvider,
+    },
+  };
+
+  restoreBackup(backup, {
+    modes: {
+      library: "merge",
+      history: "replace",
+      progress: "replace",
+      providers: "merge",
+    },
+  });
+
+  const mergedWatchlist = mainStorage.getArray("watchlist");
+  assert.deepEqual(
+    mergedWatchlist.map((i) => i.link),
+    ["/local-only", "/shared", "/imported-only"],
+  );
+  const shared = mergedWatchlist.find((i) => i.link === "/shared");
+  assert.equal(shared.title, "Shared Show New");
+  assert.deepEqual(shared.collections, ["watchlist", "c-backup"]);
+
+  assert.deepEqual(
+    mainStorage.getArray("library-collections").map((c) => c.id),
+    ["watchlist", "c-local", "c-backup"],
+  );
+
+  // History and progress were overridden, keeping unrelated cache intact.
+  assert.deepEqual(
+    watchHistoryStorage.getWatchHistory().map((h) => h.id),
+    ["ep-imported"],
+  );
+  assert.equal(cacheStorage.getString("ep-local"), undefined);
+  assert.deepEqual(JSON.parse(cacheStorage.getString("ep-imported")), {
+    position: 300,
+    duration: 1000,
+  });
+  assert.deepEqual(JSON.parse(cacheStorage.getString("unrelated-metadata")), {
+    title: "Keep Me",
+  });
+
+  // Providers were merged and active provider preserved.
+  assert.deepEqual(
+    mainStorage.getArray("installedProviders").map((p) => p.value),
+    ["vega", "other"],
+  );
+  assert.equal(contentState.provider.value, "vega");
+
+  // Re-running with library: "replace" & providers: "replace" overrides existing items.
+  restoreBackup(backup, {
+    modes: {
+      library: "replace",
+      providers: "replace",
+    },
+  });
+  assert.deepEqual(
+    mainStorage.getArray("watchlist").map((i) => i.link),
+    ["/shared", "/imported-only"],
+  );
+  assert.deepEqual(
+    mainStorage.getArray("installedProviders").map((p) => p.value),
+    ["other"],
+  );
+  assert.equal(contentState.provider.value, "other");
+});
+
+test("provider merge keys by sourceAuthor:value, deduplicates sources, and replace clears stale disabled/selected", () => {
+  const providerA = {
+    ...sampleProvider,
+    value: "shared_slug",
+    display_name: "Author A Shared",
+    source: { author: "authorA", url: "https://a.example" },
+  };
+  const providerB = {
+    ...sampleProvider,
+    value: "shared_slug",
+    display_name: "Author B Shared",
+    source: { author: "authorB", url: "https://b.example" },
+  };
+  mainStorage.setArray("installedProviders", [providerA]);
+  mainStorage.setArray("providerSources", [
+    { author: "authorA", url: "https://a.example", isDefault: true },
+  ]);
+  mainStorage.setArray("providerModules", [
+    {
+      value: "shared_slug",
+      sourceAuthor: "authorA",
+      version: "1.0.0",
+      modules: { posts: "a" },
+      cachedAt: 100,
+    },
+  ]);
+  mainStorage.setArray("disabledProviders", ["old-disabled"]);
+  contentState.provider = providerA;
+
+  restoreBackup(
+    {
+      app: "vega",
+      version: 2,
+      createdAt: "",
+      providers: {
+        installed: [providerB],
+        sources: [
+          { author: "authorA", url: "https://a.example", isDefault: false },
+          { author: "authorB", url: "https://b.example", isDefault: true },
+        ],
+        modules: [
+          {
+            value: "shared_slug",
+            sourceAuthor: "authorB",
+            version: "1.0.0",
+            modules: { posts: "b" },
+            cachedAt: 50,
+          },
+        ],
+      },
+    },
+    { modes: { providers: "merge" } },
+  );
+
+  const mergedProviders = mainStorage.getArray("installedProviders");
+  assert.equal(mergedProviders.length, 2);
+  assert.deepEqual(
+    mergedProviders.map((p) => `${p.source.author}:${p.value}`),
+    ["authorA:shared_slug", "authorB:shared_slug"],
+  );
+
+  const mergedModules = mainStorage.getArray("providerModules");
+  assert.equal(mergedModules.length, 2);
+  assert.deepEqual(
+    mergedModules.map((m) => `${m.sourceAuthor}:${m.value}`),
+    ["authorA:shared_slug", "authorB:shared_slug"],
+  );
+
+  const mergedSources = mainStorage.getArray("providerSources");
+  assert.equal(mergedSources.length, 2);
+  assert.equal(
+    mergedSources.filter((s) => s.isDefault).length,
+    1,
+  );
+  assert.equal(
+    mergedSources.find((s) => s.author === "authorA")?.isDefault,
+    true,
+  );
+
+  // Replace with empty disabled and no selected clears stale values.
+  restoreBackup(
+    {
+      app: "vega",
+      version: 2,
+      createdAt: "",
+      providers: {
+        installed: [],
+        sources: [],
+        modules: [],
+      },
+    },
+    { modes: { providers: "replace" } },
+  );
+  assert.deepEqual(mainStorage.getArray("disabledProviders"), []);
+  assert.equal(contentState.provider.value, "");
+});
+
+test("history merge + progress replace does not leak history progress into cacheStorage", () => {
+  cacheStorage.setString("ep-1", JSON.stringify({ position: 99, duration: 100 }));
+  restoreBackup(
+    {
+      app: "vega",
+      version: 2,
+      createdAt: "",
+      history: [
+        {
+          id: "/show",
+          title: "Show",
+          episode: { id: "ep-1", title: "Ep 1", link: "ep-1" },
+          type: "series",
+          providerValue: "vega",
+          infoUrl: "/show",
+          position: 500,
+          duration: 1000,
+          updatedAt: 2000,
+        },
+      ],
+      progress: {
+        "ep-2": { position: 250, duration: 1000 },
+      },
+    },
+    { modes: { history: "merge", progress: "replace" } },
+  );
+
+  assert.equal(cacheStorage.getString("ep-1"), undefined);
+  assert.deepEqual(JSON.parse(cacheStorage.getString("ep-2")), {
+    position: 250,
+    duration: 1000,
+  });
+  assert.equal(watchHistoryStorage.getWatchHistory()[0]?.id, "ep-1");
+});
+
+test("restoreLibraryBackup merge preserves legacy default Watchlist when collections key is absent", () => {
+  mainStorage.setArray("watchlist", [
+    { title: "Legacy Item", poster: "", link: "/legacy", provider: "vega" },
+  ]);
+
+  restoreLibraryBackup(
+    {
+      items: [
+        {
+          title: "Imported Item",
+          poster: "",
+          link: "/imported",
+          provider: "vega",
+          collections: ["c-custom"],
+        },
+      ],
+      collections: [
+        { id: "c-custom", name: "Custom", icon: "star", createdAt: 10, updatedAt: 10 },
+      ],
+    },
+    "merge",
+  );
+
+  const collections = mainStorage.getArray("library-collections");
+  assert.deepEqual(
+    collections.map((c) => c.id),
+    ["watchlist", "c-custom"],
+  );
+});
+
+test("inspectBackupImport sets source existingLabel when sources are present", () => {
+  mainStorage.setArray("providerSources", [
+    { author: "demo", url: "https://example.com" },
+  ]);
+  const inspection = inspectBackupImport({
+    app: "vega",
+    version: 2,
+    createdAt: "",
+    providers: { installed: [sampleProvider], sources: [], modules: [] },
+  });
+  assert.equal(inspection.hasAnyConflict, true);
+  assert.equal(inspection.sections[0]?.existingLabel, "1 source existing");
+  assert.equal(inspection.sections[0]?.backupLabel, "1 providers in backup");
 });
