@@ -5,6 +5,9 @@ import {LocalContentDialog} from '../components/library/LocalContentDialog';
 import {LuFolderOpen} from 'react-icons/lu';
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  LuArrowDownAZ as SortAZ,
+  LuArrowUpZA as SortZA,
+  LuClock as SortRecent,
   LuLibrary as LibraryGlyph,
   LuPencil as Pencil,
   LuPlus as Plus,
@@ -28,7 +31,20 @@ import "./LibraryPage.css";
 const ALL_FILTER = "__all__";
 /** Last selected chip, kept on this device only (not synced). */
 const SELECTED_FILTER_KEY = "library-selected-filter";
+const SORT_ORDER_KEY = "library-sort-order";
 const NEW_CATEGORY_KEY = "LIBRARY_NEW_CATEGORY";
+
+type LibrarySortOrder = "recent" | "az" | "za";
+const NEXT_SORT: Record<LibrarySortOrder, LibrarySortOrder> = {
+  recent: "az",
+  az: "za",
+  za: "recent",
+};
+const SORT_LABELS: Record<LibrarySortOrder, string> = {
+  recent: "Recent",
+  az: "A–Z",
+  za: "Z–A",
+};
 
 type EditorState = { open: false } | { open: true; collection?: LibraryCollection };
 
@@ -44,6 +60,10 @@ export const LibraryPage: React.FC = () => {
   const [filter, setFilter] = useState(
     () => mainStorage.getString(SELECTED_FILTER_KEY) || ALL_FILTER,
   );
+  const [sortOrder, setSortOrder] = useState<LibrarySortOrder>(() => {
+    const saved = mainStorage.getString(SORT_ORDER_KEY);
+    return saved === "az" || saved === "za" ? saved : "recent";
+  });
   const [editor, setEditor] = useState<EditorState>({ open: false });
 
   useEffect(() => {
@@ -75,15 +95,31 @@ export const LibraryPage: React.FC = () => {
     }
     return result;
   }, [watchList, existingIds]);
-  // Newest first, like other streaming apps' "My List".
+  // Newest first, or alphabetical when sorted A-Z / Z-A.
   const visibleItems = useMemo(() => {
     const items = activeCollection
       ? watchList.filter((item) =>
           getItemCollectionIds(item, existingIds).includes(activeCollection.id),
         )
       : watchList;
+    if (sortOrder === "az") {
+      return [...items].sort((a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+      );
+    }
+    if (sortOrder === "za") {
+      return [...items].sort((a, b) =>
+        b.title.localeCompare(a.title, undefined, { sensitivity: "base" }),
+      );
+    }
     return [...items].reverse();
-  }, [watchList, activeCollection, existingIds]);
+  }, [watchList, activeCollection, existingIds, sortOrder]);
+
+  const cycleSortOrder = () => {
+    const next = NEXT_SORT[sortOrder];
+    setSortOrder(next);
+    mainStorage.setString(SORT_ORDER_KEY, next);
+  };
 
   const openItem = (post: Post) => {
     const params = new URLSearchParams();
@@ -123,6 +159,22 @@ export const LibraryPage: React.FC = () => {
           </p>
         </div>
         <div className="page-header-actions library-header-actions">
+          <FocusableButton
+            focusKey="LIBRARY_SORT"
+            className="library-action-button"
+            onClick={cycleSortOrder}
+            title={`Sort order: ${SORT_LABELS[sortOrder]}`}
+            aria-label={`Sort library (${SORT_LABELS[sortOrder]})`}
+          >
+            {sortOrder === "az" ? (
+              <SortAZ size={17} />
+            ) : sortOrder === "za" ? (
+              <SortZA size={17} />
+            ) : (
+              <SortRecent size={17} />
+            )}
+            <span>{SORT_LABELS[sortOrder]}</span>
+          </FocusableButton>
           {isTauriRuntime() && <FocusableButton className="library-action-button" onClick={() => setImportOpen(true)}><LuFolderOpen size={18} /> Import folder</FocusableButton>}
           {editableCollection && (
             <FocusableButton

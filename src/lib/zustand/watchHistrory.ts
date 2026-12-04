@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { WatchHistoryItem, watchHistoryStorage } from "../storage";
+import { shouldExcludeAdultHistory } from "../providers/adultProvider";
 
 export interface History {
   history: WatchHistoryItem[];
@@ -13,7 +14,6 @@ export interface History {
   removeItem: (item: WatchHistoryItem) => void;
 }
 
-// Helper function to convert between our storage format and zustand format
 const convertStorageToZustand = (items: any[]): WatchHistoryItem[] => {
   return items.map((item) => ({
     ...item,
@@ -23,15 +23,16 @@ const convertStorageToZustand = (items: any[]): WatchHistoryItem[] => {
 };
 
 const useWatchHistoryStore = create<History>((set) => ({
-  // Initialize from our storage service
   history: convertStorageToZustand(watchHistoryStorage.getWatchHistory()),
 
   addItem: (item) => {
     try {
+      if (shouldExcludeAdultHistory(item.provider)) {
+        return;
+      }
       const existing = watchHistoryStorage
         .getWatchHistory()
         .find((historyItem) => historyItem.id === (item.id || item.link));
-      // Format item for our storage service
       const storageItem: WatchHistoryItem = {
         id: item.id || item.link || item.title,
         title: item.title,
@@ -56,15 +57,13 @@ const useWatchHistoryStore = create<History>((set) => ({
       if (item.currentTime !== undefined)
         storageItem.progress = item.currentTime;
 
-      // Add to storage
       watchHistoryStorage.addToWatchHistory(storageItem);
 
-      // Update UI state
       set({
         history: convertStorageToZustand(watchHistoryStorage.getWatchHistory()),
       });
     } catch (error) {
-      console.error("❌ Error:", error);
+      console.error("Error adding watch history item:", error);
     }
   },
 
@@ -76,6 +75,9 @@ const useWatchHistoryStore = create<History>((set) => ({
       );
 
       if (existingItem) {
+        if (shouldExcludeAdultHistory(existingItem.provider)) {
+          return;
+        }
         const updatedItem = {
           ...existingItem,
           progress: playbackInfo.currentTime,
@@ -92,7 +94,7 @@ const useWatchHistoryStore = create<History>((set) => ({
         history: convertStorageToZustand(watchHistoryStorage.getWatchHistory()),
       });
     } catch (error) {
-      console.error("❌ Error updating watch history:", error);
+      console.error("Error updating watch history:", error);
     }
   },
 
@@ -126,7 +128,7 @@ const useWatchHistoryStore = create<History>((set) => ({
         history: convertStorageToZustand(watchHistoryStorage.getWatchHistory()),
       });
     } catch (error) {
-      console.error("❌ Error caching info data:", error);
+      console.error("Error caching info data:", error);
     }
   },
 }));

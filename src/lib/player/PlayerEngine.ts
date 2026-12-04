@@ -42,6 +42,15 @@ export interface PlayerEngineState {
   error: string | null;
   audioDelay?: number;
   subtitleDelay?: number;
+  isLive?: boolean;
+  isSeekable?: boolean;
+  liveEdge?: number;
+}
+
+export interface TorrentEpisodeMetadata {
+  episodeLink?: string;
+  episodeTitle?: string;
+  seasonTitle?: string;
 }
 
 export interface PlayerEngineOptions {
@@ -54,6 +63,7 @@ export interface PlayerEngineOptions {
   subtitleIndex?: number | "off";
   subtitles?: { url?: string; uri?: string; language?: string; title?: string }[];
   speed?: number;
+  torrentEpisode?: TorrentEpisodeMetadata;
 }
 
 export interface PlayerEngine {

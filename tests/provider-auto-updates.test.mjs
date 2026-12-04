@@ -35,6 +35,7 @@ function fixture(app) {
   const settings=load('storage/SettingsStorage.ts',{
     './StorageService':{mainStorage},'@tauri-apps/api/core':{},'../../platform/host':{},'../../platform/deviceLayout':{},
     '../player/controlStyle':{},'../player/controlLayout':{},'../downloadLocation':{},
+    './settingsKeys':existsSync(new URL('storage/settingsKeys.ts',root))?load('storage/settingsKeys.ts',{}):{},
   });
   const settingsStorage=settings.settingsStorage;
   const {extensionManager}=load('services/ExtensionManager.ts',{
@@ -44,6 +45,7 @@ function fixture(app) {
     '../storage/sourceTokenStorage':{sourceTokenStorage:{has:()=>false},getSourceAuthHeaders:()=>({})},
     '../utils/helpers':{getProviderFilesUrl:()=>source.url+'/dist/fixture',isValidProviderPath:()=>true},
     './providerVersion':load('services/providerVersion.ts',{}),
+    './localProviderBundle':{isLocalFileSourceUrl:()=>false,readLocalBundledManifest:()=>null,readLocalBundledModules:()=>null},
     './sourceRequests':{validateSourceTransport(){},getSourceRequestHeaders:()=>({}),throwIfRateLimited(){},throwIfSourceForbidden(){}},
     './providerIntegrity':{verifyProviderModule:async()=>{}},
   });

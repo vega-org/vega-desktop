@@ -23,6 +23,12 @@ import { ConfirmActionDialog } from "../components/extensions/ConfirmActionDialo
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { extensionManager } from "../lib/services/ExtensionManager";
 import { updateProvidersService } from "../lib/services/UpdateProviders";
+import { deprecatedProviderKeys } from "../lib/providers/deprecatedProviders";
+import {
+  deleteLocalProviderBundle,
+  isLocalFileSourceUrl,
+  pickAndImportLocalProviderFile,
+} from "../lib/services/localProviderBundle";
 import { settingsStorage } from "../lib/storage";
 import { toast } from "../lib/zustand/toastStore";
 import {
@@ -73,7 +79,11 @@ const isSameProvider = (
 
 
 
-const ProviderIdentity = ({ provider }: { provider: ProviderExtension }) => (
+const ProviderIdentity = ({
+  provider,
+}: {
+  provider: ProviderExtension;
+}) => (
   <div className="provider-identity">
     <div className="provider-icon" aria-hidden="true">
       {provider.icon ? <img src={provider.icon} alt="" /> : <Globe size={24} />}
@@ -83,6 +93,11 @@ const ProviderIdentity = ({ provider }: { provider: ProviderExtension }) => (
       <div className="provider-metadata">
         <span>v{provider.version}</span>
         <span className="provider-chip">{provider.type}</span>
+        {provider.adult === true && (
+          <span className="provider-chip adult" title="18+ / NSFW provider">
+            NSFW
+          </span>
+        )}
         <span className="provider-chip source">{provider.source?.author}</span>
       </div>
     </div>
@@ -123,9 +138,21 @@ export const ExtensionsPage: React.FC = () => {
   );
   const [providerToRemove, setProviderToRemove] =
     useState<ProviderExtension | null>(null);
+  const [deprecatedNoticeProvider, setDeprecatedNoticeProvider] =
+    useState<ProviderExtension | null>(null);
+  const [importingJson, setImportingJson] = useState(false);
+  const [hideAdultProviders, setHideAdultProviders] = useState(() =>
+    settingsStorage.hideAdultProviders(),
+  );
   const [settingsProvider, setSettingsProvider] =
     useState<ProviderExtension | null>(null);
   const tvMode = settingsStorage.isTvModeEnabled();
+
+  useEffect(() => {
+    const update = () => setHideAdultProviders(settingsStorage.hideAdultProviders());
+    window.addEventListener("vega-adult-providers-change", update);
+    return () => window.removeEventListener("vega-adult-providers-change", update);
+  }, []);
 
   const isAnyDialogOpen = Boolean(
     showSourcePicker ||
@@ -133,6 +160,7 @@ export const ExtensionsPage: React.FC = () => {
     showExtensionPrompt ||
     sourceToRemove ||
     providerToRemove ||
+    deprecatedNoticeProvider ||
     settingsProvider
   );
 
@@ -259,36 +287,52 @@ export const ExtensionsPage: React.FC = () => {
   const providers = useMemo(() => {
     const combined = new Map<
       string,
-      ProviderExtension & { hasUpdate?: boolean; latestVersion?: string }
+      ProviderExtension & {
+        hasUpdate?: boolean;
+        latestVersion?: string;
+        isDeprecated?: boolean;
+      }
     >();
+    const deprecatedKeys = deprecatedProviderKeys(
+      availableProviders,
+      activeSource?.author || "",
+    );
 
     availableProviders
       .filter((provider) => !provider.disabled)
       .forEach((provider) => combined.set(providerKey(provider), provider));
 
-    installedProviders
-      .filter((provider) => !provider.disabled)
-      .forEach((provider) => {
-        const available = combined.get(providerKey(provider));
-        const hasSettings = Boolean(
-          provider.hasSettings || available?.hasSettings,
-        );
-        const hasUpdate = Boolean(
-          available && isNewerVersion(available.version, provider.version),
-        );
-        combined.set(providerKey(provider), {
-          ...available,
-          ...provider,
-          hasSettings,
-          hasUpdate,
-          latestVersion: available?.version,
-        });
+    installedProviders.forEach((provider) => {
+      const key = providerKey(provider);
+      const available = combined.get(key);
+      const isDeprecated = Boolean(
+        provider.disabled || deprecatedKeys.has(key),
+      );
+      const hasSettings = Boolean(
+        provider.hasSettings || available?.hasSettings,
+      );
+      const hasUpdate = Boolean(
+        !isDeprecated &&
+          available &&
+          isNewerVersion(available.version, provider.version),
+      );
+      combined.set(key, {
+        ...available,
+        ...provider,
+        adult: Boolean(provider.adult || available?.adult),
+        hasSettings,
+        hasUpdate,
+        isDeprecated,
+        latestVersion: available?.version,
       });
+    });
 
-    return Array.from(combined.values()).sort((left, right) =>
-      left.display_name.localeCompare(right.display_name),
-    );
-  }, [availableProviders, installedProviders]);
+    return Array.from(combined.values())
+      .filter((provider) => !(hideAdultProviders && provider.adult === true))
+      .sort((left, right) =>
+        left.display_name.localeCompare(right.display_name),
+      );
+  }, [availableProviders, installedProviders, activeSource?.author, hideAdultProviders]);
 
   const handleAddSource = () => {
     if (browserExtensionRequired()) {pendingExtensionAction.current = handleAddSource; setShowExtensionPrompt(true); return;}
@@ -352,6 +396,49 @@ export const ExtensionsPage: React.FC = () => {
           ? caughtError.message
           : "Enter a GitHub author, a repo URL or an HTTP or HTTPS manifest URL.",
       );
+    }
+  };
+
+  const handleImportJson = async () => {
+    if (importingJson) return;
+    setImportingJson(true);
+    setError("");
+    try {
+      const result = await pickAndImportLocalProviderFile();
+      if (!result) return;
+      const nextSources = extensionStorage.getProviderSources();
+      setSources(nextSources);
+      setActiveSource(result.source);
+      setAvailableProviders(
+        extensionStorage.getAvailableProviders(result.source.author),
+      );
+      const nextInstalled = extensionStorage.getInstalledProviders();
+      setInstalledProviders(nextInstalled);
+      if (result.autoInstalledProvider) {
+        const installedMatch = nextInstalled.find((item) =>
+          isSameProvider(item, result.autoInstalledProvider),
+        );
+        if (installedMatch) {
+          setProvider(installedMatch);
+        }
+      }
+      resetAddSourceForm();
+      setShowAddSource(false);
+      toast({
+        title: "Providers imported",
+        message: result.autoInstalledProvider
+          ? `Imported ${result.source.author} and installed ${result.autoInstalledProvider.display_name}`
+          : `Imported ${result.providers.length} providers from ${result.source.author}`,
+        type: "success",
+      });
+    } catch (caughtError: unknown) {
+      setError(
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Could not import provider JSON file.",
+      );
+    } finally {
+      setImportingJson(false);
     }
   };
 
@@ -513,6 +600,9 @@ export const ExtensionsPage: React.FC = () => {
       extensionManager.uninstallProvider(provider.value, source.author),
     );
     extensionStorage.removeProviderSource(source.author);
+    if (isLocalFileSourceUrl(source.url)) {
+      deleteLocalProviderBundle(source.author);
+    }
 
     const remainingInstalled = extensionStorage.getInstalledProviders();
     setInstalledProviders(remainingInstalled);
@@ -697,6 +787,16 @@ export const ExtensionsPage: React.FC = () => {
                             <Check size={15} /> In use
                           </span>
                         ) : null}
+                        {provider.isDeprecated && (
+                          <FocusableButton
+                            className="provider-chip deprecated"
+                            focusKey={`PROVIDER_DEPRECATED_${key}`}
+                            onClick={() => setDeprecatedNoticeProvider(provider)}
+                            title="Disabled by author in source manifest"
+                          >
+                            Deprecated
+                          </FocusableButton>
+                        )}
                         {provider.hasUpdate && (
                           <FocusableButton
                             className="provider-update-button"
@@ -794,6 +894,8 @@ export const ExtensionsPage: React.FC = () => {
         setToken={setSourceToken}
         error={showAddSource ? error : ""}
         onAddSource={handleAddSource}
+        onImportJson={() => void handleImportJson()}
+        importingJson={importingJson}
         canCancel={sources.length > 0}
       />
 
@@ -845,6 +947,21 @@ export const ExtensionsPage: React.FC = () => {
           setProviderToRemove(null);
           if (tvMode)
             setTimeout(() => setFocus("EXTENSIONS_SOURCE_PICKER"), 50);
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(deprecatedNoticeProvider)}
+        onOpenChange={(open) => {
+          if (!open) setDeprecatedNoticeProvider(null);
+        }}
+        title={`${deprecatedNoticeProvider?.display_name || "Provider"} is deprecated`}
+        description="The author disabled or removed this provider from the source manifest. It may no longer work. Uninstall it?"
+        confirmLabel="Uninstall"
+        focusKeyPrefix="DEPRECATED_PROVIDER"
+        onConfirm={() => {
+          if (deprecatedNoticeProvider) handleUninstall(deprecatedNoticeProvider);
+          setDeprecatedNoticeProvider(null);
         }}
       />
 

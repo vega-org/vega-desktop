@@ -24,6 +24,7 @@ export interface ProviderExtension {
   version: string;
   icon: string;
   disabled: boolean;
+  adult?: boolean;
   type: 'global' | 'english' | 'india' | 'italy' | 'anime' | 'drama';
   installed: boolean;
   installedAt?: number;
@@ -272,6 +273,7 @@ export class ExtensionStorage {
       existing.source = provider.source;
       existing.lastUpdated = Date.now();
       existing.hasSettings = provider.hasSettings ?? existing.hasSettings;
+      existing.adult = provider.adult ?? existing.adult;
       existing.path = provider.path;
     } else {
       // Add new provider

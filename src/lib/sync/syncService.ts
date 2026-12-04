@@ -34,7 +34,41 @@ import {
 const DEVICE_ID_KEY = "vega-sync-device-id";
 const REVISION_KEY = "vega-sync-revision";
 const TOMBSTONES_KEY = "vega-sync-tombstones";
+const PROGRESS_CLEARED_KEY = "vega-sync-progress-cleared-at";
 const PUBLISH_DELAY_MS = 3000;
+
+export const getProgressClearedAt = () =>
+  mainStorage.getNumber(PROGRESS_CLEARED_KEY) || 0;
+
+const isWatchProgressJson = (raw?: string): boolean => {
+  if (!raw || !raw.startsWith("{")) return false;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return (
+      Boolean(parsed) &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as { position?: unknown }).position === "number" &&
+      typeof (parsed as { duration?: unknown }).duration === "number" &&
+      Object.keys(parsed as object).length === 2
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const clearLocalWatchProgress = (): void => {
+  for (const key of cacheStorage.getKeys()) {
+    if (isWatchProgressJson(cacheStorage.getString(key))) {
+      cacheStorage.delete(key);
+    }
+  }
+  for (const key of mainStorage.getKeys()) {
+    if (key.startsWith("watch_history_progress_")) {
+      mainStorage.delete(key);
+    }
+  }
+};
 
 let initialized = false;
 let applyingRemoteState = false;
@@ -170,7 +204,28 @@ const buildManifest = async (): Promise<VegaSyncManifest> => {
     watchlist,
     collections,
     tombstones: getTombstones(),
+    progressClearedAt: getProgressClearedAt(),
   };
+};
+
+/**
+ * Clears watch progress on this device and publishes a clear timestamp so
+ * synced devices skip restoring progress recorded before the clear.
+ */
+export const clearSyncedWatchProgress = (): void => {
+  const clearedAt = Date.now();
+  mainStorage.setNumber(PROGRESS_CLEARED_KEY, clearedAt);
+  clearLocalWatchProgress();
+  if (isTauriRuntime()) {
+    schedulePublish();
+  }
+};
+
+const applyRemoteProgressClear = (clearedAt: number): void => {
+  if (clearedAt > getProgressClearedAt()) {
+    mainStorage.setNumber(PROGRESS_CLEARED_KEY, clearedAt);
+    clearLocalWatchProgress();
+  }
 };
 
 export const publishSyncManifest = async (): Promise<void> => {
@@ -281,6 +336,7 @@ const applyRemoteDownloads = async (
 };
 
 const applyRemoteHistory = (history: Record<string, SyncedHistory>) => {
+  const progressClearedAt = getProgressClearedAt();
   const items: WatchHistoryItem[] = Object.values(history)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_SYNC_HISTORY_ITEMS)
@@ -288,7 +344,7 @@ const applyRemoteHistory = (history: Record<string, SyncedHistory>) => {
   items.forEach((item) => {
     const position = item.progress ?? item.currentTime ?? 0;
     const duration = item.duration ?? 0;
-    if (!item.episode || duration <= 0) return;
+    if (!item.episode || duration <= 0 || (item.timestamp || 0) <= progressClearedAt) return;
     const progress = JSON.stringify({ position, duration });
     [item.episode.id, item.episode.sourceLink, item.episode.link]
       .filter((key): key is string => Boolean(key))
@@ -373,6 +429,7 @@ const runSharedFolderSync = async (): Promise<void> => {
     saveTombstones(merged.tombstones);
     applyTombstones(merged.tombstones);
     await applyRemoteDownloads(baseDir, merged.downloads);
+    applyRemoteProgressClear(merged.progressClearedAt);
     applyRemoteHistory(merged.history);
     applyRemoteCollections(merged.collections);
     applyRemoteWatchList(merged.watchlist);

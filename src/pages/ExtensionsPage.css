@@ -301,6 +301,34 @@
   white-space: nowrap;
 }
 
+.provider-chip.adult {
+  color: #fff;
+  background: #b3261e;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.provider-chip.deprecated {
+  color: #ffb4ab;
+  background: rgba(179, 38, 30, 0.25);
+  border: 1px solid rgba(255, 180, 171, 0.35);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.source-import-json-button {
+  width: 100%;
+  justify-content: center;
+  border: 1px dashed var(--outline-variant);
+  color: var(--on-surface);
+  background: var(--surface-container);
+}
+
+.source-import-json-button:hover {
+  border-color: var(--outline);
+  background: var(--surface-container-highest);
+}
+
 .provider-actions {
   display: flex;
   flex: 0 0 auto;

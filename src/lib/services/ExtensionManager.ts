@@ -1,4 +1,5 @@
 import {ProviderVersionMismatchError, validateProviderModuleVersion, validateProviderModuleSet} from './providerVersion';
+import { isLocalFileSourceUrl, readLocalBundledManifest, readLocalBundledModules } from './localProviderBundle';
 import axios from "axios";
 import { platformAxiosAdapter } from "../../platform/network";
 import {
@@ -150,6 +151,12 @@ export class ExtensionManager {
     if (!activeSource) {
       throw new Error("No provider source configured");
     }
+    if (!this.testMode && isLocalFileSourceUrl(activeSource.url)) {
+      const localProviders = readLocalBundledManifest(activeSource.author);
+      extensionStorage.setManifestCache(localProviders, activeSource.author);
+      extensionStorage.setAvailableProviders(activeSource.author, localProviders);
+      return localProviders;
+    }
 
     try {
       // Check cache first
@@ -193,6 +200,7 @@ export class ExtensionManager {
           value: item.value,
           display_name: item.display_name,
           disabled: item.disabled || false,
+          adult: item.adult === true,
           source: { author: activeSource.author, url: activeSource.url },
           version: item.version,
           icon: item.icon || "",
@@ -240,6 +248,14 @@ export class ExtensionManager {
   ): Promise<ProviderModule> {
     if (this.testMode) {
       return this.downloadTestProviderModule(providerValue);
+    }
+    const bundled = readLocalBundledModules(sourceAuthor, providerValue, version);
+    if (bundled) {
+      if (cacheResult) extensionStorage.cacheProviderModules(bundled);
+      return bundled;
+    }
+    if (isLocalFileSourceUrl(sourceUrl)) {
+      throw new Error("Local provider modules are missing. Re-import the JSON file.");
     }
     try {
       const requiredFiles = ["posts", "meta", "stream", "catalog"];

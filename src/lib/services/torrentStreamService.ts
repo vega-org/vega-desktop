@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
+import {
+  episodeTargetFromMetadata,
+  pickVideoFileIndex,
+  type EpisodeTarget,
+} from "../player/episodeFile";
 
 export function isTorrentUrl(url?: string | null): boolean {
   if (!url) return false;
@@ -13,22 +18,14 @@ export function extractInfoHash(url?: string | null): string | null {
   return match ? match[1].toLowerCase() : null;
 }
 
-const VIDEO_EXTENSIONS = [
-  ".mkv",
-  ".mp4",
-  ".avi",
-  ".webm",
-  ".mov",
-  ".m4v",
-  ".ts",
-  ".flv",
-  ".wmv",
-];
-
 export interface ResolveTorrentOptions {
   signal?: AbortSignal;
   onProgress?: (msg: string) => void;
   timeoutMs?: number;
+  episodeTarget?: EpisodeTarget;
+  episodeLink?: string;
+  episodeTitle?: string;
+  seasonTitle?: string;
 }
 
 export interface TorrentStreamResult {
@@ -36,7 +33,13 @@ export interface TorrentStreamResult {
   infoHash: string;
 }
 
-const activeStreamTorrents = new Set<string>();
+const activeStreamTorrents = new Map<string, number>();
+
+export function acquireTorrentConsumer(infoHash?: string | null): void {
+  if (!infoHash) return;
+  const key = infoHash.toLowerCase();
+  activeStreamTorrents.set(key, (activeStreamTorrents.get(key) || 0) + 1);
+}
 
 export function getInfoHashFromStreamUrl(streamUrl?: string | null): string | null {
   if (!streamUrl) return null;
@@ -152,34 +155,26 @@ export async function resolveTorrentStream(
     );
   }
 
-  // 4. Select the best media file (largest file with a video extension, or largest overall file)
-  let bestIndex = 0;
-  let bestFileName = files[0]?.name || "";
-  let maxVideoSize = 0;
-
-  files.forEach((f, idx) => {
-    const lowerName = (f.name || "").toLowerCase();
-    const isVideo = VIDEO_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
-    const size = f.length || 0;
-
-    if (isVideo && size > maxVideoSize) {
-      maxVideoSize = size;
-      bestIndex = idx;
-      bestFileName = f.name;
-    }
-  });
-
-  if (maxVideoSize === 0) {
-    let maxOverallSize = 0;
-    files.forEach((f, idx) => {
-      const size = f.length || 0;
-      if (size > maxOverallSize) {
-        maxOverallSize = size;
-        bestIndex = idx;
-        bestFileName = f.name;
-      }
-    });
-  }
+  // 4. Select the best media file (matching episode in season packs, else largest video)
+  const target =
+    options?.episodeTarget ||
+    episodeTargetFromMetadata(
+      options?.episodeLink,
+      options?.episodeTitle,
+      options?.seasonTitle,
+    );
+  const torrentFiles = files.map((f, idx) => ({
+    index: typeof f.index === "number" ? f.index : idx,
+    name: f.name || "",
+    path: typeof f.path === "string" ? f.path : f.name,
+    size: f.length || 0,
+  }));
+  const bestIndex = pickVideoFileIndex(torrentFiles, target);
+  const bestFileName =
+    files.find((f, idx) => (typeof f.index === "number" ? f.index : idx) === bestIndex)
+      ?.name ||
+    files[bestIndex]?.name ||
+    "";
 
   const rawName = bestFileName || "";
   const baseName = rawName.substring(
@@ -187,7 +182,7 @@ export async function resolveTorrentStream(
   );
   const nameSuffix = baseName ? `/${encodeURIComponent(baseName)}` : "";
 
-  activeStreamTorrents.add(infoHash.toLowerCase());
+  acquireTorrentConsumer(infoHash);
 
   return {
     streamUrl: `http://127.0.0.1:${apiPort}/torrents/${infoHash}/stream/${bestIndex}${nameSuffix}`,
@@ -225,21 +220,34 @@ export async function pauseTorrentStream(infoHash: string): Promise<void> {
  * Deletes a torrent stream and removes downloaded files from disk via librqbit.
  * Verifies that the torrent is not a saved item in user's downloads before deleting.
  */
-export async function deleteTorrentStream(infoHash: string): Promise<void> {
+export async function deleteTorrentStream(
+  infoHash: string,
+  options?: { force?: boolean },
+): Promise<void> {
   if (!infoHash) return;
   const normalizedHash = infoHash.toLowerCase();
-  activeStreamTorrents.delete(normalizedHash);
+  if (options?.force) {
+    activeStreamTorrents.delete(normalizedHash);
+  } else {
+    const remaining = (activeStreamTorrents.get(normalizedHash) || 0) - 1;
+    if (remaining > 0) {
+      activeStreamTorrents.set(normalizedHash, remaining);
+      return;
+    }
+    activeStreamTorrents.delete(normalizedHash);
+  }
 
   try {
     const { useDownloadStore } = await import("../zustand/downloadStore");
     const downloads = useDownloadStore.getState().downloads || {};
-    const isSavedDownload = Object.values(downloads).some(
+    const isSavedOrActiveDownload = Object.values(downloads).some(
       (item) =>
         item?.isTorrent &&
-        item.torrentInfoHash?.toLowerCase() === normalizedHash,
+        item.torrentInfoHash?.toLowerCase() === normalizedHash &&
+        item.status !== "error",
     );
 
-    if (isSavedDownload) {
+    if (isSavedOrActiveDownload) {
       return;
     }
 
@@ -260,8 +268,8 @@ export async function deleteTorrentStream(infoHash: string): Promise<void> {
  * Cleans up all active streaming torrents and deletes downloaded cache files.
  */
 export async function cleanupAllStreamTorrents(): Promise<void> {
-  const hashes = Array.from(activeStreamTorrents);
+  const hashes = Array.from(activeStreamTorrents.keys());
   for (const hash of hashes) {
-    await deleteTorrentStream(hash).catch(() => {});
+    await deleteTorrentStream(hash, { force: true }).catch(() => {});
   }
 }

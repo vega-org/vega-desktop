@@ -9,9 +9,11 @@ import {
   LuTrash2 as Trash2,
   LuCaptions as Subtitles,
   LuLoaderCircle as Loader,
+  LuSearch as Search,
 } from "react-icons/lu";
 import { Stream } from "../lib/providers/types";
 import { FocusableButton } from "./layout/FocusableButton";
+import { SearchSubtitlesModal } from "./SearchSubtitlesModal";
 import {
   useFocusable,
   FocusContext,
@@ -47,6 +49,11 @@ interface DownloadServerDialogProps {
   downloadedSubtitles?: DownloadedSubtitleItem[];
   onSelectSubtitle?: (sub: StreamSubtitleItem) => void;
   onDeleteSubtitle?: (subIdOrTitle: string) => void;
+  subtitleSearchContext?: {
+    query: string;
+    season?: string;
+    episode?: string;
+  };
 }
 
 export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
@@ -63,9 +70,11 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
   downloadedSubtitles = [],
   onSelectSubtitle,
   onDeleteSubtitle,
+  subtitleSearchContext,
 }) => {
   const [activeTab, setActiveTab] = useState<"video" | "subtitles">("video");
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
+  const [subtitleSearchOpen, setSubtitleSearchOpen] = useState(false);
 
   const tvMode = settingsStorage.isTvModeEnabled();
   const {
@@ -73,7 +82,7 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
     focusKey,
     focusSelf,
   } = useFocusable({
-    focusable: tvMode && isOpen,
+    focusable: tvMode && isOpen && !subtitleSearchOpen,
     trackChildren: true,
     isFocusBoundary: true,
   });
@@ -81,6 +90,7 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab("video");
+      setSubtitleSearchOpen(false);
       if (tvMode) {
         setTimeout(() => {
           focusSelf();
@@ -90,13 +100,13 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
   }, [isOpen, tvMode, focusSelf]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || subtitleSearchOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, subtitleSearchOpen, onClose]);
 
   const rawSubtitles = useMemo(
     () => streams.flatMap((server) => server.subtitles || []).filter(Boolean),
@@ -132,7 +142,7 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
     );
   }, [streamSubtitles, downloadedSubtitles]);
 
-  const hasSubtitles = downloadedSubtitles.length > 0 || streamSubtitles.length > 0;
+  const showSubtitlesTab = Boolean(onSelectSubtitle) || downloadedSubtitles.length > 0 || streamSubtitles.length > 0;
 
   if (!isOpen) return null;
 
@@ -170,7 +180,7 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
             </FocusableButton>
           </div>
 
-          {hasSubtitles && (
+          {showSubtitlesTab && (
             <div className="download-dialog-tabs-wrapper">
               <div className="download-dialog-tabs">
                 <FocusableButton
@@ -190,7 +200,7 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
           )}
 
           <div className="download-dialog-body">
-            {activeTab === "video" || !hasSubtitles ? (
+            {activeTab === "video" || !showSubtitlesTab ? (
               <>
                 {downloaded ? (
                   <div className="downloaded-banner">
@@ -309,6 +319,22 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
               </>
             ) : (
               <div className="stream-list">
+                {onSelectSubtitle && (
+                  <FocusableButton
+                    className="stream-item"
+                    onClick={() => setSubtitleSearchOpen(true)}
+                  >
+                    <div className="stream-icon subtitle-icon-badge">
+                      <Search size={20} />
+                    </div>
+                    <div className="stream-details">
+                      <h4 className="label-lg">Search subtitles online</h4>
+                      <p className="body-xs text-muted">
+                        Find and download subtitles from OpenSubtitles
+                      </p>
+                    </div>
+                  </FocusableButton>
+                )}
                 {/* Downloaded Subtitles */}
                 {downloadedSubtitles.map((item) => (
                   <div key={item.id} className="downloaded-banner">
@@ -424,6 +450,24 @@ export const DownloadServerDialog: React.FC<DownloadServerDialogProps> = ({
           </div>
         </div>
       </div>
+      {subtitleSearchOpen && onSelectSubtitle && (
+        <SearchSubtitlesModal
+          initialSearchQuery={subtitleSearchContext?.query || episodeTitle}
+          initialSeason={subtitleSearchContext?.season}
+          initialEpisode={subtitleSearchContext?.episode}
+          onClose={() => setSubtitleSearchOpen(false)}
+          onSelectSubtitle={(url, title, format, language) => {
+            onSelectSubtitle({
+              uri: url,
+              title,
+              language: language || title,
+              type: format?.toLowerCase().includes("vtt") || url.includes(".vtt") ? "vtt" : "srt",
+            });
+            setSubtitleSearchOpen(false);
+            onClose();
+          }}
+        />
+      )}
     </FocusContext.Provider>
   );
 };

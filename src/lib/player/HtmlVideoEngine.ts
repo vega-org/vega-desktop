@@ -14,6 +14,7 @@ import type {
 import { JassubManager } from "./jassubManager";
 import { isLowEndDevice } from "./deviceProfile";
 import {
+  acquireTorrentConsumer,
   isTorrentUrl,
   resolveTorrentStream,
   deleteTorrentStream,
@@ -738,9 +739,24 @@ export class HtmlVideoEngine implements PlayerEngine {
       }
       const actualTime =
         this.usesRemuxClock ? this.timelineOffset + v.currentTime : v.currentTime;
+      const isLive = v.duration === Infinity;
+      const seekableEnd =
+        isLive && v.seekable && v.seekable.length > 0
+          ? v.seekable.end(v.seekable.length - 1)
+          : 0;
+      const resolvedDuration = this.probedDuration
+        ? this.probedDuration
+        : isLive
+          ? Number.isFinite(seekableEnd) && seekableEnd > 0
+            ? seekableEnd
+            : Infinity
+          : v.duration || 0;
       this.updateState({
         currentTime: actualTime,
-        duration: this.probedDuration || v.duration || 0,
+        duration: resolvedDuration,
+        isLive,
+        isSeekable: !isLive || (Number.isFinite(seekableEnd) && seekableEnd > 0),
+        liveEdge: isLive && Number.isFinite(seekableEnd) ? seekableEnd : undefined,
       });
       void this.maybeExtendSubtitleWindow(actualTime);
       if (v.paused && this.jassub) {
@@ -750,7 +766,20 @@ export class HtmlVideoEngine implements PlayerEngine {
 
     on("durationchange", () => {
       if (!this.probedDuration && v.duration) {
-        this.updateState({ duration: v.duration });
+        const isLive = v.duration === Infinity;
+        const seekableEnd =
+          isLive && v.seekable && v.seekable.length > 0
+            ? v.seekable.end(v.seekable.length - 1)
+            : 0;
+        this.updateState({
+          duration:
+            isLive && Number.isFinite(seekableEnd) && seekableEnd > 0
+              ? seekableEnd
+              : v.duration,
+          isLive,
+          isSeekable: !isLive || (Number.isFinite(seekableEnd) && seekableEnd > 0),
+          liveEdge: isLive && Number.isFinite(seekableEnd) ? seekableEnd : undefined,
+        });
       }
     });
 
@@ -1255,7 +1284,7 @@ export class HtmlVideoEngine implements PlayerEngine {
       });
 
       try {
-        const resolved = await resolveTorrentStream(source);
+        const resolved = await resolveTorrentStream(source, options?.torrentEpisode);
         if (this.loadRequestId !== currentLoadId || this.isDestroyed) {
           deleteTorrentStream(resolved.infoHash).catch(() => {});
           return;
@@ -1273,6 +1302,7 @@ export class HtmlVideoEngine implements PlayerEngine {
       const existingHash = getInfoHashFromStreamUrl(source);
       if (existingHash) {
         this.currentTorrentInfoHash = existingHash;
+        acquireTorrentConsumer(existingHash);
       }
     }
 

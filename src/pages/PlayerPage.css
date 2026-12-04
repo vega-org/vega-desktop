@@ -373,6 +373,19 @@ canvas.JASSUB {
   background: #ef4444;
 }
 
+.player-live-badge.go-live {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(239, 68, 68, 0.85);
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.player-live-badge.go-live:hover,
+.player-live-badge.go-live.tv-focus {
+  background: #ef4444;
+  transform: scale(1.04);
+}
+
 /* ---- Center Controls ---- */
 .player-center-controls {
   position: relative;
@@ -606,6 +619,47 @@ canvas.JASSUB {
   justify-content: space-between;
   margin-top: 4px;
   padding: 0 58px;
+}
+
+.player-actions-row.is-unified {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.player-actions-row.align-center {
+  justify-content: center;
+  gap: 18px;
+}
+
+.player-actions-row.align-left {
+  justify-content: flex-start;
+  gap: 18px;
+}
+
+.player-actions-row.align-right {
+  justify-content: flex-end;
+  gap: 18px;
+}
+
+.crop-action-label {
+  display: inline-block;
+  min-width: 32px;
+  text-align: left;
+}
+
+.player-actions-row.left-labels-hidden .player-actions-left .action-btn.text-btn span:not(.loading-spinner),
+.player-actions-row.right-labels-hidden .player-actions-right .action-btn.text-btn span:not(.loading-spinner) {
+  display: none;
+}
+
+.player-actions-row.left-labels-short .player-actions-left .action-btn.text-btn span,
+.player-actions-row.right-labels-short .player-actions-right .action-btn.text-btn span {
+  max-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
 }
 
 .player-actions-left,

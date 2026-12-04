@@ -12,7 +12,9 @@ import {
   formatReleaseNotes,
   isNewerVersion,
   isSafeHttpUrl,
+  normalizeVersion,
 } from './releaseNotes';
+import { selectUpdate, type AppRelease } from './appUpdateReleases';
 
 export function getWebosUpdateVersion(): string | undefined {
   return import.meta.env?.VITE_TV_HOST === 'webos'
@@ -81,37 +83,73 @@ function isRateLimitError(error: unknown): boolean {
   return typeof err?.message === 'string' && /rate limit/i.test(err.message);
 }
 
+const isSkippedRelease = (version: string, manual: boolean): boolean => {
+  if (manual) return false;
+  const skipped = normalizeVersion(settingsStorage.getSkippedUpdateVersion());
+  const target = normalizeVersion(version);
+  return Boolean(skipped && target && skipped === target);
+};
+
 async function checkGitHubUpdates(
   currentVersion: string,
   manual: boolean,
   restoreFocusKey?: string,
 ): Promise<void> {
-  const response = await fetch(`${GITHUB_RELEASES_API}/latest`, {
-    headers: { Accept: 'application/vnd.github+json' },
-  });
-  if (response.status === 403 || response.status === 429) {
-    throw Object.assign(new Error('GitHub API rate limit exceeded'), {
-      status: response.status,
+  const channel = settingsStorage.getUpdateChannel();
+  let release: AppRelease | undefined;
+
+  if (channel === 'stable') {
+    const response = await fetch(`${GITHUB_RELEASES_API}/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
     });
+    if (response.status === 403 || response.status === 429) {
+      throw Object.assign(new Error('GitHub API rate limit exceeded'), {
+        status: response.status,
+      });
+    }
+    if (!response.ok) {
+      throw new Error(`Release check failed (${response.status})`);
+    }
+    const candidate = (await response.json()) as AppRelease;
+    if (
+      candidate?.tag_name &&
+      isNewerVersion(candidate.tag_name, currentVersion)
+    ) {
+      release = candidate;
+    }
+  } else {
+    const response = await fetch(`${GITHUB_RELEASES_API}?per_page=30`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (response.status === 403 || response.status === 429) {
+      throw Object.assign(new Error('GitHub API rate limit exceeded'), {
+        status: response.status,
+      });
+    }
+    if (!response.ok) {
+      throw new Error(`Release check failed (${response.status})`);
+    }
+    const releases = (await response.json()) as AppRelease[];
+    release = selectUpdate(
+      Array.isArray(releases) ? releases : [],
+      currentVersion,
+      channel,
+    );
   }
-  if (!response.ok) {
-    throw new Error(`Release check failed (${response.status})`);
-  }
-  const release = (await response.json()) as {
-    tag_name?: string;
-    body?: string;
-    html_url?: string;
-  };
+
   const latestVersion = release?.tag_name ?? '';
-  if (latestVersion && isNewerVersion(latestVersion, currentVersion)) {
+  if (latestVersion) {
+    if (isSkippedRelease(latestVersion, manual)) {
+      return;
+    }
     await closeUpdateHandle(pendingUpdate);
     useAppUpdateStore.getState().showAvailable({
       currentVersion,
       targetVersion: latestVersion,
       releaseNotes:
-        formatReleaseNotes(release.body) || 'A new version of Vega is available.',
+        formatReleaseNotes(release?.body) || 'A new version of Vega is available.',
       releaseUrl:
-        release.html_url && isSafeHttpUrl(release.html_url)
+        release?.html_url && isSafeHttpUrl(release.html_url)
           ? release.html_url
           : buildReleaseTagUrl(latestVersion),
       canAutoDownload: false,
@@ -133,6 +171,20 @@ async function checkDesktopUpdates(
   manual: boolean,
   restoreFocusKey?: string,
 ): Promise<void> {
+  const channel = settingsStorage.getUpdateChannel();
+  if (channel !== 'stable') {
+    const currentVersion = await getVersion().catch(() => '');
+    if (currentVersion) {
+      try {
+        await checkGitHubUpdates(currentVersion, manual, restoreFocusKey);
+        return;
+      } catch (error) {
+        if (isRateLimitError(error)) throw error;
+        console.warn('[Updater] Channel check fell back to stable:', error);
+      }
+    }
+  }
+
   const { check } = await import('@tauri-apps/plugin-updater');
   const update = await check();
 
@@ -144,6 +196,11 @@ async function checkDesktopUpdates(
         type: 'success',
       });
     }
+    return;
+  }
+
+  if (isSkippedRelease(update.version, manual)) {
+    await closeUpdateHandle(update);
     return;
   }
 
@@ -374,6 +431,14 @@ export const cancelOrDismissAppUpdate = (): void => {
 
   void closeUpdateHandle(pendingUpdate);
   useAppUpdateStore.getState().reset();
+};
+
+export const skipAppUpdateVersion = (): void => {
+  const { targetVersion } = useAppUpdateStore.getState();
+  if (targetVersion) {
+    settingsStorage.setSkippedUpdateVersion(targetVersion);
+  }
+  cancelOrDismissAppUpdate();
 };
 
 export const retryAppUpdate = async (): Promise<void> => {

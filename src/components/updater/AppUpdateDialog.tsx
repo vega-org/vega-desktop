@@ -16,6 +16,7 @@ import {
   openUpdateReleasePage,
   restartAfterUpdate,
   retryAppUpdate,
+  skipAppUpdateVersion,
   startAppUpdate,
 } from '../../lib/updater/appUpdater';
 import {
@@ -172,6 +173,13 @@ export const AppUpdateDialog: React.FC = () => {
                   <ReleaseNotesMarkdown markdown={releaseNotes} />
                 </div>
                 <div className="extensions-dialog-actions">
+                  <FocusableButton
+                    className="dialog-text-button"
+                    focusKey="APP_UPDATE_SKIP"
+                    onClick={skipAppUpdateVersion}
+                  >
+                    Skip this version
+                  </FocusableButton>
                   <FocusableButton
                     className="dialog-text-button"
                     focusKey="APP_UPDATE_LATER"

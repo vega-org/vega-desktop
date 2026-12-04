@@ -83,6 +83,7 @@ export function usePlayerEngine(
     drm?: PlayerEngineOptions["drm"];
     localBaseDir?: string;
     speed?: number;
+    torrentEpisode?: PlayerEngineOptions["torrentEpisode"];
   } | null>(null);
 
   const protectedStreamRef = useRef(false);
@@ -138,6 +139,8 @@ export function usePlayerEngine(
         setEngineState(next);
         if (
           optsRef.current?.onEof &&
+          !next.isLive &&
+          Number.isFinite(next.duration) &&
           next.duration > 0 &&
           Math.abs(next.currentTime - next.duration) < 0.5
         ) {
@@ -168,6 +171,7 @@ export function usePlayerEngine(
             subtitles: pending.subtitles,
             autoPlay: true,
             speed: pending.speed || currentSpeedRef.current,
+            torrentEpisode: pending.torrentEpisode,
           })
           .then(() => {
             optsRef.current?.onFileLoaded?.();
@@ -268,6 +272,7 @@ export function usePlayerEngine(
       streamType?: string,
       localBaseDir?: string,
       drm?: PlayerEngineOptions["drm"],
+      torrentEpisode?: PlayerEngineOptions["torrentEpisode"],
     ) => {
       if (runtimeError) return;
       protectedStreamRef.current = Boolean(drm);
@@ -290,6 +295,7 @@ export function usePlayerEngine(
           drm,
           localBaseDir,
           speed: currentSpeedRef.current,
+          torrentEpisode,
         };
         return;
       }
@@ -303,6 +309,7 @@ export function usePlayerEngine(
           subtitles,
           autoPlay: true,
           speed: currentSpeedRef.current,
+          torrentEpisode,
         });
         optsRef.current?.onFileLoaded?.();
       } catch (e: any) {
@@ -450,6 +457,9 @@ export function usePlayerEngine(
     isPaused: engineState.isPaused,
     currentTime: engineState.currentTime,
     duration: engineState.duration,
+    isLive: engineState.isLive,
+    isSeekable: engineState.isSeekable,
+    liveEdge: engineState.liveEdge,
     volume: engineState.volume,
     speed: engineState.speed,
     isBuffering: engineState.isBuffering,

@@ -103,6 +103,7 @@ const toastMockUrl = moduleUrl(`
   export const toast = (input) => globalThis.__vegaUpdaterTest.pushToast(input);
 `);
 
+const controlStyleUrl = await compileModule("../src/lib/player/controlStyle.ts");
 const settingsStorageUrl = await compileModule(
   "../src/lib/storage/SettingsStorage.ts",
   {
@@ -110,6 +111,7 @@ const settingsStorageUrl = await compileModule(
     "../../platform/host": hostMockUrl,
     "../../platform/deviceLayout": deviceLayoutMockUrl,
     "./StorageService": storageFacadeUrl,
+    "../player/controlStyle": controlStyleUrl,
   },
 );
 const storageIndexMockUrl = moduleUrl(`
@@ -118,6 +120,7 @@ const storageIndexMockUrl = moduleUrl(`
 `);
 
 const releaseNotesUrl = await compileModule("../src/lib/updater/releaseNotes.ts");
+const appUpdateReleasesUrl = await compileModule("../src/lib/updater/appUpdateReleases.ts");
 const appUpdateStoreUrl = await compileModule(
   "../src/lib/zustand/appUpdateStore.ts",
   { zustand: zustandUrl },
@@ -132,6 +135,7 @@ const appUpdaterUrl = await compileModule("../src/lib/updater/appUpdater.ts", {
   "../zustand/appUpdateStore": appUpdateStoreUrl,
   "../zustand/toastStore": toastMockUrl,
   "./releaseNotes": releaseNotesUrl,
+  "./appUpdateReleases": appUpdateReleasesUrl,
 });
 
 const { settingsStorage } = await import(settingsStorageUrl);

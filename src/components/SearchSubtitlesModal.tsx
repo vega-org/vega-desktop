@@ -13,7 +13,12 @@ interface SearchSubtitlesModalProps {
   initialSeason?: string;
   initialEpisode?: string;
   onClose: () => void;
-  onSelectSubtitle: (url: string, title: string) => void;
+  onSelectSubtitle: (
+    url: string,
+    title: string,
+    format?: string,
+    language?: string,
+  ) => void;
 }
 
 const subLanguageIds = [
@@ -198,7 +203,13 @@ export const SearchSubtitlesModal: React.FC<SearchSubtitlesModalProps> = ({
                   type="button"
                   className="result-item"
                   onClick={() => {
-                    onSelectSubtitle(dlUrl, title);
+                    if (!dlUrl) return;
+                    onSelectSubtitle(
+                      dlUrl,
+                      title,
+                      res.SubFormat,
+                      res.LanguageName || res.SubLanguageID,
+                    );
                     onClose();
                   }}
                   title={`Apply ${res.MovieName || "subtitle"}`}

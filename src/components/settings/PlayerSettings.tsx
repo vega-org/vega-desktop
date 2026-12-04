@@ -2,15 +2,32 @@ import React, { useState, useEffect } from "react";
 import {isTauriRuntime} from "../../platform/host";
 import { settingsStorage } from "../../lib/storage";
 import type { PlayerEngineKind } from "../../lib/storage/SettingsStorage";
+import type {
+  PlayerControlAlignment,
+  PlayerControlLabels,
+  PlayerControlStyle,
+} from "../../lib/player/controlStyle";
 import { open } from "@tauri-apps/plugin-dialog";
 import { LuFolderOpen as FolderOpen } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
+import { FocusableSlider } from "./SubtitleSettings";
 
 export const PlayerSettings: React.FC = () => {
   const [showSeekButtons, setShowSeekButtons] = useState<boolean>(true);
   const [showEpisodeSidebarButton, setShowEpisodeSidebarButton] =
     useState<boolean>(true);
+  const [watchedPercent, setWatchedPercent] = useState<number>(() =>
+    settingsStorage.getWatchedPercent(),
+  );
+  const [controlStyle, setControlStyle] = useState<PlayerControlStyle>(() =>
+    settingsStorage.getPlayerControlStyle(),
+  );
+  const updateControlStyle = (patch: Partial<PlayerControlStyle>) => {
+    const next = { ...controlStyle, ...patch };
+    settingsStorage.setPlayerControlStyle(next);
+    setControlStyle(settingsStorage.getPlayerControlStyle());
+  };
   const [hwAccelEnabled, setHwAccelEnabled] = useState<boolean>(false);
   const [externalPlayerEnabled, setExternalPlayerEnabled] = useState(false);
   const [vlcEnabled, setVlcEnabled] = useState(false);
@@ -118,6 +135,146 @@ export const PlayerSettings: React.FC = () => {
           aria-label="Show player episode list button"
         />
       </div>
+
+      <div className="settings-divider" />
+
+      {/* Mark as watched at */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Mark as watched at</h3>
+          <p className="body-md text-muted">
+            Episodes past this point count as watched and Resume moves to the next one
+          </p>
+        </div>
+        <div className="slider-control">
+          <FocusableSlider
+            min={50}
+            max={95}
+            step={5}
+            value={watchedPercent}
+            aria-label="Mark as watched percent"
+            onChange={(event: { target: { value: string | number } }) => {
+              const next = Number(event.target.value);
+              settingsStorage.setWatchedPercent(next);
+              setWatchedPercent(settingsStorage.getWatchedPercent());
+            }}
+          />
+          <span className="slider-value">{watchedPercent}%</span>
+        </div>
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Split Bottom Controls */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Split Player Control Row</h3>
+          <p className="body-md text-muted">
+            Group bottom player actions into left and right clusters
+          </p>
+        </div>
+        <Switch
+          checked={controlStyle.splitBottomBar}
+          onCheckedChange={(splitBottomBar) =>
+            updateControlStyle({ splitBottomBar })
+          }
+          aria-label="Split player control row"
+        />
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Bottom Controls Alignment */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Player Controls Alignment</h3>
+          <p className="body-md text-muted">
+            Arrange how bottom controls align across the player bar
+          </p>
+        </div>
+        <div className="theme-toggle-group">
+          {(
+            [
+              ["distributed", "Split"],
+              ["center", "Center"],
+              ["left", "Left"],
+              ["right", "Right"],
+            ] as Array<[PlayerControlAlignment, string]>
+          ).map(([value, label]) => (
+            <FocusableButton
+              key={value}
+              className={`theme-toggle-btn ${controlStyle.alignment === value ? "active" : ""}`}
+              onClick={() => updateControlStyle({ alignment: value })}
+            >
+              {label}
+            </FocusableButton>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Bottom Left Control Labels */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">
+            {controlStyle.splitBottomBar
+              ? "Left Controls Labels"
+              : "Control Labels"}
+          </h3>
+          <p className="body-md text-muted">
+            Choose full text, compact labels, or icon-only buttons
+          </p>
+        </div>
+        <div className="theme-toggle-group">
+          {(
+            [
+              ["full", "Full"],
+              ["short", "Short"],
+              ["hidden", "Hidden"],
+            ] as Array<[PlayerControlLabels, string]>
+          ).map(([value, label]) => (
+            <FocusableButton
+              key={value}
+              className={`theme-toggle-btn ${controlStyle.labels === value ? "active" : ""}`}
+              onClick={() => updateControlStyle({ labels: value })}
+            >
+              {label}
+            </FocusableButton>
+          ))}
+        </div>
+      </div>
+
+      {controlStyle.splitBottomBar && (
+        <>
+          <div className="settings-divider" />
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Right Controls Labels</h3>
+              <p className="body-md text-muted">
+                Separate label style for the right-side player controls
+              </p>
+            </div>
+            <div className="theme-toggle-group">
+              {(
+                [
+                  ["full", "Full"],
+                  ["short", "Short"],
+                  ["hidden", "Hidden"],
+                ] as Array<[PlayerControlLabels, string]>
+              ).map(([value, label]) => (
+                <FocusableButton
+                  key={value}
+                  className={`theme-toggle-btn ${controlStyle.rightLabels === value ? "active" : ""}`}
+                  onClick={() => updateControlStyle({ rightLabels: value })}
+                >
+                  {label}
+                </FocusableButton>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="settings-divider" />
 

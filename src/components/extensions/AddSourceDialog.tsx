@@ -8,6 +8,7 @@ import {
   LuKeyRound as Key,
   LuEye as Eye,
   LuEyeOff as EyeOff,
+  LuFileJson as FileJson,
 } from "react-icons/lu";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
 import { FocusableButton } from "../layout/FocusableButton";
@@ -25,6 +26,8 @@ interface AddSourceDialogProps {
   setToken: (value: string) => void;
   error?: string;
   onAddSource: () => void;
+  onImportJson?: () => void;
+  importingJson?: boolean;
   canCancel: boolean;
 }
 
@@ -39,16 +42,24 @@ export const AddSourceDialog: React.FC<AddSourceDialogProps> = ({
   setToken,
   error,
   onAddSource,
+  onImportJson,
+  importingJson = false,
   canCancel,
 }) => {
   const [showToken, setShowToken] = useState(false);
   const actionFocusKey = canCancel ? "ADD_SOURCE_CANCEL" : "ADD_SOURCE_SUBMIT";
-  // Row above the action buttons: the token field when private, else the
-  // visibility toggle.
-  const aboveActionsFocusKey = isPrivate
+  // Row above the action buttons: the import button when present, else token or visibility toggle.
+  const aboveImportFocusKey = isPrivate
     ? "ADD_SOURCE_TOKEN"
     : "ADD_SOURCE_PUBLIC";
-  const belowToggleFocusKey = isPrivate ? "ADD_SOURCE_TOKEN" : actionFocusKey;
+  const aboveActionsFocusKey = onImportJson
+    ? "ADD_SOURCE_IMPORT_JSON"
+    : aboveImportFocusKey;
+  const belowToggleFocusKey = isPrivate
+    ? "ADD_SOURCE_TOKEN"
+    : onImportJson
+      ? "ADD_SOURCE_IMPORT_JSON"
+      : actionFocusKey;
 
   const toggleArrow =
     (self: "public" | "private") =>
@@ -201,7 +212,9 @@ export const AddSourceDialog: React.FC<AddSourceDialogProps> = ({
                         return false;
                       }
                       if (direction === "down") {
-                        setFocus(actionFocusKey);
+                        setFocus(
+                          onImportJson ? "ADD_SOURCE_IMPORT_JSON" : actionFocusKey,
+                        );
                         return false;
                       }
                       if (direction === "right") {
@@ -223,7 +236,11 @@ export const AddSourceDialog: React.FC<AddSourceDialogProps> = ({
                       } else if (direction === "up") {
                         setFocus("ADD_SOURCE_PRIVATE");
                       } else if (direction === "down") {
-                        setFocus("ADD_SOURCE_SUBMIT");
+                        setFocus(
+                          onImportJson
+                            ? "ADD_SOURCE_IMPORT_JSON"
+                            : "ADD_SOURCE_SUBMIT",
+                        );
                       }
                       return false;
                     }}
@@ -242,6 +259,29 @@ export const AddSourceDialog: React.FC<AddSourceDialogProps> = ({
               <p className="source-dialog-error" role="alert">
                 {error}
               </p>
+            )}
+
+            {onImportJson && (
+              <FocusableButton
+                focusKey="ADD_SOURCE_IMPORT_JSON"
+                className="dialog-text-button source-import-json-button"
+                disabled={importingJson}
+                onClick={onImportJson}
+                onArrowPress={(direction) => {
+                  if (direction === "up") {
+                    setFocus(aboveImportFocusKey);
+                    return false;
+                  }
+                  if (direction === "down") {
+                    setFocus(actionFocusKey);
+                    return false;
+                  }
+                  return true;
+                }}
+              >
+                <FileJson size={17} aria-hidden="true" />
+                {importingJson ? "Importing JSON..." : "Import from JSON file"}
+              </FocusableButton>
             )}
 
             <div className="extensions-dialog-actions">

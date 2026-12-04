@@ -2,6 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
 import {isTelevisionDevice} from "../../platform/deviceLayout";
 import { mainStorage } from "./StorageService";
+import {
+  normalizePlayerControlStyle,
+  type PlayerControlStyle,
+} from "../player/controlStyle";
+
+export type UpdateChannel = "stable" | "beta" | "internal";
 
 /**
  * Storage keys for settings
@@ -30,6 +36,8 @@ export enum SettingsKeys {
   VERIFICATION_WINDOWS = "verificationWindows",
   INFO_PAGE_DYNAMIC_THEME = "infoPageDynamicTheme",
   SHOW_CONTINUE_WATCHING = "showContinueWatching",
+  HIDE_ADULT_PROVIDERS = "hideAdultProviders",
+  HIDE_ADULT_FROM_CONTINUE_WATCHING = "hideAdultFromContinueWatching",
   // Feedback settings
   HAPTIC_FEEDBACK = "hapticFeedback",
   NOTIFICATIONS_ENABLED = "notificationsEnabled",
@@ -38,6 +46,9 @@ export enum SettingsKeys {
   AUTO_CHECK_UPDATE = "autoCheckUpdate",
   AUTO_DOWNLOAD = "autoDownload",
   AUTO_UPDATE_PROVIDERS = "autoUpdateProviders",
+  UPDATE_CHANNEL = "updateChannel",
+  INTERNAL_CHANNEL_UNLOCKED = "internalChannelUnlocked",
+  SKIPPED_UPDATE_VERSION = "skippedUpdateVersion",
 
   // Player settings
   SHOW_MEDIA_CONTROLS = "showMediaControls",
@@ -46,6 +57,8 @@ export enum SettingsKeys {
   SHOW_PLAYER_EPISODE_SIDEBAR = "showPlayerEpisodeSidebar",
   ENABLE_2X_GESTURE = "enable2xGesture",
   ENABLE_SWIPE_GESTURE = "enableSwipeGesture",
+  WATCHED_PERCENT = "watchedPercent",
+  PLAYER_CONTROL_STYLE = "playerControlStyle",
 
   // Quality settings
   EXCLUDED_QUALITIES = "excludedQualities",
@@ -176,6 +189,25 @@ export class SettingsStorage {
     mainStorage.setBool(SettingsKeys.SHOW_CONTINUE_WATCHING, show);
   }
 
+  hideAdultProviders(): boolean {
+    return mainStorage.getBool(SettingsKeys.HIDE_ADULT_PROVIDERS, false);
+  }
+
+  setHideAdultProviders(hide: boolean): void {
+    mainStorage.setBool(SettingsKeys.HIDE_ADULT_PROVIDERS, hide);
+  }
+
+  hideAdultFromContinueWatching(): boolean {
+    return mainStorage.getBool(
+      SettingsKeys.HIDE_ADULT_FROM_CONTINUE_WATCHING,
+      true,
+    );
+  }
+
+  setHideAdultFromContinueWatching(hide: boolean): void {
+    mainStorage.setBool(SettingsKeys.HIDE_ADULT_FROM_CONTINUE_WATCHING, hide);
+  }
+
   areDevtoolsShortcutsEnabled(): boolean {
     return mainStorage.getBool(SettingsKeys.DEVTOOLS_SHORTCUTS_ENABLED, false);
   }
@@ -282,6 +314,45 @@ export class SettingsStorage {
     mainStorage.setBool(SettingsKeys.AUTO_DOWNLOAD, enabled);
   }
 
+  isInternalChannelUnlocked(): boolean {
+    return mainStorage.getBool(SettingsKeys.INTERNAL_CHANNEL_UNLOCKED, false);
+  }
+
+  unlockInternalChannel(): void {
+    mainStorage.setBool(SettingsKeys.INTERNAL_CHANNEL_UNLOCKED, true);
+  }
+
+  getUpdateChannel(): UpdateChannel {
+    const channel = mainStorage.getString(SettingsKeys.UPDATE_CHANNEL);
+    if (channel === "beta") return "beta";
+    if (channel === "internal" && this.isInternalChannelUnlocked()) {
+      return "internal";
+    }
+    return "stable";
+  }
+
+  setUpdateChannel(channel: UpdateChannel): void {
+    if (channel === "internal" && !this.isInternalChannelUnlocked()) {
+      return;
+    }
+    const next =
+      channel === "beta" || channel === "internal" ? channel : "stable";
+    mainStorage.setString(SettingsKeys.UPDATE_CHANNEL, next);
+  }
+
+  getSkippedUpdateVersion(): string {
+    return mainStorage.getString(SettingsKeys.SKIPPED_UPDATE_VERSION) || "";
+  }
+
+  setSkippedUpdateVersion(version: string): void {
+    const normalized = version.trim();
+    if (!normalized) {
+      mainStorage.delete(SettingsKeys.SKIPPED_UPDATE_VERSION);
+      return;
+    }
+    mainStorage.setString(SettingsKeys.SKIPPED_UPDATE_VERSION, normalized);
+  }
+
   // Player settings
   showMediaControls(): boolean {
     return mainStorage.getBool(SettingsKeys.SHOW_MEDIA_CONTROLS, true);
@@ -333,6 +404,42 @@ export class SettingsStorage {
 
   setSwipeGestureEnabled(enabled: boolean): void {
     mainStorage.setBool(SettingsKeys.ENABLE_SWIPE_GESTURE, enabled);
+  }
+
+  /** Percent of an episode after which it counts as watched (50-95). */
+  getWatchedPercent(): number {
+    const value = mainStorage.getNumber(SettingsKeys.WATCHED_PERCENT);
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.max(50, Math.min(95, Math.round(value)))
+      : 85;
+  }
+
+  setWatchedPercent(value: number): void {
+    if (Number.isFinite(value)) {
+      mainStorage.setNumber(
+        SettingsKeys.WATCHED_PERCENT,
+        Math.max(50, Math.min(95, Math.round(value))),
+      );
+    }
+  }
+
+  getWatchedFraction(): number {
+    return this.getWatchedPercent() / 100;
+  }
+
+  getPlayerControlStyle(): PlayerControlStyle {
+    return normalizePlayerControlStyle(
+      mainStorage.getObject<Partial<PlayerControlStyle>>(
+        SettingsKeys.PLAYER_CONTROL_STYLE,
+      ),
+    );
+  }
+
+  setPlayerControlStyle(style: PlayerControlStyle): void {
+    mainStorage.setObject(SettingsKeys.PLAYER_CONTROL_STYLE, style);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-player-control-style-change"));
+    }
   }
 
   // Quality settings

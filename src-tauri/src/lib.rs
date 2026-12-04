@@ -849,6 +849,7 @@ pub fn run() {
             download_manager::list_download_subtitles,
             cookie_manager::get_cookies_for_url,
             cookie_manager::clear_cookies_for_url,
+            cookie_manager::clear_webview_data,
             cookie_manager::waf_eval,
             open_external_player,
             toggle_devtools,
