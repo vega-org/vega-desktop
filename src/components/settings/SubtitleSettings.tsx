@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { settingsStorage } from '../../lib/storage';
+import { SUBTITLE_ENCODING_OPTIONS } from '../../lib/player/subtitleEncoding';
 import { CustomSelect } from '../CustomSelect';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation-react';
 
@@ -195,6 +196,7 @@ export const SubtitleSettings: React.FC = () => {
   const [shadowColor, setShadowColor] = useState<string>('#000000');
   const [shadowSize, setShadowSize] = useState<number>(2);
   const [shadowStyle, setShadowStyle] = useState<string>('drop');
+  const [encoding, setEncoding] = useState<string>('auto');
 
   useEffect(() => {
     setFontFamily(settingsStorage.getSubtitleFontFamily());
@@ -207,6 +209,7 @@ export const SubtitleSettings: React.FC = () => {
     setShadowColor(settingsStorage.getSubtitleShadowColor());
     setShadowSize(settingsStorage.getSubtitleShadowSize());
     setShadowStyle(settingsStorage.getSubtitleShadowStyle());
+    setEncoding(settingsStorage.getSubtitleEncoding());
   }, []);
 
   const handleFontFamilyChange = (val: string) => {
@@ -262,6 +265,11 @@ export const SubtitleSettings: React.FC = () => {
   const handleShadowStyleChange = (val: string) => {
     setShadowStyle(val);
     settingsStorage.setSubtitleShadowStyle(val);
+  };
+
+  const handleEncodingChange = (val: string) => {
+    setEncoding(val);
+    settingsStorage.setSubtitleEncoding(val);
   };
 
   const isOutlineNone = !outlineColor || outlineColor === 'transparent' || outlineColor === 'none' || outlineSize === 0;
@@ -473,6 +481,26 @@ export const SubtitleSettings: React.FC = () => {
           value={bottomPadding} 
           onChange={handleBottomPaddingChange}
           className="slider"
+        />
+      </div>
+
+      <div className="settings-divider" />
+
+      {/* Character Encoding */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Character Encoding</h3>
+          <p className="body-md text-muted">
+            Auto-detects UTF-8 and repairs double-encoded subtitles, or force a specific charset
+          </p>
+        </div>
+        <CustomSelect
+          value={encoding}
+          onChange={handleEncodingChange}
+          options={SUBTITLE_ENCODING_OPTIONS.map((opt) => ({
+            value: opt.value,
+            label: opt.label,
+          }))}
         />
       </div>
     </div>

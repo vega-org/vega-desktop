@@ -413,6 +413,41 @@ const PlayerInner: React.FC<PlayerInnerProps> = ({ state }) => {
   );
 };
 
+async function prepareVlcPlaybackTarget(
+  playUrl: string,
+  headers?: Record<string, string>,
+  streamType?: string,
+): Promise<{ url: string; headers: Record<string, string> | null }> {
+  if (
+    !/^https?:\/\//i.test(playUrl) ||
+    /^https?:\/\/(?:127\.0\.0\.1|localhost)(?:[:/]|$)/i.test(playUrl)
+  ) {
+    return { url: playUrl, headers: headers || null };
+  }
+  const hasHeaders = Boolean(headers && Object.keys(headers).length > 0);
+  const isHls =
+    /hls|m3u8|mpegurl/i.test(streamType || "") ||
+    /\.m3u8(?:[?#]|$)/i.test(playUrl);
+  try {
+    const port = await invoke<number | null>("get_stream_proxy_port");
+    if (port && (hasHeaders || isHls)) {
+      const params = new URLSearchParams();
+      params.set("url", playUrl);
+      if (hasHeaders && headers) {
+        params.set("headers", JSON.stringify(headers));
+      }
+      const route = isHls ? "playlist.m3u8" : "source";
+      return {
+        url: `http://127.0.0.1:${port}/${route}?${params.toString()}`,
+        headers: null,
+      };
+    }
+  } catch {
+    // Fall back to direct URL with headers if local proxy port is unavailable.
+  }
+  return { url: playUrl, headers: headers || null };
+}
+
 const TvPlayer: React.FC<any> = ({
   state,
   activeEpisode,
@@ -429,6 +464,7 @@ const TvPlayer: React.FC<any> = ({
   const navigate = useNavigate();
   const { addItem } = useWatchHistoryStore();
   const [isLaunching, setIsLaunching] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const {
     ref: focusRef,
@@ -472,6 +508,7 @@ const TvPlayer: React.FC<any> = ({
   const handlePlayNative = useCallback(
     async (stream: any) => {
       if (!stream?.link) return;
+      setLaunchError(null);
       setIsLaunching(true);
       try {
         let playUrl = stream.link;
@@ -488,6 +525,7 @@ const TvPlayer: React.FC<any> = ({
               "Failed to resolve torrent stream for external player",
               e,
             );
+            throw e;
           }
         }
 
@@ -498,15 +536,21 @@ const TvPlayer: React.FC<any> = ({
           const intentUrl = `vega://play?url=${encodeURIComponent(playUrl)}&headers=${encodeURIComponent(headers)}${external}`;
           await openUrl(intentUrl);
         } else if (useVlc) {
-          const { invoke } = await import("@tauri-apps/api/core");
+          const vlcTarget = await prepareVlcPlaybackTarget(
+            playUrl,
+            stream.headers,
+            stream.type,
+          );
           await invoke("open_external_player", {
-            url: playUrl,
+            url: vlcTarget.url,
             playerPath: settingsStorage.getVlcPath(),
-            headers: stream.headers || null,
+            headers: vlcTarget.headers,
           });
         }
       } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
         console.error("Failed to open player", e);
+        setLaunchError(message);
       } finally {
         // Keep loader visible for a couple seconds to cover the external player's startup time
         setTimeout(() => setIsLaunching(false), 2000);
@@ -636,14 +680,30 @@ const TvPlayer: React.FC<any> = ({
               <div className="loading-spinner" />
               <span>
                 {isAndroid && useExternalPlayer
-                  ? "Opening app chooserâ€¦"
+                  ? "Opening app chooser…"
                   : isAndroid
-                    ? "Opening Vega playerâ€¦"
-                    : "Opening VLCâ€¦"}
+                    ? "Opening Vega player…"
+                    : "Opening VLC…"}
               </span>
             </div>
           ) : (
             <section className="tv-server-panel">
+              {launchError && (
+                <div
+                  role="alert"
+                  style={{
+                    marginBottom: "14px",
+                    padding: "10px 14px",
+                    borderRadius: "10px",
+                    background: "rgba(239, 68, 68, 0.16)",
+                    border: "1px solid rgba(239, 68, 68, 0.35)",
+                    color: "#fecaca",
+                    fontSize: "0.92rem",
+                  }}
+                >
+                  {launchError}
+                </div>
+              )}
               <div className="tv-server-panel-heading">
                 <div className="tv-server-panel-icon">
                   <Server size={21} />
@@ -1044,16 +1104,21 @@ const DesktopPlayer: React.FC<any> = ({
           seasonTitle: state.secondaryTitle,
         });
       }
+      const vlcTarget = await prepareVlcPlaybackTarget(
+        playUrl,
+        selectedStream.headers,
+        selectedStream.type,
+      );
       await invoke("open_external_player", {
-        url: playUrl,
+        url: vlcTarget.url,
         playerPath: settingsStorage.getVlcPath(),
-        headers: selectedStream.headers || null,
+        headers: vlcTarget.headers,
       });
       toast("Opened in VLC");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("Failed to open VLC:", error);
-      window.alert(message);
+      toast(message || "Failed to open VLC", 4500);
     }
   }, [
     selectedStream,
@@ -1346,9 +1411,15 @@ const DesktopPlayer: React.FC<any> = ({
       if (!isTauriRuntime()) return;
       const win = getCurrentWindow();
       const previousState = preFullscreenStateRef.current;
+      const previousPipState = prePipStateRef.current;
       void (async () => {
         await win.setFullscreen(false).catch(() => { });
         if (!isWindows) await win.setDecorations(true).catch(() => { });
+        if (previousPipState) {
+          await win.setAlwaysOnTop(false).catch(() => { });
+          await win.setSize(previousPipState.size).catch(() => { });
+          await win.setPosition(previousPipState.pos).catch(() => { });
+        }
         if (previousState) {
           await win.setAlwaysOnTop(previousState.alwaysOnTop).catch(() => { });
           if (previousState.maximized) {
@@ -1363,6 +1434,7 @@ const DesktopPlayer: React.FC<any> = ({
         }
         manualFullscreenRef.current = false;
         preFullscreenStateRef.current = null;
+        prePipStateRef.current = null;
       })();
     };
   }, []);
@@ -1522,7 +1594,13 @@ const DesktopPlayer: React.FC<any> = ({
   ]);
 
   useEffect(() => {
-    if (!mpv.isInitialized || !selectedStream?.link) return;
+    if (!mpv.isInitialized || streamLoading || !selectedStream?.link) return;
+    if (
+      streamData.length > 0 &&
+      !streamData.some((s: any) => s?.link === selectedStream.link)
+    ) {
+      return;
+    }
     const episodeLink = activeEpisode?.sourceLink || activeEpisode?.link || "";
     const episodeTitle = activeEpisode?.title || "";
     const loadKey = JSON.stringify([
@@ -1573,6 +1651,8 @@ const DesktopPlayer: React.FC<any> = ({
     })();
   }, [
     mpv.isInitialized,
+    streamLoading,
+    streamData,
     selectedStream?.link,
     selectedStream?.headers,
     selectedStream?.subtitles,
@@ -1591,6 +1671,8 @@ const DesktopPlayer: React.FC<any> = ({
 
   useEffect(() => {
     if (
+      !streamLoading &&
+      selectedStream?.link &&
       !mpv.isLive &&
       !selectedStream?.isLive &&
       mpv.currentTime > 0 &&
@@ -1602,7 +1684,7 @@ const DesktopPlayer: React.FC<any> = ({
         seekableDuration: mpv.duration,
       });
     }
-  }, [Math.floor(mpv.currentTime)]);
+  }, [Math.floor(mpv.currentTime), streamLoading, selectedStream?.link]);
 
   useEffect(() => {
     if (!state.primaryTitle || state.doNotTrack) return;
@@ -1829,15 +1911,21 @@ const DesktopPlayer: React.FC<any> = ({
     if (!isTauriRuntime()) return;
     try {
       const win = getCurrentWindow();
-      const currentPip = await win.isAlwaysOnTop();
-      const nextPip = !currentPip;
+      const nextPip = !isPip;
       if (nextPip) {
+        if (isFullscreenRef.current || (await win.isFullscreen())) {
+          await toggleFullscreen();
+        }
         const size = await win.innerSize();
         const pos = await win.outerPosition();
         prePipStateRef.current = { size, pos };
       }
       await win.setAlwaysOnTop(nextPip);
-      await win.setDecorations(false);
+      if (isWindows) {
+        await win.setDecorations(false);
+      } else {
+        await win.setDecorations(!nextPip);
+      }
       setIsPip(nextPip);
       if (nextPip) {
         const monitor = await currentMonitor();
@@ -1871,6 +1959,7 @@ const DesktopPlayer: React.FC<any> = ({
         if (prePipStateRef.current) {
           await win.setSize(prePipStateRef.current.size);
           await win.setPosition(prePipStateRef.current.pos);
+          prePipStateRef.current = null;
         } else {
           await win.setSize(new LogicalSize(1280, 720));
         }
@@ -1878,7 +1967,7 @@ const DesktopPlayer: React.FC<any> = ({
     } catch (e) {
       console.error(e);
     }
-  }, [isWindows]);
+  }, [isPip, isWindows, toggleFullscreen]);
 
   const toggleCrop = useCallback(() => {
     setIsCropped((prev) => {

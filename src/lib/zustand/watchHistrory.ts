@@ -40,7 +40,7 @@ const useWatchHistoryStore = create<History>((set) => ({
         background: item.background,
         provider: item.provider,
         link: item.link,
-        timestamp: existing?.timestamp || item.timestamp || 0,
+        timestamp: item.timestamp || item.lastPlayed || existing?.timestamp || Date.now(),
         episodeTitle:
           item.episodeTitle ||
           (item.episode?.title && item.episode.title !== item.title

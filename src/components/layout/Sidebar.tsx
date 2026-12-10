@@ -49,11 +49,17 @@ const NavigationDestination = ({
   icon,
   focusKey,
   navigationTarget = to,
+  navigationState,
   active = false,
-}: NavigationDestinationConfig & { navigationTarget?: string; active?: boolean }) => (
+}: NavigationDestinationConfig & {
+  navigationTarget?: string;
+  navigationState?: unknown;
+  active?: boolean;
+}) => (
   <FocusableNavLink
     focusKey={focusKey}
     to={navigationTarget}
+    state={navigationState}
     active={active}
     className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
     title={label}
@@ -99,6 +105,15 @@ export const Sidebar: React.FC = () => {
       : lastRoutes[destinationRoot] || destinationRoot;
   };
 
+  const getNavigationState = (root: string) => {
+    const destinationRoot = root as NavigationRoot;
+    const target = getNavigationTarget(destinationRoot);
+    if (destinationRoot !== currentRoot && target !== destinationRoot) {
+      return { sidebarRestoreRoot: destinationRoot };
+    }
+    return undefined;
+  };
+
   const toggleSidebar = () => {
     setCollapsed((current) => {
       const next = !current;
@@ -136,6 +151,7 @@ export const Sidebar: React.FC = () => {
                 key={destination.to}
                 {...destination}
                 navigationTarget={getNavigationTarget(destination.to)}
+                navigationState={getNavigationState(destination.to)}
                 active={destination.to === currentRoot}
               />
             ))}
@@ -147,6 +163,7 @@ export const Sidebar: React.FC = () => {
                 key={destination.to}
                 {...destination}
                 navigationTarget={getNavigationTarget(destination.to)}
+                navigationState={getNavigationState(destination.to)}
                 active={destination.to === currentRoot}
               />
             ))}

@@ -6,7 +6,7 @@ import React, {
   useState,
   useCallback,
 } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { LuArrowLeft as ArrowLeft } from "react-icons/lu";
 import {
@@ -184,10 +184,21 @@ export const CatalogPage: React.FC = () => {
     [catalogKey, navigate, providerValue, scrollElement],
   );
 
+  const location = useLocation();
   const handleBackClick = useCallback(() => {
     catalogStateCache.delete(catalogKey);
+    const restoreRoot = (location.state as { sidebarRestoreRoot?: string } | null)
+      ?.sidebarRestoreRoot;
+    if (restoreRoot) {
+      navigate(restoreRoot);
+      return;
+    }
+    if (typeof window !== "undefined" && window.history.state?.idx === 0) {
+      navigate("/");
+      return;
+    }
     navigate(-1);
-  }, [catalogKey, navigate]);
+  }, [catalogKey, location.state, navigate]);
 
   return (
     <FocusContext.Provider value={focusKey}>

@@ -6,6 +6,8 @@ import type {MediaTrack} from '@vega/libmedia-engine/core/media';
 import type {PlaybackState,VideoQuality} from '@vega/libmedia-engine/core/playback-state';
 import type {PlayerEngine,PlayerEngineOptions,PlayerEngineState,TrackInfo} from './PlayerEngine';
 import {getSubtitleStyleConfig} from './subUtils';
+import {decodeSubtitleBytes} from './subtitleEncoding';
+import {settingsStorage} from '../storage/SettingsStorage';
 import './libmedia-subtitles.css';
 
 const TEXT_SUBTITLE_CODECS = new Set(['94210', '94212', '94213', '94225', '94226', '94230', '94232', 'srt', 'subrip', 'vtt', 'webvtt', 'ass', 'ssa', 'mov_text', 'ttml']);
@@ -169,7 +171,8 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
   this.qualities=[];this.qualityId=null;this.pendingQualityId=null;this.qualityChanging=false;this.statusBuffering=false;
   this.audioNeedsGesture=false;this.paused=true;
   this.subtitleIds.clear();this.subtitles=options.subtitles||[];this.externalTracks=[];
-  this.update({error:null,isBuffering:true,currentTime:0,duration:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
+  if(this.state.subtitleDelay)this.engine.setSubtitleDelay(0);
+  this.update({error:null,isBuffering:true,currentTime:0,duration:0,subtitleDelay:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
   const format=resolveMediaFormat(source,options.streamType);
   const delivered=await prepareMediaSource({id:String(generation),source,format,startPosition:options.startTime,headers:this.headers});
   if(generation!==this.generation||this.disposed){await releaseMediaSource(delivered);return;}
@@ -223,7 +226,14 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
    }
    if(type==='sid'){if(id==='no')await this.engine.setSubtitleEnabled(false);else{const track=id==='auto'?this.state.subtitleTracks[0]?.id:id;if(track!==undefined)await this.engine.selectSubtitleTrack(track);}}
    else if(type==='aid'){const track=typeof id==='number'?id:this.state.audioTracks[0]?.id;if(track!==undefined)await this.engine.selectAudioTrack(track);}
-   else if(this.qualities.length>1&&typeof id==='number'){
+   else if(this.qualities.length>1&&(typeof id==='number'||id==='auto')){
+    if(id==='auto'){
+     const engineAny=this.engine as any;
+     if(typeof engineAny.selectQuality==='function'){
+      try{await engineAny.selectQuality(-1);}catch{}
+     }
+     return;
+    }
     const target=this.qualities.find(q=>q.id===id);
     if(target){
      this.pendingQualityId=id;
@@ -233,7 +243,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
     try{await this.engine.selectQuality(id);}
     finally{this.pendingQualityId=null;this.receive({qualityChanging:this.qualityChanging});}
    }
-   else if(!this.state.videoTracks.some(track=>track.selected&&track.id===id))throw new Error('Video track switching is unavailable for this source');
+   else if(id!=='auto'&&!this.state.videoTracks.some(track=>track.selected&&track.id===id))throw new Error('Video track switching is unavailable for this source');
   });
  }
  setProperty(property:string,value:unknown){if(property==='panscan')this.engine.setAspectFit(Boolean(value));}
@@ -295,13 +305,23 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
   return id;
  }
  private async fetchSubtitle(source:string){
+  const normalizeResponse=async(response:Response)=>{
+   if(!response.ok)return response;
+   const raw=await response.arrayBuffer();
+   let encoding='auto';
+   try{encoding=settingsStorage.getSubtitleEncoding();}catch{}
+   const decoded=decodeSubtitleBytes(raw,encoding,response.headers.get('content-type'));
+   const headers=new Headers(response.headers);
+   headers.set('content-type','text/plain; charset=utf-8');
+   return new Response(decoded,{status:response.status,statusText:response.statusText,headers});
+  };
   // Subtitles are bounded text requests, so host HTTP can deliver them directly.
-  if(!isTauriRuntime()&&/^https?:/i.test(source))return platformFetch(source,{headers:this.headers});
+  if(!isTauriRuntime()&&/^https?:/i.test(source))return normalizeResponse(await platformFetch(source,{headers:this.headers}));
   const delivered=await prepareMediaSource({id:`subtitle-${this.generation}`,source,headers:this.headers});
   try{
    const response=typeof delivered.source==='string'?await platformFetch(delivered.source,{headers:delivered.headers}):new Response(delivered.source);
    // Consume the small subtitle before revoking its delivery lease.
-   const body=await response.blob();return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+   return await normalizeResponse(response);
   }finally{await releaseMediaSource(delivered);}
  }
  destroy(){this.disposed=true;++this.generation;this.styleObserver?.disconnect();this.listeners.clear();const delivered=this.delivered;this.delivered=undefined;void this.engine.destroy().finally(()=>{this.container.remove();void releaseMediaSource(delivered).catch(()=>{});});this.anchor.hidden=false;}

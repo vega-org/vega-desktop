@@ -37,6 +37,11 @@ const TOMBSTONES_KEY = "vega-sync-tombstones";
 const PROGRESS_CLEARED_KEY = "vega-sync-progress-cleared-at";
 const PUBLISH_DELAY_MS = 3000;
 
+export const clearSyncTombstonesForRestore = (): void => {
+  mainStorage.delete(TOMBSTONES_KEY);
+  mainStorage.delete(PROGRESS_CLEARED_KEY);
+};
+
 export const getProgressClearedAt = () =>
   mainStorage.getNumber(PROGRESS_CLEARED_KEY) || 0;
 
@@ -309,6 +314,8 @@ const applyRemoteDownloads = async (
           infoUrl: item.infoUrl,
           sourceLink: item.sourceLink,
           url: "",
+          baseDir,
+          isSubtitle: isItemSubtitle,
           filePath,
           totalBytes: item.totalBytes,
           downloadedBytes: item.totalBytes,

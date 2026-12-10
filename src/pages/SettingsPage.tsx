@@ -203,11 +203,18 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const handleConfirmImport = (modes: BackupImportModes) => {
+  const handleConfirmImport = async (modes: BackupImportModes) => {
     if (!pendingImportBackup || backupBusy) return;
     setBackupBusy(true);
     try {
       restoreBackup(pendingImportBackup, { modes });
+      const { clearSyncTombstonesForRestore, publishSyncManifest } = await import(
+        "../lib/sync/syncService"
+      );
+      clearSyncTombstonesForRestore();
+      await publishSyncManifest().catch((err) =>
+        console.warn("[VegaSync] Failed to publish restored backup:", err),
+      );
       setPendingImportBackup(null);
       setPendingImportInspection(null);
       window.location.reload();

@@ -11,6 +11,7 @@ export interface FocusableNavLinkProps extends Omit<
   "className" | "children"
 > {
   to: string;
+  state?: unknown;
   title?: string;
   focusKey?: string;
   active?: boolean;
@@ -22,6 +23,7 @@ export interface FocusableNavLinkProps extends Omit<
 
 export const FocusableNavLink: React.FC<FocusableNavLinkProps> = ({
   to,
+  state,
   title,
   focusKey: propFocusKey,
   active,
@@ -60,7 +62,7 @@ export const FocusableNavLink: React.FC<FocusableNavLinkProps> = ({
     },
     onEnterPress: () => {
       if (typeof to === "string") {
-        navigate(to);
+        navigate(to, state !== undefined ? { state } : undefined);
       }
     },
     onFocus: (layout) => {
@@ -86,7 +88,7 @@ export const FocusableNavLink: React.FC<FocusableNavLinkProps> = ({
       className={cn(computedClassName, tvMode && focused && "tv-focus")}
       onClick={() => {
         if (typeof to === "string") {
-          navigate(to);
+          navigate(to, state !== undefined ? { state } : undefined);
         }
       }}
     >

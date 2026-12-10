@@ -2,6 +2,16 @@ use std::path::{Component, Path, PathBuf};
 
 const SYNC_DIRECTORY: &str = ".vega-sync";
 
+fn is_video_extension(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("mp4" | "mkv" | "webm" | "ts" | "m4v" | "avi" | "mov" | "flv" | "wmv")
+    )
+}
+
 fn safe_relative_path(relative_path: &str) -> Result<PathBuf, String> {
     let path = Path::new(relative_path);
     if path.is_absolute()
@@ -31,7 +41,11 @@ fn resolve_existing_media_path(base_dir: &Path, relative: &Path) -> Option<PathB
         .ok()?
         .flatten()
         .map(|entry| entry.path())
-        .find(|candidate| candidate.is_file() && candidate.file_stem() == Some(expected_stem))
+        .find(|candidate| {
+            candidate.is_file()
+                && candidate.file_stem() == Some(expected_stem)
+                && is_video_extension(candidate)
+        })
 }
 
 #[tauri::command]
@@ -66,9 +80,10 @@ pub async fn write_sync_manifest(
     device_id: String,
     content: String,
 ) -> Result<(), String> {
-    if !device_id
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || character == '-')
+    if device_id.is_empty()
+        || !device_id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
     {
         return Err("Invalid sync device id".into());
     }
@@ -81,14 +96,16 @@ pub async fn write_sync_manifest(
     tokio::fs::write(&temporary, content)
         .await
         .map_err(|error| error.to_string())?;
-    if target.exists() {
-        tokio::fs::remove_file(&target)
-            .await
-            .map_err(|error| error.to_string())?;
+    if let Err(rename_err) = tokio::fs::rename(&temporary, &target).await {
+        if target.exists() {
+            let _ = tokio::fs::remove_file(&target).await;
+            tokio::fs::rename(&temporary, &target)
+                .await
+                .map_err(|error| error.to_string())?;
+        } else {
+            return Err(rename_err.to_string());
+        }
     }
-    tokio::fs::rename(temporary, target)
-        .await
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 

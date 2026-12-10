@@ -139,7 +139,7 @@ pub async fn probe_media(
     }
 
     cmd.arg(crate::stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 
     let output = tokio::time::timeout(std::time::Duration::from_secs(25), cmd.output())
         .await
@@ -415,7 +415,10 @@ pub async fn extract_subtitles_to_string(
         }
     }
 
-    // 2. Check if extraction is already active
+    // 2. Resolve FFmpeg before registering an active extraction so errors cannot leak ACTIVE_EXTRACTIONS
+    let ffmpeg_path = ffmpeg_resolver::get_ffmpeg_path()?;
+
+    // 3. Check if extraction is already active
     let (active, is_new) = {
         let mut map = ACTIVE_EXTRACTIONS.lock().await;
         if let Some(existing) = map.get(&cache_key) {
@@ -445,9 +448,8 @@ pub async fn extract_subtitles_to_string(
         return Ok(buf);
     }
 
-    // 3. Setup and spawn FFmpeg for extraction
+    // 4. Setup and spawn FFmpeg for extraction
     let is_network = clean_source.starts_with("http://") || clean_source.starts_with("https://");
-    let ffmpeg_path = ffmpeg_resolver::get_ffmpeg_path()?;
     let mut cmd = Command::new(&ffmpeg_path);
 
     #[cfg(target_os = "windows")]
@@ -538,11 +540,17 @@ pub async fn extract_subtitles_to_string(
     let app_opt = app.clone();
 
     let spawn_time = std::time::Instant::now();
-    vlog_warn!("[subs] Starting extraction for track {} from {}", sub_index, &clean_source[..clean_source.len().min(80)]);
+    let preview_source: String = clean_source.chars().take(80).collect();
+    vlog_warn!("[subs] Starting extraction for track {} from {}", sub_index, preview_source);
+
+    let initial_notified = active.notify.notified();
+    tokio::pin!(initial_notified);
+    initial_notified.as_mut().enable();
 
     tokio::spawn(async move {
         let mut reader = stdout;
         let mut chunk = [0u8; 8192];
+        let mut pending: Vec<u8> = Vec::new();
         let mut last_progress_emit = std::time::Instant::now();
         let mut had_cues = false;
 
@@ -558,9 +566,45 @@ pub async fn extract_subtitles_to_string(
                 }
                 res = reader.read(&mut chunk) => {
                     match res {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            if !pending.is_empty() {
+                                let tail = String::from_utf8_lossy(&pending).into_owned();
+                                pending.clear();
+                                let mut lock = buffer_clone.lock().await;
+                                lock.push_str(&tail);
+                            }
+                            break;
+                        }
                         Ok(n) => {
-                            let text = String::from_utf8_lossy(&chunk[..n]);
+                            pending.extend_from_slice(&chunk[..n]);
+                            let mut text = String::new();
+                            let mut pos = 0;
+                            while pos < pending.len() {
+                                match std::str::from_utf8(&pending[pos..]) {
+                                    Ok(valid) => {
+                                        text.push_str(valid);
+                                        pos = pending.len();
+                                    }
+                                    Err(err) => {
+                                        let valid_len = err.valid_up_to();
+                                        if valid_len > 0 {
+                                            if let Ok(valid) = std::str::from_utf8(&pending[pos..pos + valid_len]) {
+                                                text.push_str(valid);
+                                            }
+                                            pos += valid_len;
+                                        }
+                                        if let Some(invalid_len) = err.error_len() {
+                                            text.push('\u{FFFD}');
+                                            pos += invalid_len;
+                                        } else {
+                                            // Incomplete multi-byte UTF-8 sequence at chunk end; carry to next read.
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            pending.drain(..pos);
+                            let text = crate::subtitle_encoding::repair_mojibake(&text);
                             let is_first_cue;
                             let current;
                             {
@@ -648,8 +692,8 @@ pub async fn extract_subtitles_to_string(
         }
     });
 
-    // 4. Return initial subtitles quickly to caller (wait up to 2.0s for local/cached/fast sources)
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(2000), active.notify.notified()).await;
+    // 5. Return initial subtitles quickly to caller (wait up to 2.0s for local/cached/fast sources)
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(2000), initial_notified).await;
     let initial = active.buffer.lock().await.clone();
     if !initial.trim().is_empty() && initial.contains("-->") {
         return Ok(initial);
@@ -782,7 +826,7 @@ pub async fn extract_subtitle_window(
     let _ = child.kill().await;
     let _ = child.wait().await;
     let error_bytes = stderr_task.await.unwrap_or_default();
-    let text = String::from_utf8_lossy(&output).into_owned();
+    let text = crate::subtitle_encoding::decode_subtitle_bytes(&output, Some("auto"));
     if text.contains("-->") {
         return Ok(text);
     }
@@ -840,7 +884,7 @@ pub async fn find_seek_keyframe(
     }
 
     cmd.arg(crate::stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
 
     let output = match tokio::time::timeout(std::time::Duration::from_millis(1500), cmd.output()).await {
         Ok(Ok(o)) => o,

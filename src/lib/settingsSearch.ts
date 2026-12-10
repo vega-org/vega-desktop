@@ -33,6 +33,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "Font Family", section: "Subtitles", keywords: "subtitle captions font" },
   { label: "Text Color", target: "Subtitle Color", section: "Subtitles", keywords: "subtitle color" },
   { label: "Outline & Shadow", targets: ["Outline Size", "Outline Color", "Shadow Style"], section: "Subtitles", keywords: "subtitle edge shadow outline" },
+  { label: "Character Encoding", section: "Subtitles", keywords: "subtitle charset encoding utf8 bengali bangla mojibake" },
 
   { label: "Download Directory", section: "Preferences", keywords: "download folder location path" },
   { label: "Concurrent Downloads", section: "Preferences", keywords: "queue parallel downloads" },

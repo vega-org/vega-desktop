@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { providerManager } from '../services/ProviderManager';
 import { Post } from '../providers/types';
+import { settingsStorage } from '../storage';
 import useContentStore from '../zustand/contentStore';
 
 export interface SearchPageData {
@@ -14,18 +15,28 @@ export interface SearchPageData {
 
 export const useGlobalSearch = (query: string) => {
   const { installedProviders } = useContentStore();
+  const [hideAdult, setHideAdult] = useState(() => settingsStorage.hideAdultProviders());
+  useEffect(() => {
+    const sync = () => setHideAdult(settingsStorage.hideAdultProviders());
+    window.addEventListener("vega-adult-providers-change", sync);
+    return () => window.removeEventListener("vega-adult-providers-change", sync);
+  }, []);
+  const searchableProviders = useMemo(
+    () => installedProviders.filter((item) => !hideAdult || item.adult !== true),
+    [installedProviders, hideAdult],
+  );
   const [searchData, setSearchData] = useState<SearchPageData[]>([]);
   const [emptyResults, setEmptyResults] = useState<SearchPageData[]>([]);
   
   const trueLoading = useMemo(
     () =>
-      installedProviders.map(item => ({
+      searchableProviders.map(item => ({
         name: item.display_name,
         value: item.value,
         isLoading: true,
         error: undefined as string | undefined,
       })),
-    [installedProviders]
+    [searchableProviders]
   );
 
   const [loading, setLoading] = useState(trueLoading);
@@ -81,7 +92,7 @@ export const useGlobalSearch = (query: string) => {
 
     const fetchPromises: Promise<void>[] = [];
 
-    installedProviders.forEach(item => {
+    searchableProviders.forEach(item => {
       const fetchPromise = (async () => {
         try {
           const data = await providerManager.getSearchPosts({
@@ -129,7 +140,7 @@ export const useGlobalSearch = (query: string) => {
         abortController.current = null;
       }
     };
-  }, [query, installedProviders, trueLoading, updateSearchData, updateEmptyResults, updateLoading]);
+  }, [query, searchableProviders, trueLoading, updateSearchData, updateEmptyResults, updateLoading]);
 
   return { searchData, emptyResults, loading, isAllLoaded };
 };

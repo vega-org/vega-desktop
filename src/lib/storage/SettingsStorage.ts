@@ -79,6 +79,7 @@ export enum SettingsKeys {
   SUBTITLE_SHADOW_COLOR = "subtitleShadowColor",
   SUBTITLE_SHADOW_SIZE = "subtitleShadowSize",
   SUBTITLE_SHADOW_STYLE = "subtitleShadowStyle",
+  SUBTITLE_ENCODING = "subtitleEncoding",
 
   LIST_VIEW_TYPE = "viewType",
 
@@ -521,7 +522,7 @@ export class SettingsStorage {
   }
 
   getSubtitleOutlineSize(): number {
-    return mainStorage.getNumber(SettingsKeys.SUBTITLE_OUTLINE_SIZE) || 2;
+    return mainStorage.getNumber(SettingsKeys.SUBTITLE_OUTLINE_SIZE) ?? 2;
   }
 
   setSubtitleOutlineSize(size: number): void {
@@ -530,7 +531,7 @@ export class SettingsStorage {
   }
 
   getSubtitleBottomPadding(): number {
-    return mainStorage.getNumber(SettingsKeys.SUBTITLE_BOTTOM_PADDING) || 10;
+    return mainStorage.getNumber(SettingsKeys.SUBTITLE_BOTTOM_PADDING) ?? 10;
   }
 
   setSubtitleBottomPadding(padding: number): void {
@@ -588,6 +589,15 @@ export class SettingsStorage {
 
   setSubtitleShadowStyle(style: string): void {
     mainStorage.setString(SettingsKeys.SUBTITLE_SHADOW_STYLE, style);
+    this.notifySubtitleSettingsChanged();
+  }
+
+  getSubtitleEncoding(): string {
+    return mainStorage.getString(SettingsKeys.SUBTITLE_ENCODING) || "auto";
+  }
+
+  setSubtitleEncoding(encoding: string): void {
+    mainStorage.setString(SettingsKeys.SUBTITLE_ENCODING, encoding || "auto");
     this.notifySubtitleSettingsChanged();
   }
 

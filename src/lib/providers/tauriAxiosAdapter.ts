@@ -1,7 +1,7 @@
 import { AxiosAdapter, AxiosResponse, AxiosHeaders } from "axios";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { invoke } from "@tauri-apps/api/core";
-import { buildRequestCookieHeader, storeSetCookies } from "./providerCookieJar";
+import { buildRequestCookieHeader, getVerificationUserAgent, storeSetCookies } from "./providerCookieJar";
 import { settingsStorage } from "../storage/SettingsStorage";
 import {publicHttpUrl} from "../../platform/publicNetworkPolicy";
 
@@ -122,6 +122,14 @@ export async function providerFetch(
   );
   if (cookieKey) delete plainHeaders[cookieKey];
   if (cookieHeader) plainHeaders["Cookie"] = cookieHeader;
+
+  const verifiedAgent = getVerificationUserAgent(author, url);
+  if (verifiedAgent) {
+    for (const key of Object.keys(plainHeaders)) {
+      if (/^sec-|^user-agent$/i.test(key)) delete plainHeaders[key];
+    }
+    plainHeaders["User-Agent"] = verifiedAgent;
+  }
 
   let body: number[] | undefined;
   if (init.body != null) {

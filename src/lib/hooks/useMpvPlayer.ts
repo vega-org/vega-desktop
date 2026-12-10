@@ -16,6 +16,7 @@ import {
   deleteTorrentStream,
 } from "../services/torrentStreamService";
 import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
+import { getMpvSubtitleCodepage } from "../player/subtitleEncoding";
 
 /*
  * mpv player engine (Windows only, Settings > Player). libmpv draws into the
@@ -82,6 +83,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const pendingSubsRef = useRef<ExternalSubtitle[]>([]);
   // Subtitle URLs already passed to sub-add for the current file.
   const addedSubUrlsRef = useRef<Set<string>>(new Set());
+  const currentHeadersRef = useRef<Record<string, string> | undefined>(undefined);
   const fileLoadedRef = useRef(false);
   const optsRef = useRef(opts);
   const initCounterRef = useRef(0);
@@ -186,6 +188,30 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     }
   }, []);
 
+  const buildMpvSubtitleUrl = useCallback(async (rawUrl: string): Promise<string> => {
+    const cleanUrl = rawUrl.replace(/\\/g, "/");
+    if (
+      !/^https?:\/\//i.test(cleanUrl) ||
+      /^https?:\/\/(?:127\.0\.0\.1|localhost)(?:[:/]|$)/i.test(cleanUrl)
+    ) {
+      return cleanUrl;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const port = await invoke<number | null>("get_stream_proxy_port");
+      if (!port) return cleanUrl;
+      const params = new URLSearchParams();
+      params.set("url", cleanUrl);
+      params.set("encoding", settingsStorage.getSubtitleEncoding());
+      if (currentHeadersRef.current && Object.keys(currentHeadersRef.current).length > 0) {
+        params.set("headers", JSON.stringify(currentHeadersRef.current));
+      }
+      return `http://127.0.0.1:${port}/subtitle?${params.toString()}`;
+    } catch {
+      return cleanUrl;
+    }
+  }, []);
+
   const addExternalSubs = useCallback(
     async (subs: ExternalSubtitle[]) => {
       let added = false;
@@ -194,8 +220,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         if (!subUrl || addedSubUrlsRef.current.has(subUrl)) continue;
         addedSubUrlsRef.current.add(subUrl);
         try {
+          const resolvedUrl = await buildMpvSubtitleUrl(subUrl);
           await command("sub-add", [
-            subUrl,
+            resolvedUrl,
             "auto",
             sub.title || sub.language || "External",
           ]);
@@ -206,7 +233,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       }
       if (added) setTimeout(fetchTracks, 1000);
     },
-    [fetchTracks],
+    [fetchTracks, buildMpvSubtitleUrl],
   );
 
   const initPlayer = useCallback(async () => {
@@ -237,8 +264,11 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       "sub-border-size": "2",
       "sub-shadow-offset": "1",
       "sub-margin-y": (
-        settingsStorage.getSubtitleBottomPadding() || 36
+        settingsStorage.getSubtitleBottomPadding() ?? 36
       ).toString(),
+      "sub-codepage": getMpvSubtitleCodepage(
+        settingsStorage.getSubtitleEncoding(),
+      ),
       "sub-ass-override": "force",
       "demuxer-lavf-o": "fflags=+genpts",
     };
@@ -415,6 +445,10 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const destroyPlayer = useCallback(() => {
     initCounterRef.current++;
     activeInstances--;
+    if (currentLoadFileAbortController) {
+      currentLoadFileAbortController.abort();
+      currentLoadFileAbortController = null;
+    }
     unlistenPropsRef.current?.();
     unlistenEventsRef.current?.();
     unlistenPropsRef.current = null;
@@ -479,9 +513,14 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       setIsBuffering(true);
       setTracks([]);
       setChapters([]);
+      setAudioDelayState(0);
+      setSubtitleDelayState(0);
+      await setProperty("audio-delay", 0).catch(() => {});
+      await setProperty("sub-delay", 0).catch(() => {});
       thumbnailSourceRef.current = null;
       pendingSubsRef.current = subtitles || [];
       addedSubUrlsRef.current = new Set();
+      currentHeadersRef.current = headers;
       fileLoadedRef.current = false;
       setPlaybackError(null);
       try {
@@ -763,6 +802,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         // the GPU compositor and main thread can deadlock, freezing the entire app forever.
         // Giving a 400ms breather allows the React render and CSS transitions to finish before we block the thread.
         await new Promise((r) => setTimeout(r, 400));
+        if (abortController.signal.aborted) return;
 
         await command("loadfile", [finalUrl, "replace"]);
       } catch (err: any) {
@@ -867,13 +907,14 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     async (url: string, title?: string) => {
       if (!isInitialized) return;
       try {
-        await command("sub-add", [url, "auto", title || "External"]);
+        const resolvedUrl = await buildMpvSubtitleUrl(url);
+        await command("sub-add", [resolvedUrl, "auto", title || "External"]);
         setTimeout(fetchTracks, 1000);
       } catch (err) {
         console.error("Failed to add subtitle:", err);
       }
     },
-    [isInitialized, fetchTracks],
+    [isInitialized, fetchTracks, buildMpvSubtitleUrl],
   );
 
   // Subtitles that resolve after loadFile: add now if the file is loaded,
@@ -899,11 +940,19 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     if (!isInitialized) return;
     try {
       const size = settingsStorage.getSubtitleFontSize() || 36;
-      const margin = settingsStorage.getSubtitleBottomPadding() || 36;
+      const margin = settingsStorage.getSubtitleBottomPadding() ?? 36;
       const outlineSize = settingsStorage.getSubtitleOutlineSize() ?? 2;
       const weight = settingsStorage.getSubtitleFontWeight() ?? 400;
+      const textColor = settingsStorage.getSubtitleTextColor() || "#FFFFFF";
+      const outlineColor = settingsStorage.getSubtitleOutlineColor() || "#000000";
+      const shadowColor = settingsStorage.getSubtitleShadowColor() || "#000000";
+      const shadowSize = settingsStorage.getSubtitleShadowSize() ?? 2;
+      const shadowStyle = settingsStorage.getSubtitleShadowStyle() || "drop";
       const baseFontFamily =
         settingsStorage.getSubtitleFontFamily() || "sans-serif";
+      const codepage = getMpvSubtitleCodepage(
+        settingsStorage.getSubtitleEncoding(),
+      );
 
       let fontName = baseFontFamily;
       let isBold = "no";
@@ -927,17 +976,32 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         if (weight >= 600) isBold = "yes";
       }
 
+      const toMpvColor = (hex: string, fallback: string) => {
+        if (!hex || hex === "transparent" || hex === "none") return "#00000000";
+        return hex.startsWith("#") ? hex : fallback;
+      };
       await setProperty("sub-font", fontName).catch(() => {});
       await setProperty("sub-bold", isBold).catch(() => {});
       await setProperty("sub-font-size", size.toString()).catch(() => {});
       await setProperty("sub-margin-y", margin.toString()).catch(() => {});
+      await setProperty("sub-codepage", codepage).catch(() => {});
       await setProperty("sub-ass-override", "force").catch(() => {});
-      await setProperty("sub-color", "#FFFFFFFF").catch(() => {});
+      await setProperty("sub-color", toMpvColor(textColor, "#FFFFFFFF")).catch(() => {});
       await setProperty("sub-border-size", outlineSize.toString()).catch(
         () => {},
       );
-      await setProperty("sub-shadow-offset", "1").catch(() => {});
-      await setProperty("sub-border-color", "#FF000000").catch(() => {});
+      await setProperty(
+        "sub-shadow-offset",
+        shadowStyle === "none" ? "0" : String(Math.max(0, shadowSize)),
+      ).catch(() => {});
+      await setProperty(
+        "sub-border-color",
+        toMpvColor(outlineColor, "#FF000000"),
+      ).catch(() => {});
+      await setProperty(
+        "sub-shadow-color",
+        toMpvColor(shadowColor, "#80000000"),
+      ).catch(() => {});
       await setProperty("sub-border-style", "outline-and-shadow").catch(
         () => {},
       );
