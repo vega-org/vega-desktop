@@ -1,63 +1,121 @@
 import { mainStorage } from "./storage/StorageService";
 
+export type SettingsSubspaceId =
+  | "player"
+  | "subtitles"
+  | "downloads"
+  | "network"
+  | "content"
+  | "data"
+  | "advanced";
+
+export const SETTINGS_SUBSPACE_IDS: readonly SettingsSubspaceId[] = [
+  "player",
+  "subtitles",
+  "downloads",
+  "network",
+  "content",
+  "data",
+  "advanced",
+];
+
+export function isValidSettingsSubspace(
+  value?: string,
+): value is SettingsSubspaceId {
+  return Boolean(
+    value && (SETTINGS_SUBSPACE_IDS as readonly string[]).includes(value),
+  );
+}
+
 export interface SettingsSearchEntry {
   label: string;
   section: string;
+  subspace?: SettingsSubspaceId;
   target?: string;
   targets?: string[];
   keywords?: string;
+  tauriOnly?: boolean;
+  requiresUpdater?: boolean;
+  hideOnTvHost?: boolean;
 }
 
 const HISTORY_KEY = "settingsSearchHistory";
 const MAX_HISTORY = 6;
 
 export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
+  // Main: Appearance
   { label: "UI Scale", section: "Appearance", keywords: "zoom size text menus controls" },
   { label: "Accent Color", section: "Appearance", keywords: "theme primary color" },
   { label: "Dynamic Info Page Theme", section: "Appearance", keywords: "artwork palette colors" },
   { label: "Continue Watching", section: "Appearance", keywords: "home row history resume" },
 
-  { label: "Seek Buttons", section: "Player", keywords: "10s rewind forward buttons" },
-  { label: "Episode List Button", section: "Player", keywords: "sidebar drawer edge button" },
-  { label: "Mark as watched at", section: "Player", keywords: "watched percent threshold resume 85" },
-  { label: "Split Player Control Row", section: "Player", keywords: "bottom bar split unified controls" },
-  { label: "Player Controls Alignment", section: "Player", keywords: "alignment distributed center left right" },
-  { label: "Left Controls Labels", targets: ["Left Controls Labels", "Control Labels"], section: "Player", keywords: "full short hidden icon labels" },
-  { label: "Right Controls Labels", section: "Player", keywords: "full short hidden icon labels split" },
-  { label: "Player Engine", section: "Player", keywords: "builtin libmedia mpv playback" },
-  { label: "Hardware Acceleration", section: "Player", keywords: "gpu decoding mpv" },
-  { label: "VLC Player", section: "Player", keywords: "external player vlc" },
-  { label: "External Player", section: "Player", keywords: "android app chooser" },
+  // Main: Playback
+  { label: "Player Engine", section: "Playback", hideOnTvHost: true, keywords: "builtin libmedia mpv playback" },
+  { label: "Hardware Acceleration", targets: ["Hardware Acceleration", "Player Engine"], section: "Playback", hideOnTvHost: true, keywords: "gpu decoding mpv" },
 
-  { label: "Font Size", section: "Subtitles", keywords: "subtitle captions text size" },
-  { label: "Font Family", section: "Subtitles", keywords: "subtitle captions font" },
-  { label: "Text Color", target: "Subtitle Color", section: "Subtitles", keywords: "subtitle color" },
-  { label: "Outline & Shadow", targets: ["Outline Size", "Outline Color", "Shadow Style"], section: "Subtitles", keywords: "subtitle edge shadow outline" },
-  { label: "Character Encoding", section: "Subtitles", keywords: "subtitle charset encoding utf8 bengali bangla mojibake" },
+  // Main: General
+  { label: "TV / Controller Mode", section: "General", keywords: "spatial navigation gamepad remote" },
+  { label: "Auto update providers", section: "General", keywords: "extensions automatic updates" },
+  { label: "Provider verification windows", section: "General", keywords: "waf cloudflare block ask allow" },
+  { label: "Browser Extension", section: "General", keywords: "chrome extension web browser" },
 
-  { label: "Download Directory", section: "Preferences", keywords: "download folder location path" },
-  { label: "Concurrent Downloads", section: "Preferences", keywords: "queue parallel downloads" },
-  { label: "Connections per Download", section: "Preferences", keywords: "multi connection speed" },
-  { label: "Download Updates in Vega", section: "Preferences", keywords: "auto install app updates" },
-  { label: "Auto Check for Updates", section: "Preferences", keywords: "startup update check" },
-  { label: "Hide NSFW providers", section: "Preferences", keywords: "adult 18+ nsfw hide extensions" },
-  { label: "Hide NSFW from Continue Watching", section: "Preferences", keywords: "adult 18+ nsfw history privacy" },
-  { label: "Auto update providers", section: "Preferences", keywords: "extensions automatic updates" },
-  { label: "Provider verification windows", section: "Preferences", keywords: "waf cloudflare block ask allow" },
-  { label: "TV / Controller Mode", section: "Preferences", keywords: "spatial navigation gamepad remote" },
-  { label: "Developer Tools Shortcuts", section: "Preferences", keywords: "devtools f12 inspector" },
-  { label: "TMDB API Key", section: "Preferences", keywords: "story metadata key" },
-  { label: "DNS over HTTPS", section: "Preferences", keywords: "doh cloudflare google adguard isp" },
-  { label: "Excluded Qualities", section: "Preferences", keywords: "hide 360p 480p 720p 1080p 4k uhd" },
-  { label: "Clear Watch Progress", section: "Preferences", keywords: "clear resume positions sync" },
-  { label: "Clear WebView Data", section: "Preferences", keywords: "cookies site storage verification clear" },
-  { label: "Clear App Cache", section: "Preferences", keywords: "clear cache metadata catalog" },
+  // Main: About
+  { label: "Check for Updates", targets: ["Check for Updates", "Vega Desktop", "Vega"], section: "About", requiresUpdater: true, keywords: "version update release notes" },
 
-  { label: "Check for Updates", targets: ["Check for Updates", "Vega Desktop", "Vega"], section: "About", keywords: "version update release notes" },
-  { label: "Update Channel", section: "About", keywords: "stable beta internal prerelease channel" },
-  { label: "Detailed Logging", section: "About", keywords: "debug bug report logs" },
-  { label: "Export Logs", section: "About", keywords: "save logs bug report" },
-  { label: "Backup", section: "About", keywords: "export import restore backup json" },
+  // Subspace: Player Controls
+  { label: "Mark as watched at", subspace: "player", section: "Player Controls", keywords: "watched percent threshold resume 85" },
+  { label: "Seek Buttons", subspace: "player", section: "Player Controls", keywords: "10s rewind forward buttons" },
+  { label: "Episode List Button", subspace: "player", section: "Player Controls", keywords: "sidebar drawer edge button" },
+  { label: "Split Player Control Row", subspace: "player", section: "Player Controls", keywords: "bottom bar split unified controls" },
+  { label: "Player Controls Alignment", subspace: "player", section: "Player Controls", keywords: "alignment distributed center left right" },
+  { label: "Left Controls Labels", subspace: "player", targets: ["Left Controls Labels", "Control Labels"], section: "Player Controls", keywords: "full short hidden icon labels" },
+  { label: "Right Controls Labels", subspace: "player", targets: ["Right Controls Labels", "Split Player Control Row"], section: "Player Controls", keywords: "full short hidden icon labels split" },
+  { label: "Ambient lighting", subspace: "player", section: "Player Controls", keywords: "ambient glow light black bars letterbox mpv builtin" },
+  { label: "Ambient intensity", subspace: "player", targets: ["Ambient intensity", "Ambient lighting"], section: "Player Controls", keywords: "ambient brightness glow strength" },
+  { label: "Ambient spread", subspace: "player", targets: ["Ambient spread", "Ambient lighting"], section: "Player Controls", keywords: "ambient edge spread glow radius" },
+  { label: "Ambient responsiveness", subspace: "player", targets: ["Ambient responsiveness", "Ambient lighting"], section: "Player Controls", keywords: "ambient speed smooth latency ms" },
+  { label: "VLC Player", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "external player vlc" },
+  { label: "VLC Path", subspace: "player", targets: ["VLC Path", "VLC Player"], section: "Player Controls", tauriOnly: true, keywords: "external player vlc executable path" },
+  { label: "External Player", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "android app chooser" },
+
+  // Subspace: Subtitles
+  { label: "Font Family", subspace: "subtitles", section: "Subtitles", keywords: "subtitle captions font" },
+  { label: "Font Size", subspace: "subtitles", section: "Subtitles", keywords: "subtitle captions text size" },
+  { label: "Font Weight", subspace: "subtitles", section: "Subtitles", keywords: "subtitle captions bold weight" },
+  { label: "Text Color", subspace: "subtitles", target: "Subtitle Color", section: "Subtitles", keywords: "subtitle color" },
+  { label: "Outline & Shadow", subspace: "subtitles", targets: ["Outline Size", "Outline Color", "Shadow Style"], section: "Subtitles", keywords: "subtitle edge shadow outline" },
+  { label: "Bottom Padding", subspace: "subtitles", section: "Subtitles", keywords: "subtitle position margin offset" },
+  { label: "Character Encoding", subspace: "subtitles", section: "Subtitles", keywords: "subtitle charset encoding utf8 bengali bangla mojibake" },
+
+  // Subspace: Downloads
+  { label: "Download Directory", subspace: "downloads", section: "Downloads", tauriOnly: true, keywords: "download folder location path" },
+  { label: "Concurrent Downloads", subspace: "downloads", section: "Downloads", tauriOnly: true, keywords: "queue parallel downloads" },
+  { label: "Connections per Download", subspace: "downloads", section: "Downloads", tauriOnly: true, keywords: "multi connection speed" },
+
+  // Subspace: Network & Proxy
+  { label: "DNS over HTTPS", subspace: "network", section: "Network & Proxy", tauriOnly: true, keywords: "doh cloudflare google adguard isp" },
+  { label: "Cloudflare WARP Mode", subspace: "network", section: "Network & Proxy", tauriOnly: true, keywords: "warp cloudflare masque proxy vpn isp" },
+  { label: "Anti-DPI Mode (ByeDPI)", subspace: "network", section: "Network & Proxy", tauriOnly: true, keywords: "byedpi anti dpi proxy packet split isp" },
+
+  // Subspace: Content & Privacy
+  { label: "Hide NSFW providers", subspace: "content", section: "Content & Privacy", keywords: "adult 18+ nsfw hide extensions" },
+  { label: "Hide NSFW from Continue Watching", subspace: "content", section: "Content & Privacy", keywords: "adult 18+ nsfw history privacy" },
+  { label: "Excluded Qualities", subspace: "content", section: "Content & Privacy", keywords: "hide 360p 480p 720p 1080p 4k uhd" },
+  { label: "TMDB API Key", subspace: "content", section: "Content & Privacy", keywords: "story metadata key" },
+
+  // Subspace: Data & Storage
+  { label: "Backup", subspace: "data", section: "Data & Storage", tauriOnly: true, keywords: "export import restore backup json" },
+  { label: "Clear Watch Progress", subspace: "data", section: "Data & Storage", keywords: "clear resume positions sync" },
+  { label: "Clear WebView Data", subspace: "data", section: "Data & Storage", keywords: "cookies site storage verification clear" },
+  { label: "Clear App Cache", subspace: "data", section: "Data & Storage", keywords: "clear cache metadata catalog" },
+
+  // Subspace: Updates & Diagnostics
+  { label: "Download Updates in Vega", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "auto install app updates" },
+  { label: "Auto Check for Updates", subspace: "advanced", section: "Updates & Diagnostics", requiresUpdater: true, keywords: "startup update check" },
+  { label: "Update Channel", subspace: "advanced", section: "Updates & Diagnostics", requiresUpdater: true, keywords: "stable beta internal prerelease channel" },
+  { label: "Developer Tools Shortcuts", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "devtools f12 inspector" },
+  { label: "Detailed Logging", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "debug bug report logs" },
+  { label: "Export Logs", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "save logs bug report" },
 ];
 
 export function searchDesktopSettings(query: string): SettingsSearchEntry[] {

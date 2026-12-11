@@ -1,5 +1,6 @@
 import React from "react";
-import {isTauriRuntime} from "../platform/host";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { isTauriRuntime } from "../platform/host";
 import useThemeStore from "../lib/zustand/themeStore";
 import { themes } from "../lib/constants";
 import {
@@ -12,80 +13,97 @@ import {
   LuSearch as Search,
   LuX as X,
   LuHistory as History,
+  LuChevronRight as ChevronRight,
+  LuArrowLeft as ArrowLeft,
+  LuDownload as Download,
+  LuGlobe as Globe,
+  LuShield as Shield,
+  LuDatabase as Database,
 } from "react-icons/lu";
-import { PlayerSettings } from "../components/settings/PlayerSettings";
+import {
+  PlayerControlsSettings,
+  PlayerEngineSettings,
+} from "../components/settings/PlayerSettings";
 import { SubtitleSettings } from "../components/settings/SubtitleSettings";
-import { PreferencesSettings } from "../components/settings/PreferencesSettings";
+import { GeneralSettings } from "../components/settings/GeneralSettings";
+import { DownloadsSettings } from "../components/settings/DownloadsSettings";
+import { NetworkSettings } from "../components/settings/NetworkSettings";
+import { ContentPrivacySettings } from "../components/settings/ContentPrivacySettings";
+import { DataStorageSettings } from "../components/settings/DataStorageSettings";
+import { AdvancedSettings } from "../components/settings/AdvancedSettings";
 import { GitHubStarButton } from "../components/settings/GitHubStarButton";
-import { BROWSER_EXTENSION_STORE_URL } from "../components/extensions/BrowserExtensionPrompt";
 import { checkAppUpdates, getWebosUpdateVersion } from "../lib/updater/appUpdater";
+import { isDetailedLoggingEnabled } from "../lib/logging/vegaLog";
+import { SUBTITLE_ENCODING_OPTIONS } from "../lib/player/subtitleEncoding";
 import { useAppUpdateStore } from "../lib/zustand/appUpdateStore";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { Switch } from "../components/ui/switch";
 import { settingsStorage } from "../lib/storage";
-import type { UpdateChannel } from "../lib/storage/SettingsStorage";
 import {
   getRecentSettingsSearches,
+  isValidSettingsSubspace,
   recordSettingsSearch,
   searchDesktopSettings,
   type SettingsSearchEntry,
+  type SettingsSubspaceId,
 } from "../lib/settingsSearch";
-import {
-  exportLogs,
-  isDetailedLoggingEnabled,
-  setDetailedLogging,
-} from "../lib/logging/vegaLog";
 import { toast } from "../lib/zustand/toastStore";
-
-import {
-  exportBackup,
-  inspectBackupImport,
-  pickBackup,
-  restoreBackup,
-  type BackupImportInspection,
-  type BackupImportModes,
-  type BackupSelection,
-  type VegaBackup,
-} from "../lib/backup";
-import { BackupExportDialog } from "../components/settings/BackupExportDialog";
-import { BackupImportDialog } from "../components/settings/BackupImportDialog";
+import { CustomSelect } from "../components/CustomSelect";
 import "./SettingsPage.css";
-import {CustomSelect} from '../components/CustomSelect';
+
+interface SubspaceMeta {
+  id: SettingsSubspaceId;
+  title: string;
+  description: string;
+  summary: string;
+  active?: boolean;
+  icon: React.ReactNode;
+}
+
+const DOH_PROVIDER_LABELS: Record<string, string> = {
+  cloudflare: "Cloudflare",
+  google: "Google",
+  adguard: "AdGuard",
+  custom: "Custom",
+};
 
 export const SettingsPage: React.FC = () => {
+  const { subspace: rawSubspace } = useParams<{ subspace?: string }>();
+  const navigate = useNavigate();
+
   const webosVersion = getWebosUpdateVersion();
+  const isTauri = isTauriRuntime();
+  const isMsStore = import.meta.env?.VITE_IS_MS_STORE === "true";
+  const isTvHost = Boolean(import.meta.env.VITE_TV_HOST);
+  const isAndroid = navigator.userAgent.toLowerCase().includes("android");
+
   const { primary, setPrimary } = useThemeStore();
   const isCheckingUpdate = useAppUpdateStore((state) => state.isChecking);
   const updateStage = useAppUpdateStore((state) => state.stage);
   const [uiScale, setUiScale] = React.useState(() => settingsStorage.getUiScale());
+  const [summaryTick, setSummaryTick] = React.useState(0);
+
   React.useEffect(() => {
-    const update = () => setUiScale(settingsStorage.getUiScale());
-    window.addEventListener('vega-ui-scale-change', update);
-    window.addEventListener('storage', update);
+    const updateScale = () => setUiScale(settingsStorage.getUiScale());
+    const bumpSummary = () => setSummaryTick((n) => n + 1);
+    window.addEventListener("vega-ui-scale-change", updateScale);
+    window.addEventListener("vega-ambient-settings-change", bumpSummary);
+    window.addEventListener("storage", updateScale);
+    window.addEventListener("storage", bumpSummary);
     return () => {
-      window.removeEventListener('vega-ui-scale-change', update);
-      window.removeEventListener('storage', update);
+      window.removeEventListener("vega-ui-scale-change", updateScale);
+      window.removeEventListener("vega-ambient-settings-change", bumpSummary);
+      window.removeEventListener("storage", updateScale);
+      window.removeEventListener("storage", bumpSummary);
     };
   }, []);
+
   const [appVersion, setAppVersion] = React.useState("Loading...");
   const [infoPageDynamicTheme, setInfoPageDynamicTheme] = React.useState(() =>
     settingsStorage.isInfoPageDynamicThemeEnabled(),
   );
   const [showContinueWatching, setShowContinueWatching] = React.useState(() =>
     settingsStorage.showContinueWatching(),
-  );
-  const [detailedLogging, setDetailedLoggingState] = React.useState(
-    isDetailedLoggingEnabled,
-  );
-  const [exportingLogs, setExportingLogs] = React.useState(false);
-
-  const [backupBusy, setBackupBusy] = React.useState(false);
-  const [showBackupExportDialog, setShowBackupExportDialog] = React.useState(false);
-  const [pendingImportBackup, setPendingImportBackup] = React.useState<VegaBackup | null>(null);
-  const [pendingImportInspection, setPendingImportInspection] =
-    React.useState<BackupImportInspection | null>(null);
-  const [updateChannel, setUpdateChannel] = React.useState<UpdateChannel>(() =>
-    settingsStorage.getUpdateChannel(),
   );
   const [internalUnlocked, setInternalUnlocked] = React.useState<boolean>(() =>
     settingsStorage.isInternalChannelUnlocked(),
@@ -96,6 +114,9 @@ export const SettingsPage: React.FC = () => {
   const [searchFocused, setSearchFocused] = React.useState(false);
   const [recentSearches, setRecentSearches] = React.useState<string[]>(() =>
     getRecentSettingsSearches(),
+  );
+  const [pendingJump, setPendingJump] = React.useState<SettingsSearchEntry | null>(
+    null,
   );
   const settingsContentRef = React.useRef<HTMLDivElement>(null);
   const highlightTimerRef = React.useRef<number | null>(null);
@@ -111,45 +132,300 @@ export const SettingsPage: React.FC = () => {
     };
   }, []);
 
-  const searchResults = React.useMemo(
-    () => searchDesktopSettings(searchQuery),
-    [searchQuery],
+  const availableSubspaces = React.useMemo<SubspaceMeta[]>(() => {
+    const spaces: SubspaceMeta[] = [];
+
+    // Player Controls
+    const controlStyle = settingsStorage.getPlayerControlStyle();
+    const playerSummaryParts = [
+      `Watched at ${settingsStorage.getWatchedPercent()}%`,
+      controlStyle.splitBottomBar ? "Split bar" : "Unified bar",
+    ];
+    if (settingsStorage.isAmbientVideoEnabled()) {
+      playerSummaryParts.push("Ambient");
+    }
+    if (isTauri) {
+      if (isAndroid && settingsStorage.isExternalPlayerEnabled()) {
+        playerSummaryParts.push("External");
+      } else if (!isAndroid && settingsStorage.isVlcEnabled()) {
+        playerSummaryParts.push("VLC");
+      }
+    }
+    spaces.push({
+      id: "player",
+      title: "Player Controls",
+      description: isTauri
+        ? "Seek buttons, control bar layout, watched threshold, and external players"
+        : "Seek buttons, control bar layout, and watched threshold",
+      summary: playerSummaryParts.join(" · "),
+      icon: <Play size={18} />,
+    });
+
+    // Subtitles
+    const fontFamily = settingsStorage.getSubtitleFontFamily();
+    const familyLabel = fontFamily === "sans-serif" ? "Sans-Serif" : fontFamily;
+    const subtitleParts = [
+      `${familyLabel} · ${settingsStorage.getSubtitleFontSize()}px`,
+    ];
+    const encoding = settingsStorage.getSubtitleEncoding();
+    if (encoding && encoding !== "auto") {
+      const found = SUBTITLE_ENCODING_OPTIONS.find((opt) => opt.value === encoding);
+      subtitleParts.push(
+        found?.label.split(" (")[0] || encoding.toUpperCase(),
+      );
+    }
+    spaces.push({
+      id: "subtitles",
+      title: "Subtitles",
+      description:
+        "Live preview, typography, colors, outline, shadow, and character encoding",
+      summary: subtitleParts.join(" · "),
+      icon: <Captions size={18} />,
+    });
+
+    // Downloads (Tauri only)
+    if (isTauri) {
+      spaces.push({
+        id: "downloads",
+        title: "Downloads",
+        description:
+          "Download folder, concurrent queue limit, and connections per file",
+        summary: `${settingsStorage.getDownloadConcurrency()} concurrent · ${settingsStorage.getDownloadConnections()} conn`,
+        icon: <Download size={18} />,
+      });
+
+      // Network & Proxy (Tauri only)
+      let networkSummary = "Standard DNS";
+      let networkActive = false;
+      if (settingsStorage.isWarpEnabled()) {
+        networkSummary = "WARP enabled";
+        networkActive = true;
+      } else if (settingsStorage.isByeDpiEnabled()) {
+        networkSummary = "ByeDPI enabled";
+        networkActive = true;
+      } else if (settingsStorage.isDohEnabled()) {
+        const provider = settingsStorage.getDohProvider();
+        networkSummary = `DoH · ${DOH_PROVIDER_LABELS[provider] || provider}`;
+      }
+      spaces.push({
+        id: "network",
+        title: "Network & Proxy",
+        description: "DNS over HTTPS, Cloudflare WARP, and Anti-DPI (ByeDPI)",
+        summary: networkSummary,
+        active: networkActive,
+        icon: <Globe size={18} />,
+      });
+    }
+
+    // Content & Privacy
+    const contentFilters: string[] = [];
+    if (
+      settingsStorage.hideAdultProviders() ||
+      settingsStorage.hideAdultFromContinueWatching()
+    ) {
+      contentFilters.push("NSFW hidden");
+    }
+    const excludedQualities = settingsStorage.getExcludedQualities();
+    if (excludedQualities.length > 0) {
+      contentFilters.push(`${excludedQualities.length} quality excluded`);
+    }
+    if (settingsStorage.getTmdbApiKey().trim()) {
+      contentFilters.push("Custom TMDB");
+    }
+    spaces.push({
+      id: "content",
+      title: "Content & Privacy",
+      description: "NSFW filters, excluded qualities, and custom TMDB metadata key",
+      summary:
+        contentFilters.length > 0 ? contentFilters.join(" · ") : "Default filters",
+      icon: <Shield size={18} />,
+    });
+
+    // Data & Storage
+    spaces.push({
+      id: "data",
+      title: "Data & Storage",
+      description: isTauri
+        ? "Backup & restore, watch progress, WebView data, and app cache"
+        : "Watch progress, WebView data, and app cache",
+      summary: isTauri ? "Backup & cleanup" : "Progress, WebView & cache",
+      icon: <Database size={18} />,
+    });
+
+    // Updates & Diagnostics
+    if (isTauri || Boolean(webosVersion)) {
+      const channel = settingsStorage.getUpdateChannel();
+      const channelLabel =
+        channel === "internal"
+          ? "Internal channel"
+          : channel === "beta"
+            ? "Beta channel"
+            : "Stable channel";
+      const loggingOn = isDetailedLoggingEnabled();
+      const advancedSummary =
+        isTauri && isMsStore
+          ? loggingOn
+            ? "Logging on"
+            : "Logging off"
+          : isTauri
+            ? loggingOn
+              ? `${channelLabel} · Logging on`
+              : channelLabel
+            : channelLabel;
+      spaces.push({
+        id: "advanced",
+        title: "Updates & Diagnostics",
+        description:
+          isTauri && !isMsStore
+            ? "Update channel, auto-updates, developer shortcuts, and bug report logs"
+            : isTauri
+              ? "Developer shortcuts, detailed logging, and bug report logs"
+              : "Update channel and automatic update checks",
+        summary: advancedSummary,
+        icon: <Sliders size={18} />,
+      });
+    }
+
+    return spaces;
+  }, [rawSubspace, summaryTick, isTauri, isMsStore, webosVersion, isAndroid]);
+
+  const activeSubspace: SettingsSubspaceId | undefined =
+    rawSubspace &&
+    isValidSettingsSubspace(rawSubspace) &&
+    availableSubspaces.some((space) => space.id === rawSubspace)
+      ? rawSubspace
+      : undefined;
+
+  const activeSpaceMeta = activeSubspace
+    ? availableSubspaces.find((space) => space.id === activeSubspace)
+    : undefined;
+
+  const searchResults = React.useMemo(() => {
+    const availableIds = new Set(availableSubspaces.map((space) => space.id));
+    return searchDesktopSettings(searchQuery).filter((entry) => {
+      if (entry.subspace && !availableIds.has(entry.subspace)) return false;
+      if (entry.tauriOnly && !isTauri) return false;
+      if (entry.hideOnTvHost && isTvHost) return false;
+      if (entry.label === "Browser Extension" && (isTauri || isTvHost)) {
+        return false;
+      }
+      if (entry.requiresUpdater) {
+        if (entry.subspace === undefined) {
+          return isTauri || Boolean(webosVersion);
+        }
+        return (isTauri && !isMsStore) || Boolean(webosVersion);
+      }
+      return true;
+    });
+  }, [
+    searchQuery,
+    availableSubspaces,
+    isTauri,
+    isMsStore,
+    webosVersion,
+    isTvHost,
+  ]);
+
+  const scrollAndHighlightRow = React.useCallback(
+    (entry: SettingsSearchEntry) => {
+      const container = settingsContentRef.current;
+      if (!container) return false;
+      const matchTargets = (
+        entry.targets?.length ? entry.targets : [entry.target || entry.label]
+      ).map((target) => target.toLowerCase());
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>(".settings-row"),
+      );
+
+      let matchedRow: HTMLElement | undefined;
+      for (const target of matchTargets) {
+        matchedRow = rows.find((row) => {
+          const heading = row.querySelector("h3")?.textContent?.trim().toLowerCase();
+          return Boolean(heading && heading.includes(target));
+        });
+        if (matchedRow) break;
+      }
+      if (!matchedRow) {
+        for (const target of matchTargets) {
+          matchedRow = rows.find((row) => {
+            const text = row.textContent?.toLowerCase();
+            return Boolean(text && text.includes(target));
+          });
+          if (matchedRow) break;
+        }
+      }
+
+      if (matchedRow) {
+        if (highlightTimerRef.current) {
+          clearTimeout(highlightTimerRef.current);
+        }
+        rows.forEach((row) => row.classList.remove("settings-row-highlight"));
+        matchedRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        matchedRow.classList.add("settings-row-highlight");
+        highlightTimerRef.current = window.setTimeout(() => {
+          matchedRow.classList.remove("settings-row-highlight");
+          highlightTimerRef.current = null;
+        }, 1800);
+        return true;
+      }
+      return false;
+    },
+    [],
   );
 
-  const jumpToSetting = (entry: SettingsSearchEntry) => {
-    const container = settingsContentRef.current;
-    if (!container) return;
-    const matchTargets = (
-      entry.targets?.length ? entry.targets : [entry.target || entry.label]
-    ).map((target) => target.toLowerCase());
-    const rows = Array.from(
-      container.querySelectorAll<HTMLElement>(".settings-row"),
-    );
-    const matchedRow =
-      rows.find((row) => {
-        const heading = row.querySelector("h3")?.textContent?.trim().toLowerCase();
-        return Boolean(heading && matchTargets.some((target) => heading.includes(target)));
-      }) ||
-      rows.find((row) => {
-        const text = row.textContent?.toLowerCase();
-        return Boolean(text && matchTargets.some((target) => text.includes(target)));
+  React.useEffect(() => {
+    if (!pendingJump) return;
+    if (pendingJump.subspace !== activeSubspace) return;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        scrollAndHighlightRow(pendingJump);
+        setPendingJump(null);
       });
-    if (matchedRow) {
-      if (highlightTimerRef.current) {
-        clearTimeout(highlightTimerRef.current);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [activeSubspace, pendingJump, scrollAndHighlightRow]);
+
+  React.useEffect(() => {
+    if (!activeSubspace) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) {
+        return;
       }
-      rows.forEach((row) => row.classList.remove("settings-row-highlight"));
-      matchedRow.scrollIntoView({ behavior: "smooth", block: "center" });
-      matchedRow.classList.add("settings-row-highlight");
-      highlightTimerRef.current = window.setTimeout(() => {
-        matchedRow.classList.remove("settings-row-highlight");
-        highlightTimerRef.current = null;
-      }, 1800);
-    }
+      if (searchFocused) return;
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl.tagName)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], .custom-select-list')) {
+        return;
+      }
+      event.preventDefault();
+      navigate("/settings");
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeSubspace, navigate, searchFocused]);
+
+  const jumpToSetting = (entry: SettingsSearchEntry) => {
     if (searchQuery.trim()) {
       setRecentSearches(recordSettingsSearch(searchQuery));
     }
     setSearchFocused(false);
+
+    if (entry.subspace !== activeSubspace) {
+      setPendingJump(entry);
+      navigate(entry.subspace ? `/settings/${entry.subspace}` : "/settings");
+      return;
+    }
+
+    scrollAndHighlightRow(entry);
   };
 
   const handleVersionTap = () => {
@@ -164,7 +440,8 @@ export const SettingsPage: React.FC = () => {
       setInternalUnlocked(true);
       toast({
         title: "Internal Channel Unlocked",
-        message: "You can now select the Internal update channel in About.",
+        message:
+          "You can now select the Internal update channel in Updates & Diagnostics.",
         type: "success",
       });
       return;
@@ -174,74 +451,188 @@ export const SettingsPage: React.FC = () => {
     }, 2000);
   };
 
-  const handleConfirmExport = async (selection: BackupSelection) => {
-    if (backupBusy) return;
-    setBackupBusy(true);
-    try {
-      const saved = await exportBackup(selection);
-      setShowBackupExportDialog(false);
-      if (saved) toast("Backup exported");
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not process backup");
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-
-  const handleImportBackup = async () => {
-    if (backupBusy) return;
-    setBackupBusy(true);
-    try {
-      const backup = await pickBackup();
-      if (!backup) return;
-      setPendingImportBackup(backup);
-      setPendingImportInspection(inspectBackupImport(backup));
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not process backup");
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-
-  const handleConfirmImport = async (modes: BackupImportModes) => {
-    if (!pendingImportBackup || backupBusy) return;
-    setBackupBusy(true);
-    try {
-      restoreBackup(pendingImportBackup, { modes });
-      const { clearSyncTombstonesForRestore, publishSyncManifest } = await import(
-        "../lib/sync/syncService"
-      );
-      clearSyncTombstonesForRestore();
-      await publishSyncManifest().catch((err) =>
-        console.warn("[VegaSync] Failed to publish restored backup:", err),
-      );
-      setPendingImportBackup(null);
-      setPendingImportInspection(null);
-      window.location.reload();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not process backup");
-      setBackupBusy(false);
-    }
-  };
-
-  const handleExportLogs = async () => {
-    setExportingLogs(true);
-    try {
-      if (await exportLogs()) toast("Logs exported");
-    } catch (error: any) {
-      toast(String(error?.message || error || "Could not export logs"));
-    } finally {
-      setExportingLogs(false);
-    }
-  };
-
   React.useEffect(() => {
-    if (!isTauriRuntime()) {setAppVersion(webosVersion ? "Version " + webosVersion : "Web application"); return;}
+    if (!isTauri) {
+      setAppVersion(webosVersion ? "Version " + webosVersion : "Web application");
+      return;
+    }
     import("@tauri-apps/api/app")
       .then((app) => app.getVersion())
       .then((v) => setAppVersion(`Version ${v}`))
       .catch(() => setAppVersion("Version 1.0.0"));
-  }, [webosVersion]);
+  }, [isTauri, webosVersion]);
+
+  if (rawSubspace && !activeSubspace) {
+    return <Navigate to="/settings" replace />;
+  }
+
+  const renderSearchBar = () => (
+    <div className="settings-search-container">
+      <div className="settings-search-input-wrap">
+        <Search
+          size={17}
+          className="settings-search-icon"
+          aria-hidden="true"
+        />
+        <input
+          type="text"
+          className="settings-search-input"
+          placeholder="Search settings..."
+          aria-label="Search settings"
+          value={searchQuery}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && searchResults.length > 0) {
+              e.preventDefault();
+              jumpToSetting(searchResults[0]);
+            } else if (e.key === "Escape") {
+              setSearchQuery("");
+              setSearchFocused(false);
+            }
+          }}
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            className="settings-search-clear"
+            aria-label="Clear search"
+            onClick={() => setSearchQuery("")}
+          >
+            <X size={16} />
+          </button>
+        )}
+      </div>
+      {searchFocused &&
+        (searchQuery.trim() ? (
+          <div className="settings-search-dropdown" role="listbox">
+            {searchResults.length > 0 ? (
+              searchResults.map((entry) => (
+                <button
+                  key={`${entry.section}:${entry.label}`}
+                  type="button"
+                  className="settings-search-result"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    jumpToSetting(entry);
+                  }}
+                >
+                  <span className="settings-search-result-label">
+                    {entry.label}
+                  </span>
+                  <span className="settings-search-result-meta">
+                    <span className="settings-search-result-section">
+                      {entry.section}
+                    </span>
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="settings-search-empty">No matching settings</div>
+            )}
+          </div>
+        ) : recentSearches.length > 0 ? (
+          <div className="settings-search-dropdown" role="listbox">
+            <div className="settings-search-heading">Recent searches</div>
+            {recentSearches.map((term) => (
+              <button
+                key={term}
+                type="button"
+                className="settings-search-result"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setSearchQuery(term);
+                }}
+              >
+                <span className="settings-search-result-label">
+                  <History size={14} aria-hidden="true" /> {term}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null)}
+    </div>
+  );
+
+  const renderSubspaceContent = () => {
+    switch (activeSubspace) {
+      case "player":
+        return <PlayerControlsSettings />;
+      case "subtitles":
+        return <SubtitleSettings />;
+      case "downloads":
+        return <DownloadsSettings />;
+      case "network":
+        return <NetworkSettings />;
+      case "content":
+        return <ContentPrivacySettings />;
+      case "data":
+        return <DataStorageSettings />;
+      case "advanced":
+        return <AdvancedSettings internalUnlocked={internalUnlocked} />;
+      default:
+        return null;
+    }
+  };
+
+  if (activeSubspace && activeSpaceMeta) {
+    return (
+      <div className="settings-page">
+        <header className="settings-subspace-header">
+          <FocusableButton
+            className="settings-back-btn"
+            focusKey="SETTINGS_SUBSPACE_BACK"
+            aria-label="Back to Settings"
+            title="Back to Settings"
+            onClick={() => navigate("/settings")}
+          >
+            <ArrowLeft size={20} />
+          </FocusableButton>
+          <div className="settings-subspace-header-copy">
+            <div className="settings-breadcrumb">
+              <button
+                type="button"
+                className="settings-breadcrumb-link"
+                onClick={() => navigate("/settings")}
+              >
+                Settings
+              </button>
+              <span aria-hidden="true">/</span>
+              <span>{activeSpaceMeta.title}</span>
+            </div>
+            <h1 className="page-title">{activeSpaceMeta.title}</h1>
+            <p className="page-subtitle">{activeSpaceMeta.description}</p>
+          </div>
+        </header>
+
+        <nav className="settings-subspace-tabs" aria-label="Settings sections">
+          <FocusableButton
+            className="settings-subspace-tab"
+            onClick={() => navigate("/settings")}
+          >
+            Overview
+          </FocusableButton>
+          {availableSubspaces.map((space) => (
+            <FocusableButton
+              key={space.id}
+              className={`settings-subspace-tab ${space.id === activeSubspace ? "active" : ""}`}
+              onClick={() => navigate(`/settings/${space.id}`)}
+            >
+              {space.icon}
+              <span>{space.title}</span>
+            </FocusableButton>
+          ))}
+        </nav>
+
+        {renderSearchBar()}
+
+        <div className="settings-content" ref={settingsContentRef}>
+          {renderSubspaceContent()}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="settings-page">
@@ -251,109 +642,36 @@ export const SettingsPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="settings-search-container">
-        <div className="settings-search-input-wrap">
-          <Search size={17} className="settings-search-icon" aria-hidden="true" />
-          <input
-            type="text"
-            className="settings-search-input"
-            placeholder="Search settings..."
-            aria-label="Search settings"
-            value={searchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && searchResults.length > 0) {
-                e.preventDefault();
-                jumpToSetting(searchResults[0]);
-              } else if (e.key === "Escape") {
-                setSearchQuery("");
-                setSearchFocused(false);
-              }
-            }}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="settings-search-clear"
-              aria-label="Clear search"
-              onClick={() => setSearchQuery("")}
-            >
-              <X size={16} />
-            </button>
-          )}
-        </div>
-        {searchFocused &&
-          (searchQuery.trim() ? (
-            <div className="settings-search-dropdown" role="listbox">
-              {searchResults.length > 0 ? (
-                searchResults.map((entry) => (
-                  <button
-                    key={`${entry.section}:${entry.label}`}
-                    type="button"
-                    className="settings-search-result"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      jumpToSetting(entry);
-                    }}
-                  >
-                    <span className="settings-search-result-label">
-                      {entry.label}
-                    </span>
-                    <span className="settings-search-result-section">
-                      {entry.section}
-                    </span>
-                  </button>
-                ))
-              ) : (
-                <div className="settings-search-empty">No matching settings</div>
-              )}
-            </div>
-          ) : recentSearches.length > 0 ? (
-            <div className="settings-search-dropdown" role="listbox">
-              <div className="settings-search-heading">Recent searches</div>
-              {recentSearches.map((term) => (
-                <button
-                  key={term}
-                  type="button"
-                  className="settings-search-result"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setSearchQuery(term);
-                  }}
-                >
-                  <span className="settings-search-result-label">
-                    <History size={14} aria-hidden="true" /> {term}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null)}
-      </div>
+      {renderSearchBar()}
 
       <div className="settings-content" ref={settingsContentRef}>
         {/* Appearance Group */}
         <section className="settings-group">
-          <h2
-            className="title-md flex items-center gap-2"
-            style={{ marginBottom: "8px" }}
-          >
+          <h2>
             <Monitor size={20} /> Appearance
           </h2>
           <div className="settings-card">
             <div className="settings-row">
               <div className="settings-info">
                 <h3 className="label-lg">UI Scale</h3>
-                <p className="body-md text-muted">Adjust the size of menus, text, and controls.</p>
+                <p className="body-md text-muted">
+                  Adjust the size of menus, text, and controls.
+                </p>
               </div>
               <CustomSelect
                 value={String(uiScale)}
-                options={[75, 85, 90, 100, 110, 125, 150, 175, 200].map(value => ({value: String(value), label: value === 100 ? '100% (Default)' : `${value}%`}))}
-                onChange={value => settingsStorage.setUiScale(Number(value))}
+                options={[75, 85, 90, 100, 110, 125, 150, 175, 200].map(
+                  (value) => ({
+                    value: String(value),
+                    label: value === 100 ? "100% (Default)" : `${value}%`,
+                  }),
+                )}
+                onChange={(value) => settingsStorage.setUiScale(Number(value))}
               />
             </div>
+
             <div className="settings-divider" />
+
             {/* Accent Color */}
             <div className="settings-row">
               <div className="settings-info">
@@ -412,8 +730,8 @@ export const SettingsPage: React.FC = () => {
               <div className="settings-info">
                 <h3 className="label-lg">Continue Watching</h3>
                 <p className="body-md text-muted">
-                  Show the Continue Watching row on Home. Playback positions
-                  are still saved.
+                  Show the Continue Watching row on Home. Playback positions are
+                  still saved.
                 </p>
               </div>
               <Switch
@@ -428,57 +746,73 @@ export const SettingsPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Player Group */}
+        {/* Playback Group */}
+        {!isTvHost && (
+          <section className="settings-group">
+            <h2>
+              <Play size={20} /> Playback
+            </h2>
+            <div className="settings-card">
+              <PlayerEngineSettings />
+            </div>
+          </section>
+        )}
+
+        {/* General Group */}
         <section className="settings-group">
-          <h2
-            className="title-md flex items-center gap-2"
-            style={{ marginBottom: "8px" }}
-          >
-            <Play size={20} /> Player
+          <h2>
+            <Sliders size={20} /> General
           </h2>
           <div className="settings-card">
-            <PlayerSettings />
+            <GeneralSettings />
           </div>
         </section>
 
-        {/* Subtitles Group */}
+        {/* More Settings (Subspaces) */}
         <section className="settings-group">
-          <h2
-            className="title-md flex items-center gap-2"
-            style={{ marginBottom: "8px" }}
-          >
-            <Captions size={20} /> Subtitles
-          </h2>
-          <div className="settings-card">
-            <SubtitleSettings />
-          </div>
-        </section>
-
-        {/* Preferences Group */}
-        <section className="settings-group">
-          <h2
-            className="title-md flex items-center gap-2"
-            style={{ marginBottom: "8px" }}
-          >
-            <Sliders size={20} /> Preferences
-          </h2>
-          <div className="settings-card">
-            <PreferencesSettings />
+          <h2>More Settings</h2>
+          <div className="settings-subspace-grid">
+            {availableSubspaces.map((space) => (
+              <FocusableButton
+                key={space.id}
+                className="settings-subspace-card"
+                onClick={() => navigate(`/settings/${space.id}`)}
+              >
+                <span className="settings-subspace-icon" aria-hidden="true">
+                  {space.icon}
+                </span>
+                <span className="settings-subspace-copy">
+                  <span className="settings-subspace-title-row">
+                    <span className="settings-subspace-title">{space.title}</span>
+                    <span
+                      className={`settings-subspace-meta ${space.active ? "is-active" : ""}`}
+                    >
+                      {space.summary}
+                    </span>
+                  </span>
+                  <span className="settings-subspace-desc">
+                    {space.description}
+                  </span>
+                </span>
+                <ChevronRight
+                  size={18}
+                  className="settings-subspace-chevron"
+                  aria-hidden="true"
+                />
+              </FocusableButton>
+            ))}
           </div>
         </section>
 
         {/* About Group */}
         <section className="settings-group">
-          <h2
-            className="title-md flex items-center gap-2"
-            style={{ marginBottom: "8px" }}
-          >
+          <h2>
             <Info size={20} /> About
           </h2>
           <div className="settings-card">
             <div className="settings-row">
               <div className="settings-info">
-                <h3 className="label-lg">{isTauriRuntime() ? "Vega Desktop" : "Vega"}</h3>
+                <h3 className="label-lg">{isTauri ? "Vega Desktop" : "Vega"}</h3>
                 <p
                   className="body-md text-muted"
                   onClick={handleVersionTap}
@@ -486,7 +820,9 @@ export const SettingsPage: React.FC = () => {
                 >
                   {appVersion}
                 </p>
-                {(isTauriRuntime() || webosVersion) && (
+              </div>
+              {(isTauri || webosVersion) && (
+                <div className="settings-row-actions">
                   <FocusableButton
                     className="theme-toggle-btn active"
                     focusKey="SETTINGS_CHECK_UPDATES"
@@ -500,11 +836,6 @@ export const SettingsPage: React.FC = () => {
                         restoreFocusKey: "SETTINGS_CHECK_UPDATES",
                       })
                     }
-                    style={{
-                      width: "fit-content",
-                      padding: "6px 12px",
-                      marginTop: "8px",
-                    }}
                   >
                     {isCheckingUpdate
                       ? "Checking..."
@@ -513,158 +844,16 @@ export const SettingsPage: React.FC = () => {
                         ? "Updating..."
                         : "Check for Updates"}
                   </FocusableButton>
-                )}
-              </div>
-            </div>
-            {((isTauriRuntime() && import.meta.env?.VITE_IS_MS_STORE !== "true") ||
-              Boolean(webosVersion)) && (
-              <>
-                <div className="settings-divider" />
-                <div className="settings-row">
-                  <div className="settings-info">
-                    <h3 className="label-lg">Update Channel</h3>
-                    <p className="body-md text-muted">
-                      Choose between stable releases or beta pre-releases.
-                    </p>
-                  </div>
-                  <div className="theme-toggle-group">
-                    {(
-                      [
-                        ["stable", "Stable"],
-                        ["beta", "Beta"],
-                        ...(internalUnlocked
-                          ? [["internal", "Internal"] as const]
-                          : []),
-                      ] as Array<[UpdateChannel, string]>
-                    ).map(([channel, label]) => (
-                      <FocusableButton
-                        key={channel}
-                        className={`theme-toggle-btn ${updateChannel === channel ? "active" : ""}`}
-                        onClick={() => {
-                          settingsStorage.setUpdateChannel(channel);
-                          setUpdateChannel(settingsStorage.getUpdateChannel());
-                        }}
-                      >
-                        {label}
-                      </FocusableButton>
-                    ))}
-                  </div>
                 </div>
-              </>
-            )}
-            {isTauriRuntime() && <><div className="settings-divider" />
-            <div className="settings-row">
-              <div className="settings-info">
-                <h3 className="label-lg">Detailed Logging</h3>
-                <p className="body-md text-muted">
-                  Records more detail for bug reports. Keeps up to 4 MB of
-                  logs. Turns off after 24 hours.
-                </p>
-              </div>
-              <Switch
-                checked={detailedLogging}
-                onCheckedChange={(next) => {
-                  setDetailedLoggingState(next);
-                  setDetailedLogging(next);
-                }}
-                aria-label="Enable detailed logging"
-              />
+              )}
             </div>
             <div className="settings-divider" />
-            <div className="settings-row">
-              <div className="settings-info">
-                <h3 className="label-lg">Export Logs</h3>
-                <p className="body-md text-muted">
-                  Save recent app logs to a file to attach to a bug report.
-                  Links and sign-in data are removed.
-                </p>
-              </div>
-              <FocusableButton
-                className="theme-toggle-btn active"
-                onClick={exportingLogs ? undefined : handleExportLogs}
-                disabled={exportingLogs}
-              >
-                {exportingLogs ? "Exporting..." : "Export"}
-              </FocusableButton>
-            </div>
-            <div className="settings-divider" />
-            <div className="settings-row">
-              <div className="settings-info">
-                <h3 className="label-lg">Backup</h3>
-                <p className="body-md text-muted">Export or restore settings, providers and library.</p>
-              </div>
-              <div className="settings-row-actions">
-                <FocusableButton
-                  className="theme-toggle-btn active"
-                  focusKey="SETTINGS_BACKUP_EXPORT"
-                  disabled={backupBusy}
-                  onClick={() => setShowBackupExportDialog(true)}
-                >
-                  Export
-                </FocusableButton>
-                <FocusableButton
-                  className="theme-toggle-btn active"
-                  focusKey="SETTINGS_BACKUP_IMPORT"
-                  disabled={backupBusy}
-                  onClick={() => void handleImportBackup()}
-                >
-                  Import
-                </FocusableButton>
-              </div>
-            </div>
-            <div className="settings-divider" />
-            </>}
-            {!isTauriRuntime() && !import.meta.env.VITE_TV_HOST && (
-              <>
-                <div className="settings-divider" />
-                <div className="settings-row">
-                  <div className="settings-info">
-                    <h3 className="label-lg">Browser Extension</h3>
-                    <p className="body-md text-muted">
-                      Install the Vega browser extension for better playback and provider compatibility.
-                    </p>
-                  </div>
-                  <FocusableButton
-                    className="theme-toggle-btn active"
-                    onClick={() => window.open(BROWSER_EXTENSION_STORE_URL, "_blank", "noopener,noreferrer")}
-                  >
-                    Download Extension
-                  </FocusableButton>
-                </div>
-                <div className="settings-divider" />
-              </>
-            )}
             <div className="github-star-row">
               <GitHubStarButton />
             </div>
           </div>
         </section>
       </div>
-      {isTauriRuntime() && (
-        <>
-          <BackupExportDialog
-            open={showBackupExportDialog}
-            busy={backupBusy}
-            onOpenChange={setShowBackupExportDialog}
-            onExport={(selection) => void handleConfirmExport(selection)}
-            restoreFocusKey="SETTINGS_BACKUP_EXPORT"
-          />
-          <BackupImportDialog
-            open={pendingImportBackup !== null}
-            backup={pendingImportBackup}
-            inspection={pendingImportInspection}
-            busy={backupBusy}
-            onOpenChange={(open) => {
-              if (!open) {
-                setPendingImportBackup(null);
-                setPendingImportInspection(null);
-              }
-            }}
-            onConfirm={handleConfirmImport}
-            restoreFocusKey="SETTINGS_BACKUP_IMPORT"
-          />
-        </>
-      )}
     </div>
   );
 };

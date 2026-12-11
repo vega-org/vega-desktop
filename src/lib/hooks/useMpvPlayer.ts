@@ -9,8 +9,10 @@ import {
   listenEvents,
   type MpvObservableProperty,
 } from "tauri-plugin-libmpv-api";
+import { resolveResource } from "@tauri-apps/api/path";
 import { settingsStorage } from "../storage/SettingsStorage";
 import type { MpvChapter, MpvTrack, PlayerEngineOptions } from "../player/PlayerEngine";
+import { buildMpvAmbientShaderOptions } from "../player/ambient";
 import {
   acquireTorrentConsumer,
   deleteTorrentStream,
@@ -37,6 +39,7 @@ const OBSERVED_PROPERTIES = [
   ["track-list/count", "int64"],
   ["chapter-list/count", "int64", "none"],
   ["video-params/h", "double"],
+  ["video-params/aspect", "double", "none"],
 ] as const satisfies MpvObservableProperty[];
 
 // Global state to prevent StrictMode race conditions
@@ -77,6 +80,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const [tracks, setTracks] = useState<MpvTrack[]>([]);
   const [chapters, setChapters] = useState<MpvChapter[]>([]);
   const [videoHeight, setVideoHeight] = useState(0);
+  const [videoAspect, setVideoAspect] = useState(0);
 
   const unlistenPropsRef = useRef<(() => void) | null>(null);
   const unlistenEventsRef = useRef<(() => void) | null>(null);
@@ -87,6 +91,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const fileLoadedRef = useRef(false);
   const optsRef = useRef(opts);
   const initCounterRef = useRef(0);
+  const ambientActiveRef = useRef(false);
+  const ambientShaderPathRef = useRef<string | null>(null);
+  const ambientSyncSeqRef = useRef(0);
   const thumbnailSourceRef = useRef<{
     source: string;
     headers?: Record<string, string>;
@@ -343,6 +350,13 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
             case "video-params/h":
               if (data !== null) setVideoHeight(data as number);
               break;
+            case "video-params/aspect":
+              setVideoAspect(
+                typeof data === "number" && Number.isFinite(data) && data > 0
+                  ? data
+                  : 0,
+              );
+              break;
           }
         },
       );
@@ -426,6 +440,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           setCurrentTime(0);
           setDuration(0);
           setChapters([]);
+          setVideoAspect(0);
         }
       });
 
@@ -442,8 +457,99 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     }
   }, [fetchChapters, fetchTracks, addExternalSubs]);
 
+  const clearMpvAmbientShader = useCallback(async (restoreZoomLevel?: number) => {
+    await command("change-list", ["glsl-shaders", "clr", ""]).catch(() => {});
+    await setProperty("glsl-shader-opts", "").catch(() => {});
+    await setProperty("keepaspect", "yes").catch(() => {});
+    if (restoreZoomLevel !== undefined) {
+      const mpvZoom =
+        restoreZoomLevel === 100 ? 0.0 : Math.log2(restoreZoomLevel / 100);
+      await setProperty("video-zoom", mpvZoom).catch(() => {});
+    }
+    ambientActiveRef.current = false;
+  }, []);
+
+  const syncAmbientSettings = useCallback(
+    async (ambientOpts: {
+      enabled: boolean;
+      intensity: number;
+      spread: number;
+      isCropped: boolean;
+      zoomLevel: number;
+      isPip: boolean;
+    }) => {
+      const seq = ++ambientSyncSeqRef.current;
+      const shouldActivate =
+        isInitialized &&
+        ambientOpts.enabled &&
+        ambientOpts.intensity > 0 &&
+        !ambientOpts.isCropped &&
+        !ambientOpts.isPip &&
+        videoAspect > 0;
+
+      if (!shouldActivate) {
+        if (ambientActiveRef.current) {
+          await clearMpvAmbientShader(ambientOpts.zoomLevel);
+        }
+        return;
+      }
+
+      const shaderOpts = buildMpvAmbientShaderOptions({
+        intensity: ambientOpts.intensity,
+        spread: ambientOpts.spread,
+        videoAspect,
+        zoom: ambientOpts.zoomLevel / 100,
+      });
+
+      try {
+        if (!ambientActiveRef.current) {
+          const vo = await getProperty("current-vo", "string").catch(() => null);
+          if (seq !== ambientSyncSeqRef.current) return;
+          if (vo !== "gpu-next") return;
+
+          if (!ambientShaderPathRef.current) {
+            ambientShaderPathRef.current = await resolveResource(
+              "resources/shaders/ambient.glsl",
+            );
+          }
+          if (seq !== ambientSyncSeqRef.current || !ambientShaderPathRef.current) {
+            return;
+          }
+
+          await command("change-list", [
+            "glsl-shaders",
+            "set",
+            ambientShaderPathRef.current,
+          ]);
+          if (seq !== ambientSyncSeqRef.current) {
+            await clearMpvAmbientShader(ambientOpts.zoomLevel);
+            return;
+          }
+          await setProperty("glsl-shader-opts", shaderOpts);
+          await setProperty("video-zoom", 0);
+          if (seq !== ambientSyncSeqRef.current) {
+            await clearMpvAmbientShader(ambientOpts.zoomLevel);
+            return;
+          }
+          await setProperty("keepaspect", "no");
+          ambientActiveRef.current = true;
+        } else {
+          await setProperty("glsl-shader-opts", shaderOpts);
+        }
+      } catch (err) {
+        console.warn("[mpv] Ambient lighting shader unavailable:", err);
+        await clearMpvAmbientShader(ambientOpts.zoomLevel);
+      }
+    },
+    [clearMpvAmbientShader, isInitialized, videoAspect],
+  );
+
   const destroyPlayer = useCallback(() => {
     initCounterRef.current++;
+    ambientSyncSeqRef.current++;
+    if (ambientActiveRef.current) {
+      void clearMpvAmbientShader();
+    }
     activeInstances--;
     if (currentLoadFileAbortController) {
       currentLoadFileAbortController.abort();
@@ -454,6 +560,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     unlistenPropsRef.current = null;
     unlistenEventsRef.current = null;
     setIsInitialized(false);
+    setVideoAspect(0);
     thumbnailSourceRef.current = null;
 
     if (activeInstances <= 0) {
@@ -513,6 +620,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       setIsBuffering(true);
       setTracks([]);
       setChapters([]);
+      setVideoAspect(0);
       setAudioDelayState(0);
       setSubtitleDelayState(0);
       await setProperty("audio-delay", 0).catch(() => {});
@@ -1067,6 +1175,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     tracks,
     chapters,
     videoHeight,
+    videoAspect,
+    isAmbientShaderActive: () => ambientActiveRef.current,
+    syncAmbientSettings,
     videoTracks,
     audioTracks,
     subtitleTracks,

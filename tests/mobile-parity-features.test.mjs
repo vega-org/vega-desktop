@@ -131,7 +131,7 @@ const { deprecatedProviderKeys } = await import(deprecatedProvidersUrl);
 const { playbackTimeline, liveTimeLabel } = await import(liveTimelineUrl);
 const { normalizePlayerControlStyle } = await import(controlStyleUrl);
 const { selectUpdate } = await import(appUpdateReleasesUrl);
-const { searchDesktopSettings, recordSettingsSearch, getRecentSettingsSearches } = await import(settingsSearchUrl);
+const { SETTINGS_SEARCH_ENTRIES, searchDesktopSettings, recordSettingsSearch, getRecentSettingsSearches, isValidSettingsSubspace } = await import(settingsSearchUrl);
 const { parseProviderBundleJson, importLocalProviderBundle } = await import(localBundleUrl);
 const { buildOfflinePlayerStateForDownload } = await import(offlineContinueWatchingUrl);
 
@@ -450,4 +450,45 @@ test("searchDesktopSettings returns expected entries with valid targets", () => 
     ),
     true,
   );
+});
+
+test("SETTINGS_SEARCH_ENTRIES map main settings and valid subspaces cleanly", () => {
+  for (const entry of SETTINGS_SEARCH_ENTRIES) {
+    if (entry.subspace !== undefined) {
+      assert.equal(
+        isValidSettingsSubspace(entry.subspace),
+        true,
+        `Invalid subspace "${entry.subspace}" for entry "${entry.label}"`,
+      );
+    }
+  }
+
+  assert.equal(isValidSettingsSubspace("unknown"), false);
+  assert.equal(isValidSettingsSubspace(undefined), false);
+
+  const byLabel = (label) => SETTINGS_SEARCH_ENTRIES.find((entry) => entry.label === label);
+
+  for (const mainLabel of [
+    "UI Scale",
+    "Player Engine",
+    "TV / Controller Mode",
+    "Auto update providers",
+    "Provider verification windows",
+    "Check for Updates",
+  ]) {
+    assert.equal(byLabel(mainLabel)?.subspace, undefined, `${mainLabel} should stay on Main`);
+  }
+
+  assert.equal(byLabel("Seek Buttons")?.subspace, "player");
+  assert.equal(byLabel("Left Controls Labels")?.subspace, "player");
+  assert.equal(byLabel("Ambient lighting")?.subspace, "player");
+  assert.equal(byLabel("Ambient intensity")?.subspace, "player");
+  assert.equal(byLabel("Character Encoding")?.subspace, "subtitles");
+  assert.equal(byLabel("Download Directory")?.subspace, "downloads");
+  assert.equal(byLabel("Cloudflare WARP Mode")?.subspace, "network");
+  assert.equal(byLabel("Anti-DPI Mode (ByeDPI)")?.subspace, "network");
+  assert.equal(byLabel("TMDB API Key")?.subspace, "content");
+  assert.equal(byLabel("Backup")?.subspace, "data");
+  assert.equal(byLabel("Clear WebView Data")?.subspace, "data");
+  assert.equal(byLabel("Detailed Logging")?.subspace, "advanced");
 });

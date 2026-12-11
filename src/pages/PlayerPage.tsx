@@ -36,6 +36,7 @@ import {
   syncFromSharedFolder,
 } from "../lib/sync/syncService";
 import { settingsStorage } from "../lib/storage/SettingsStorage";
+import { AmbientBackground } from "../components/player/AmbientBackground";
 import { useArtworkPalette } from "../lib/hooks/useArtworkPalette";
 import { ControlsFocusProvider } from "../lib/context/ControlsFocusContext";
 import {
@@ -1324,6 +1325,30 @@ const DesktopPlayer: React.FC<any> = ({
   const mpvPlayer = useMpvPlayer(engineOptions);
   const mpv = useMpvEngine ? mpvPlayer : builtinPlayer;
 
+  const [ambientConfig, setAmbientConfig] = useState(() => ({
+    enabled: settingsStorage.isAmbientVideoEnabled(),
+    intensity: settingsStorage.getAmbientIntensity(),
+    spread: settingsStorage.getAmbientSpread(),
+    responseMs: settingsStorage.getAmbientResponseMs(),
+  }));
+
+  useEffect(() => {
+    const refreshAmbient = () => {
+      setAmbientConfig({
+        enabled: settingsStorage.isAmbientVideoEnabled(),
+        intensity: settingsStorage.getAmbientIntensity(),
+        spread: settingsStorage.getAmbientSpread(),
+        responseMs: settingsStorage.getAmbientResponseMs(),
+      });
+    };
+    window.addEventListener("vega-ambient-settings-change", refreshAmbient);
+    window.addEventListener("storage", refreshAmbient);
+    return () => {
+      window.removeEventListener("vega-ambient-settings-change", refreshAmbient);
+      window.removeEventListener("storage", refreshAmbient);
+    };
+  }, []);
+
   // libmpv could not load (missing DLL, no Vulkan driver, ...): fall back to
   // the built-in engine for this session instead of a dead player.
   useEffect(() => {
@@ -1466,6 +1491,29 @@ const DesktopPlayer: React.FC<any> = ({
       window.removeEventListener("vega_subtitle_settings_changed", handleSubSettingsChanged);
     };
   }, [mpv.isInitialized]);
+
+  useEffect(() => {
+    if (!useMpvEngine) return;
+    void mpv.syncAmbientSettings({
+      enabled: ambientConfig.enabled,
+      intensity: ambientConfig.intensity,
+      spread: ambientConfig.spread,
+      isCropped,
+      zoomLevel,
+      isPip,
+    });
+  }, [
+    useMpvEngine,
+    mpv.isInitialized,
+    mpv.videoAspect,
+    mpv.syncAmbientSettings,
+    ambientConfig.enabled,
+    ambientConfig.intensity,
+    ambientConfig.spread,
+    isCropped,
+    zoomLevel,
+    isPip,
+  ]);
 
   // Apply saved audio and subtitle track preferences once per new stream/episode
   useEffect(() => {
@@ -1793,11 +1841,26 @@ const DesktopPlayer: React.FC<any> = ({
       setZoomLevel(clamped);
       settingsStorage.setPlayerZoom(clamped);
       const mpvZoom = clamped === 100 ? 0.0 : Math.log2(clamped / 100);
-      mpv.setProperty("video-zoom", mpvZoom);
+      if (!useMpvEngine || !mpv.isAmbientShaderActive()) {
+        mpv.setProperty("video-zoom", mpvZoom);
+      }
       toast(`Zoom: ${clamped}%${clamped === 100 ? " (Default)" : ""}`);
     },
-    [mpv, toast],
+    [mpv, toast, useMpvEngine],
   );
+
+  const supportsAmbient = activeEngine === "builtin" || useMpvEngine;
+  const builtinAmbientActive =
+    activeEngine === "builtin" &&
+    ambientConfig.enabled &&
+    ambientConfig.intensity > 0 &&
+    !isPip;
+
+  const handleToggleAmbient = useCallback(() => {
+    const next = !ambientConfig.enabled;
+    settingsStorage.setAmbientVideoEnabled(next);
+    toast(next ? "Ambient lighting on" : "Ambient lighting off");
+  }, [ambientConfig.enabled, toast]);
 
   const handleZoomIn = useCallback(() => {
     applyZoom(zoomLevel + 10);
@@ -2443,8 +2506,24 @@ const DesktopPlayer: React.FC<any> = ({
       }}
       {...(isPip ? { "data-tauri-drag-region": true } : {})}
     >
+      {builtinAmbientActive && (
+        <AmbientBackground
+          videoRef={videoRef}
+          cropped={isCropped}
+          zoomLevel={zoomLevel}
+          paused={mpv.isPaused || streamLoading || Boolean(mpv.isBuffering)}
+          sourceKey={`${selectedStream?.link || ""}:${activeEpisodeIndex}`}
+          intensity={ambientConfig.intensity}
+          spread={ambientConfig.spread}
+          responseMs={ambientConfig.responseMs}
+        />
+      )}
+
       {!useMpvEngine && (
-        <div className="player-video-wrapper" style={{transform:zoomLevel!==100?`scale(${zoomLevel/100})`:undefined}}>
+        <div
+          className={`player-video-wrapper ${builtinAmbientActive ? "ambient-active" : ""}`}
+          style={{transform:zoomLevel!==100?`scale(${zoomLevel/100})`:undefined}}
+        >
           <video
             key={activeEngine}
             ref={mpv.bindVideo}
@@ -2612,6 +2691,8 @@ const DesktopPlayer: React.FC<any> = ({
           onZoomOut={handleZoomOut}
           onResetZoom={handleResetZoom}
           onSetZoom={applyZoom}
+          ambientEnabled={supportsAmbient ? ambientConfig.enabled : undefined}
+          onToggleAmbient={supportsAmbient ? handleToggleAmbient : undefined}
           onClickBackground={handleBackgroundClick}
           audioTracks={mpv.audioTracks}
           subtitleTracks={mpv.subtitleTracks}

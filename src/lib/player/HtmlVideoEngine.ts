@@ -3,6 +3,7 @@ import {pumpMseStream} from "./mseBufferPump";
 import {modernMseMime} from "./mseCodec";
 import {hasHlsHint} from "./hlsSource";
 import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "../../platform/host";
 import Hls from "hls.js";
 import type {
   PlayerEngine,
@@ -1156,6 +1157,15 @@ export class HtmlVideoEngine implements PlayerEngine {
     }
   }
 
+  private setVideoSrc(url: string, allowCors: boolean): void {
+    if (allowCors) {
+      this.video.crossOrigin = "anonymous";
+    } else {
+      this.video.removeAttribute("crossorigin");
+    }
+    this.video.src = url;
+  }
+
   private async startMseStream(streamUrl: string, generation: number): Promise<void> {
     this.cleanupMse();
 
@@ -1172,7 +1182,7 @@ export class HtmlVideoEngine implements PlayerEngine {
     };
     this.mseSession = session;
 
-    this.video.src = objectUrl;
+    this.setVideoSrc(objectUrl, false);
     this.video.preload = "auto";
     this.applyPlaybackSpeed();
     this.video.load();
@@ -1700,7 +1710,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         throw err;
       }
       this.cleanupMse();
-      this.video.src = source;
+      this.setVideoSrc(source, /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(source));
       this.applyPlaybackSpeed();
       this.video.load();
       this.applyPlaybackSpeed();
@@ -1754,6 +1764,7 @@ export class HtmlVideoEngine implements PlayerEngine {
     });
     this.hlsInstance = hls;
 
+    this.video.removeAttribute("crossorigin");
     hls.loadSource(hlsUrl);
     hls.attachMedia(this.video);
     this.applyPlaybackSpeed();
@@ -1942,7 +1953,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         console.warn("[HtmlVideoEngine] HLS fatal error, trying direct HTML5 video:", data);
         hls.destroy();
         this.hlsInstance = null;
-        this.video.src = source;
+        this.setVideoSrc(source, /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(source));
         this.video.load();
         this.play().catch(() => { });
       }
@@ -2093,7 +2104,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         this.cleanupMse();
         this.usesRemuxClock = false;
         this.captureFreezeFrame();
-        this.video.src = `http://127.0.0.1:${port}/file?path=${encodeURIComponent(this.currentSource)}`;
+        this.setVideoSrc(`http://127.0.0.1:${port}/file?path=${encodeURIComponent(this.currentSource)}`, true);
         if (startTime > 0) {
           this.video.currentTime = startTime;
         }
@@ -2105,7 +2116,14 @@ export class HtmlVideoEngine implements PlayerEngine {
         this.cleanupMse();
         this.usesRemuxClock = false;
         this.captureFreezeFrame();
-        this.video.src = this.currentSource;
+        if (isTauriRuntime() && settingsStorage.isAmbientVideoEnabled() && port && this.isRemoteSource()) {
+          const directParams = new URLSearchParams();
+          directParams.set("url", this.currentSource);
+          this.setVideoSrc(`http://127.0.0.1:${port}/source?${directParams.toString()}`, true);
+        } else {
+          const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(this.currentSource);
+          this.setVideoSrc(this.currentSource, isLoopback);
+        }
         if (startTime > 0) {
           this.video.currentTime = startTime;
         }
@@ -2122,7 +2140,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         const directParams = new URLSearchParams();
         directParams.set("url", this.currentSource);
         directParams.set("headers", JSON.stringify(this.currentHeaders));
-        this.video.src = `http://127.0.0.1:${port}/source?${directParams.toString()}`;
+        this.setVideoSrc(`http://127.0.0.1:${port}/source?${directParams.toString()}`, true);
         if (startTime > 0) {
           this.video.currentTime = startTime;
         }
@@ -2203,7 +2221,7 @@ export class HtmlVideoEngine implements PlayerEngine {
       this.applyPlaybackSpeed();
     } else {
       this.cleanupMse();
-      this.video.src = streamUrl;
+      this.setVideoSrc(streamUrl, true);
       this.video.preload = "auto";
       this.applyPlaybackSpeed();
       this.video.load();

@@ -276,8 +276,8 @@ export default function App() {
                 element={isTauriRuntime() ? <DownloadsSeriesPage /> : <Navigate to="/watchlist" replace />}
               />
               <Route path="extensions" element={<ExtensionsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
+              <Route path="/settings/:subspace?" element={<SettingsPage />} />
+              <Route path="settings/:subspace?" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
