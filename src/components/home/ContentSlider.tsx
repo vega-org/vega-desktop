@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { installHorizontalDrag } from "../../lib/horizontalDrag";
 import {
@@ -11,6 +11,11 @@ import {
 } from "@noriginmedia/norigin-spatial-navigation-react";
 import { PostCardItem, Post, parseAspectRatio } from "./PostCardItem";
 import { settingsStorage } from "../../lib/storage/SettingsStorage";
+import {
+  buildPostContentUrl,
+  getRowScrollLeft,
+  saveRowScrollLeft,
+} from "../../lib/searchCache";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Skeleton } from "../ui/skeleton";
 import "./ContentSlider.css";
@@ -26,6 +31,7 @@ interface ContentSliderProps {
   onRemove?: (post: Post, e: React.MouseEvent) => void;
   windowRows?: boolean;
   defer?: boolean;
+  scrollKey?: string;
 }
 
 function estimatedRowHeight(posts: Post[]) {
@@ -51,6 +57,7 @@ export const ContentSlider = memo(function ContentSlider({
   onRemove,
   windowRows = false,
   defer = false,
+  scrollKey,
 }: ContentSliderProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [revealed, setRevealed] = useState(!defer);
@@ -100,6 +107,15 @@ export const ContentSlider = memo(function ContentSlider({
     return installHorizontalDrag(row);
   }, [isLoading, posts.length, renderPosts]);
 
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row || !scrollKey || isLoading || !renderPosts || posts.length === 0) return;
+    row.scrollLeft = getRowScrollLeft(scrollKey) ?? 0;
+    const onScroll = () => saveRowScrollLeft(scrollKey, row.scrollLeft);
+    row.addEventListener("scroll", onScroll, { passive: true });
+    return () => row.removeEventListener("scroll", onScroll);
+  }, [scrollKey, isLoading, renderPosts, posts.length]);
+
   const handleScroll = (direction: "left" | "right") => {
     const row = rowRef.current;
     if (!row) return;
@@ -114,18 +130,7 @@ export const ContentSlider = memo(function ContentSlider({
       onPostClick(post);
       return;
     }
-    const finalProvider = post.providerValue || providerValue;
-
-    let url = `/content/${encodeURIComponent(post.link)}`;
-    const params = new URLSearchParams();
-    if (finalProvider) params.append("provider", finalProvider);
-    if (post.image) params.append("poster", post.image);
-
-    const queryString = params.toString();
-    if (queryString) {
-      url += `?${queryString}`;
-    }
-    navigate(url);
+    navigate(buildPostContentUrl(post, providerValue));
   }, [navigate, onPostClick, providerValue]);
 
   if (isLoading) {
@@ -197,6 +202,7 @@ export const ContentSlider = memo(function ContentSlider({
                 key={`${post.link}-${index}`}>
                 <PostCardItem
                   post={post}
+                  href={onPostClick ? undefined : buildPostContentUrl(post, providerValue)}
                   focusKey={`CARD_${sanitizedTitle}_${index}_${post.link.replace(/[^a-zA-Z0-9_-]/g, "_")}`}
                   onClick={handlePostClick}
                   onRemove={onRemove}

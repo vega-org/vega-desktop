@@ -3,6 +3,7 @@ import {pumpMseStream} from "./mseBufferPump";
 import {modernMseMime} from "./mseCodec";
 import {hasHlsHint} from "./hlsSource";
 import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "../../platform/host";
 import Hls from "hls.js";
 import type {
   PlayerEngine,
@@ -13,6 +14,8 @@ import type {
 } from "./PlayerEngine";
 import { JassubManager } from "./jassubManager";
 import { isLowEndDevice } from "./deviceProfile";
+import { decodeSubtitleBytes } from "./subtitleEncoding";
+import { settingsStorage } from "../storage/SettingsStorage";
 import {
   acquireTorrentConsumer,
   isTorrentUrl,
@@ -276,6 +279,7 @@ export class HtmlVideoEngine implements PlayerEngine {
   private audioDelay: number = 0;
   private audioDelayDebounceTimer: any = null;
   private subtitleDelay: number = 0;
+  private nativeCueBaseTimes = new WeakMap<TextTrackCue, { start: number; end: number }>();
   private isSeeking: boolean = false;
   private seekSafetyTimer: any = null;
   private unlistenSubtitles: (() => void) | null = null;
@@ -559,6 +563,39 @@ export class HtmlVideoEngine implements PlayerEngine {
       const baseOffset = this.usesRemuxClock ? this.timelineOffset : 0;
       const delayOffset = -(this.subtitleDelay / 1000);
       this.jassub.setTimeOffset(baseOffset + delayOffset);
+    }
+  }
+
+  /**
+   * Applies subtitleDelay (ms) to native <video>.textTracks cues (HLS VTT, DRM/Shaka, etc.),
+   * remembering each cue's original start/end so repeated adjustments never drift.
+   */
+  private applyNativeTextTrackDelay(): void {
+    const textTracks = (this.video as any)?.textTracks as TextTrackList | undefined;
+    if (!textTracks || textTracks.length === 0) return;
+    const delaySec = this.subtitleDelay / 1000;
+    for (let i = 0; i < textTracks.length; i++) {
+      const track = textTracks[i];
+      if (!track || track.mode === "disabled") continue;
+      const cues = track.cues;
+      if (!cues || cues.length === 0) continue;
+      for (let j = 0; j < cues.length; j++) {
+        const cue = cues[j];
+        if (!cue) continue;
+        let base = this.nativeCueBaseTimes.get(cue);
+        if (!base) {
+          base = { start: cue.startTime, end: cue.endTime };
+          this.nativeCueBaseTimes.set(cue, base);
+        }
+        const nextStart = Math.max(0, base.start + delaySec);
+        const nextEnd = Math.max(nextStart + 0.05, base.end + delaySec);
+        if (Math.abs(cue.startTime - nextStart) > 0.001) {
+          cue.startTime = nextStart;
+        }
+        if (Math.abs(cue.endTime - nextEnd) > 0.001) {
+          cue.endTime = nextEnd;
+        }
+      }
     }
   }
 
@@ -858,7 +895,13 @@ export class HtmlVideoEngine implements PlayerEngine {
 
     on("progress", () => {
       if (v.buffered.length > 0) {
-        const bufferedEnd = v.buffered.end(v.buffered.length - 1);
+        let bufferedEnd = v.buffered.end(v.buffered.length - 1);
+        for (let i = 0; i < v.buffered.length; i++) {
+          if (v.currentTime >= v.buffered.start(i) - 0.5 && v.currentTime <= v.buffered.end(i) + 0.5) {
+            bufferedEnd = v.buffered.end(i);
+            break;
+          }
+        }
         const cacheDur = Math.max(0, bufferedEnd - v.currentTime);
         this.updateState({ cacheDuration: cacheDur });
       }
@@ -1114,6 +1157,15 @@ export class HtmlVideoEngine implements PlayerEngine {
     }
   }
 
+  private setVideoSrc(url: string, allowCors: boolean): void {
+    if (allowCors) {
+      this.video.crossOrigin = "anonymous";
+    } else {
+      this.video.removeAttribute("crossorigin");
+    }
+    this.video.src = url;
+  }
+
   private async startMseStream(streamUrl: string, generation: number): Promise<void> {
     this.cleanupMse();
 
@@ -1130,7 +1182,7 @@ export class HtmlVideoEngine implements PlayerEngine {
     };
     this.mseSession = session;
 
-    this.video.src = objectUrl;
+    this.setVideoSrc(objectUrl, false);
     this.video.preload = "auto";
     this.applyPlaybackSpeed();
     this.video.load();
@@ -1211,7 +1263,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         await pumpMseStream({
           reader: response.body.getReader(), buffer: sourceBuffer,
           mediaSource, video: this.video, signal: abortController.signal,
-          limits: {aheadSeconds: lowEnd ? 15 : 30, behindSeconds: lowEnd ? 5 : 10,
+          limits: {aheadSeconds: lowEnd ? 15 : 60, behindSeconds: lowEnd ? 5 : 15,
             maxBytes: (lowEnd ? 32 : 64) * 1024 * 1024},
         });
       } catch (err: any) {
@@ -1241,6 +1293,13 @@ export class HtmlVideoEngine implements PlayerEngine {
     this.isCodecFallbackInProgress = false;
     this.probedHasVideo = false;
     this.hasProbedAudioTracks = false;
+    this.playbackMode = "direct";
+    this.usesRemuxClock = false;
+    this.timelineOffset = 0;
+    this.probedDuration = 0;
+    this.sourceReferencePTS = 0;
+    this.outputReferencePTS = 0;
+    this.timingGeneration = -1;
     this.mediaSummary = "not probed";
     if (this.playbackCheckTimer) clearTimeout(this.playbackCheckTimer);
     this.playbackCheckTimer = null;
@@ -1651,7 +1710,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         throw err;
       }
       this.cleanupMse();
-      this.video.src = source;
+      this.setVideoSrc(source, /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(source));
       this.applyPlaybackSpeed();
       this.video.load();
       this.applyPlaybackSpeed();
@@ -1664,8 +1723,10 @@ export class HtmlVideoEngine implements PlayerEngine {
   }
 
   private async startHlsStream(source: string, options?: PlayerEngineOptions): Promise<void> {
+    const startLoadId = this.loadRequestId;
     this.cleanupMse();
     const port = await this.getProxyPort();
+    if (this.loadRequestId !== startLoadId || this.isDestroyed) return;
     const hasHeaders = Object.keys(this.currentHeaders).length > 0;
 
     let hlsUrl = source;
@@ -1703,6 +1764,7 @@ export class HtmlVideoEngine implements PlayerEngine {
     });
     this.hlsInstance = hls;
 
+    this.video.removeAttribute("crossorigin");
     hls.loadSource(hlsUrl);
     hls.attachMedia(this.video);
     this.applyPlaybackSpeed();
@@ -1864,6 +1926,12 @@ export class HtmlVideoEngine implements PlayerEngine {
       mediaRecoveries = 0;
     });
 
+    hls.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => {
+      if (this.subtitleDelay !== 0) {
+        this.applyNativeTextTrackDelay();
+      }
+    });
+
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (this.hlsInstance !== hls) return;
       if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
@@ -1885,7 +1953,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         console.warn("[HtmlVideoEngine] HLS fatal error, trying direct HTML5 video:", data);
         hls.destroy();
         this.hlsInstance = null;
-        this.video.src = source;
+        this.setVideoSrc(source, /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(source));
         this.video.load();
         this.play().catch(() => { });
       }
@@ -2036,7 +2104,7 @@ export class HtmlVideoEngine implements PlayerEngine {
         this.cleanupMse();
         this.usesRemuxClock = false;
         this.captureFreezeFrame();
-        this.video.src = `http://127.0.0.1:${port}/file?path=${encodeURIComponent(this.currentSource)}`;
+        this.setVideoSrc(`http://127.0.0.1:${port}/file?path=${encodeURIComponent(this.currentSource)}`, true);
         if (startTime > 0) {
           this.video.currentTime = startTime;
         }
@@ -2048,7 +2116,31 @@ export class HtmlVideoEngine implements PlayerEngine {
         this.cleanupMse();
         this.usesRemuxClock = false;
         this.captureFreezeFrame();
-        this.video.src = this.currentSource;
+        if (isTauriRuntime() && settingsStorage.isAmbientVideoEnabled() && port && this.isRemoteSource()) {
+          const directParams = new URLSearchParams();
+          directParams.set("url", this.currentSource);
+          this.setVideoSrc(`http://127.0.0.1:${port}/source?${directParams.toString()}`, true);
+        } else {
+          const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/i.test(this.currentSource);
+          this.setVideoSrc(this.currentSource, isLoopback);
+        }
+        if (startTime > 0) {
+          this.video.currentTime = startTime;
+        }
+        this.applyPlaybackSpeed();
+        this.video.load();
+        this.applyPlaybackSpeed();
+        return;
+      } else {
+        // Route direct-play HTTP streams with custom headers through the byte-preserving
+        // /source proxy so native Range buffering & instant in-cache seeking work without FFmpeg.
+        this.cleanupMse();
+        this.usesRemuxClock = false;
+        this.captureFreezeFrame();
+        const directParams = new URLSearchParams();
+        directParams.set("url", this.currentSource);
+        directParams.set("headers", JSON.stringify(this.currentHeaders));
+        this.setVideoSrc(`http://127.0.0.1:${port}/source?${directParams.toString()}`, true);
         if (startTime > 0) {
           this.video.currentTime = startTime;
         }
@@ -2057,7 +2149,6 @@ export class HtmlVideoEngine implements PlayerEngine {
         this.applyPlaybackSpeed();
         return;
       }
-      // If direct mode has custom headers, route through remux proxy which injects headers!
     }
 
     this.usesRemuxClock = true;
@@ -2130,7 +2221,7 @@ export class HtmlVideoEngine implements PlayerEngine {
       this.applyPlaybackSpeed();
     } else {
       this.cleanupMse();
-      this.video.src = streamUrl;
+      this.setVideoSrc(streamUrl, true);
       this.video.preload = "auto";
       this.applyPlaybackSpeed();
       this.video.load();
@@ -2204,6 +2295,34 @@ export class HtmlVideoEngine implements PlayerEngine {
       this.applyPlaybackSpeed();
       this.updateState({ currentTime: clamped });
       return;
+    }
+
+    // Preserve pre-buffered MSE / remux cache when seeking within an already-buffered range!
+    if (
+      this.usesRemuxClock &&
+      this.timingGeneration === this.streamGeneration &&
+      Number.isFinite(this.timelineOffset) &&
+      !this.isPreparingRemuxPreroll
+    ) {
+      const mediaTarget = clamped - this.timelineOffset;
+      const buffered = this.video.buffered;
+      if (mediaTarget >= 0 && buffered && buffered.length > 0) {
+        for (let i = 0; i < buffered.length; i++) {
+          const rangeStart = buffered.start(i);
+          const rangeEnd = buffered.end(i);
+          if (mediaTarget >= rangeStart - 0.1 && mediaTarget <= rangeEnd - 0.35) {
+            const safeMediaTarget = Math.max(rangeStart, mediaTarget);
+            this.video.currentTime = safeMediaTarget;
+            this.applyPlaybackSpeed();
+            this.updateState({ currentTime: clamped });
+            if (this.jassub) {
+              this.updateJassubTimeOffset();
+              this.jassub.renderFrame(safeMediaTarget);
+            }
+            return;
+          }
+        }
+      }
     }
 
     // Resume-position restoration can seek before the first play() completes.
@@ -2353,6 +2472,9 @@ export class HtmlVideoEngine implements PlayerEngine {
               (this.video as any).textTracks[i].mode =
                 i === id ? "showing" : "disabled";
             }
+            if (this.subtitleDelay !== 0) {
+              this.applyNativeTextTrackDelay();
+            }
           }
           return;
         }
@@ -2394,13 +2516,19 @@ export class HtmlVideoEngine implements PlayerEngine {
                     } catch {}
                   }
 
+                  const subEncoding = settingsStorage.getSubtitleEncoding();
                   try {
                     const { fetch: tauriFetch } = await import("@tauri-apps/plugin-http");
                     const response = await tauriFetch(fetchUrl, {
                       headers: subHeaders,
                     });
                     if (response.ok) {
-                      text = await response.text();
+                      const raw = await response.arrayBuffer();
+                      text = decodeSubtitleBytes(
+                        raw,
+                        subEncoding,
+                        response.headers.get("content-type"),
+                      );
                     }
                   } catch (e) {
                     console.warn("[HtmlVideoEngine] tauriFetch failed for subtitle:", e);
@@ -2417,17 +2545,29 @@ export class HtmlVideoEngine implements PlayerEngine {
                         headers: subHeaders,
                       });
                       if (response.ok) {
-                        text = await response.text();
+                        const raw = await response.arrayBuffer();
+                        text = decodeSubtitleBytes(
+                          raw,
+                          subEncoding,
+                          response.headers.get("content-type"),
+                        );
                       }
                     } catch {}
                   }
                 } else {
+                  const subEncoding = settingsStorage.getSubtitleEncoding();
                   try {
-                    const { readTextFile } = await import("@tauri-apps/plugin-fs");
-                    text = await readTextFile(fetchUrl);
+                    const { readFile } = await import("@tauri-apps/plugin-fs");
+                    const raw = await readFile(fetchUrl);
+                    text = decodeSubtitleBytes(raw, subEncoding);
                   } catch {
                     const response = await fetch(rawSubUrl);
-                    text = await response.text();
+                    const raw = await response.arrayBuffer();
+                    text = decodeSubtitleBytes(
+                      raw,
+                      subEncoding,
+                      response.headers.get("content-type"),
+                    );
                   }
                 }
 
@@ -2596,22 +2736,27 @@ export class HtmlVideoEngine implements PlayerEngine {
       if (fetchUrl.startsWith("file://")) {
         fetchUrl = fetchUrl.replace(/^file:\/\//, "");
       }
+      const subEncoding = settingsStorage.getSubtitleEncoding();
       if (fetchUrl.startsWith("http://") || fetchUrl.startsWith("https://")) {
         try {
           const { fetch: tauriFetch } = await import("@tauri-apps/plugin-http");
           const response = await tauriFetch(fetchUrl);
-          text = await response.text();
+          const raw = await response.arrayBuffer();
+          text = decodeSubtitleBytes(raw, subEncoding, response.headers.get("content-type"));
         } catch {
           const response = await fetch(fetchUrl);
-          text = await response.text();
+          const raw = await response.arrayBuffer();
+          text = decodeSubtitleBytes(raw, subEncoding, response.headers.get("content-type"));
         }
       } else {
         try {
-          const { readTextFile } = await import("@tauri-apps/plugin-fs");
-          text = await readTextFile(fetchUrl);
+          const { readFile } = await import("@tauri-apps/plugin-fs");
+          const raw = await readFile(fetchUrl);
+          text = decodeSubtitleBytes(raw, subEncoding);
         } catch {
           const response = await fetch(path);
-          text = await response.text();
+          const raw = await response.arrayBuffer();
+          text = decodeSubtitleBytes(raw, subEncoding, response.headers.get("content-type"));
         }
       }
 
@@ -2658,8 +2803,6 @@ export class HtmlVideoEngine implements PlayerEngine {
     subs: { url?: string; uri?: string; language?: string; title?: string }[],
   ): void {
     if (!subs || subs.length === 0) return;
-    this.externalSubtitles = subs;
-
     const seen = new Set<string>();
     const unique = subs.filter((s) => {
       const u = s.url || s.uri;
@@ -2667,6 +2810,7 @@ export class HtmlVideoEngine implements PlayerEngine {
       seen.add(u);
       return true;
     });
+    this.externalSubtitles = unique;
 
     const extTracks: TrackInfo[] = unique.map((sub, idx) => ({
       id: 10000 + idx,
@@ -2693,6 +2837,7 @@ export class HtmlVideoEngine implements PlayerEngine {
   }
 
   public setAudioDelay(delayMs: number): void {
+    if (this.isDestroyed || this.hlsInstance || this.drmPlayer) return;
     if (this.audioDelay === delayMs) return;
     this.audioDelay = delayMs;
     this.updateState({ audioDelay: delayMs });
@@ -2707,11 +2852,18 @@ export class HtmlVideoEngine implements PlayerEngine {
 
     this.audioDelayDebounceTimer = setTimeout(async () => {
       this.audioDelayDebounceTimer = null;
+      if (this.isDestroyed || this.hlsInstance || this.drmPlayer) return;
       const currentPos = this.state.currentTime;
       const wasPlaying = !this.video.paused || !this.state.isPaused;
-      await this.startStream(currentPos, wasPlaying);
-      if (wasPlaying) {
-        await this.video.play().catch(() => { });
+      try {
+        await this.startStream(currentPos, wasPlaying);
+        if (wasPlaying && !this.isDestroyed) {
+          await this.video.play().catch(() => { });
+        }
+      } catch (err: any) {
+        if (!String(err?.message || err).toLowerCase().includes("superseded")) {
+          console.warn("[HtmlVideoEngine] Audio delay restart failed:", err);
+        }
       }
     }, 250);
   }
@@ -2721,6 +2873,7 @@ export class HtmlVideoEngine implements PlayerEngine {
     this.subtitleDelay = delayMs;
     this.updateState({ subtitleDelay: delayMs });
     this.updateJassubTimeOffset();
+    this.applyNativeTextTrackDelay();
   }
 
   public async updateSubtitleSettings(): Promise<void> {

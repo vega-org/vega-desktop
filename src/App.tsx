@@ -99,7 +99,7 @@ export default function App() {
       if (event.defaultPrevented || event.repeat) return;
       if (event.key !== "F11" && event.key !== "Escape") return;
       const toggle = event.key === "F11";
-      event.preventDefault();
+      if (toggle) event.preventDefault();
       void (async () => {
         const win = getCurrentWindow();
         const fullscreen = await win.isFullscreen();
@@ -226,7 +226,12 @@ export default function App() {
   useEffect(() => {
     // Start auto provider updates on boot
     updateProvidersService.startAutomaticUpdateCheck();
+    return () => {
+      updateProvidersService.stopAutomaticUpdateCheck();
+    };
+  }, []);
 
+  useEffect(() => {
     applyThemeTokens(primary);
   }, [primary]);
 
@@ -271,8 +276,8 @@ export default function App() {
                 element={isTauriRuntime() ? <DownloadsSeriesPage /> : <Navigate to="/watchlist" replace />}
               />
               <Route path="extensions" element={<ExtensionsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
+              <Route path="/settings/:subspace?" element={<SettingsPage />} />
+              <Route path="settings/:subspace?" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

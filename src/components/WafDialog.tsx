@@ -3,7 +3,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { invoke } from '@tauri-apps/api/core';
 import { useWafStore, WafRequest } from '../lib/zustand/wafStore';
 import { OpenWebViewResult } from '../lib/providers/types';
-import { storeJarCookies } from '../lib/providers/providerCookieJar';
+import { storeJarCookies, storeVerificationUserAgent } from '../lib/providers/providerCookieJar';
 import './WafDialog.css';
 
 interface CookieInfo {
@@ -174,12 +174,20 @@ export const WafDialog: React.FC = () => {
 
         const cookies = buildCookieString(cookieMap);
 
+        const resolvedUserAgent =
+          (typeof realUserAgent === 'string' && realUserAgent) ||
+          req.headers?.['User-Agent'] ||
+          '';
+        if (!dismissed && resolvedUserAgent) {
+          storeVerificationUserAgent(req.author, req.url, resolvedUserAgent);
+        }
+
         const result: OpenWebViewResult = {
           data: typeof pageData === 'string' ? pageData : '',
           cookies,
           cookieMap,
           url: req.url,
-          userAgent: (typeof realUserAgent === 'string' && realUserAgent) || req.headers?.['User-Agent'] || '',
+          userAgent: resolvedUserAgent,
           expires: expiresAt || undefined,
         };
         if (dismissed) req.reject(new Error('WAF_DIALOG_CANCELLED'));

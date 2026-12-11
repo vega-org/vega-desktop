@@ -24,6 +24,7 @@ import useLocalContentStore from '../lib/zustand/localContentStore';
 import {localContentId, localContentInfo, localContentLink} from '../lib/localContent/library';
 import {getLocalContinueWatching} from '../lib/localContent/playback';
 import {cacheStorage} from '../lib/storage';
+import {buildPostContentUrl} from '../lib/searchCache';
 
 export const HomePage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -229,21 +230,17 @@ export const HomePage: React.FC = () => {
               searchResults.length / 2;
             return (
               <div className={`search-grid pb-xl ${isLandscapeGrid ? "search-grid-landscape" : ""}`}>
-                {searchResults.map((post, index) => (
-                  <PostCardItem
-                    key={`${post.link}-${index}`}
-                    post={post}
-                    onClick={() => {
-                      const params = new URLSearchParams();
-                      if (provider?.value)
-                        params.append("provider", provider.value);
-                      if (post.image) params.append("poster", post.image);
-                      navigate(
-                        `/content/${encodeURIComponent(post.link)}?${params.toString()}`,
-                      );
-                    }}
-                  />
-                ))}
+                {searchResults.map((post, index) => {
+                  const contentUrl = buildPostContentUrl(post, provider?.value);
+                  return (
+                    <PostCardItem
+                      key={`${post.link}-${index}`}
+                      post={post}
+                      href={contentUrl}
+                      onClick={() => navigate(contentUrl)}
+                    />
+                  );
+                })}
               </div>
             );
           })()}

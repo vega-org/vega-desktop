@@ -105,6 +105,8 @@ interface PlayerControlsProps {
   onZoomOut?: () => void;
   onResetZoom?: () => void;
   onSetZoom?: (zoom: number) => void;
+  ambientEnabled?: boolean;
+  onToggleAmbient?: () => void;
   onPlayNative?: () => void;
   onOpenVlc?: () => void;
   onCopyLink?: () => void;
@@ -206,6 +208,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onZoomOut,
   onResetZoom,
   onSetZoom,
+  ambientEnabled,
+  onToggleAmbient,
   onPlayNative,
   onOpenVlc,
   onCopyLink,
@@ -1135,6 +1139,8 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                     onZoomOut={onZoomOut}
                     onResetZoom={onResetZoom}
                     onSetZoom={onSetZoom}
+                    ambientEnabled={ambientEnabled}
+                    onToggleAmbient={onToggleAmbient}
                     onToggleShortcuts={onToggleShortcuts}
                     onOpenVlc={onOpenVlc}
                     onCopyLink={onCopyLink}

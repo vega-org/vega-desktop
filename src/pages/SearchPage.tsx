@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { LuSearch as Search, LuX as X, LuTv as Tv, LuFilm as Film } from "react-icons/lu";
+import {
+  LuSearch as Search,
+  LuX as X,
+  LuTv as Tv,
+  LuFilm as Film,
+  LuRefreshCw as RefreshCw,
+} from "react-icons/lu";
 import { useGlobalSearch } from "../lib/hooks/useGlobalSearch";
 import { ContentSlider } from "../components/home/ContentSlider";
 import { FocusableButton } from "../components/layout/FocusableButton";
@@ -8,6 +14,13 @@ import { Spinner } from "../components/ui/spinner";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { resume, setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
 import { fetchIMDbSuggestions, type IMDbSuggestion } from "../lib/services/imdbSuggestions";
+import {
+  clearRowScrollLeft,
+  clearSearchViewState,
+  getSearchViewState,
+  normalizeSearchQuery,
+  saveSearchViewState,
+} from "../lib/searchCache";
 import { settingsStorage } from "../lib/storage";
 import "./SearchPage.css";
 
@@ -60,15 +73,18 @@ const FocusableSuggestionItem: React.FC<{
 export const SearchPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const query = searchParams.get("q") || "";
+  const normalizedQuery = normalizeSearchQuery(query);
   const navigate = useNavigate();
   const [localQuery, setLocalQuery] = useState(query);
   const [isTyping, setIsTyping] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [suggestions, setSuggestions] = useState<IMDbSuggestion[]>([]);
 
+  const pageRef = useRef<HTMLDivElement>(null);
   const nativeInputRef = useRef<HTMLInputElement>(null);
   const navigatingToSuggestionsRef = useRef(false);
   const suppressSuggestionsRef = useRef(true);
+  const restoredQueryRef = useRef<string | null>(null);
   const tvMode = settingsStorage.isTvModeEnabled();
   const {
     ref: searchFocusRef,
@@ -88,13 +104,64 @@ export const SearchPage: React.FC = () => {
       trackChildren: true,
     });
 
-  const { searchData, emptyResults, loading, isAllLoaded } =
-    useGlobalSearch(query);
+  const {
+    searchData,
+    emptyResults,
+    loading,
+    isAllLoaded,
+    failedCount,
+    refresh,
+    retryFailed,
+  } = useGlobalSearch(query);
 
   useEffect(() => {
     suppressSuggestionsRef.current = true;
     setLocalQuery(query);
   }, [query]);
+
+  // Restore saved vertical scroll after returning from a poster; Layout resets
+  // scrollTop in useLayoutEffect, so run here after cached rows commit.
+  useEffect(() => {
+    if (!normalizedQuery) {
+      restoredQueryRef.current = null;
+      return;
+    }
+    if (restoredQueryRef.current === normalizedQuery) return;
+
+    const scroller =
+      pageRef.current?.closest<HTMLElement>(".layout-content") ||
+      document.querySelector<HTMLElement>(".layout-content");
+    const saved = getSearchViewState(normalizedQuery);
+    if (!saved || saved.scrollTop <= 0) {
+      restoredQueryRef.current = normalizedQuery;
+      return;
+    }
+
+    if (searchData.length > 0 || isAllLoaded) {
+      scroller?.scrollTo({ top: saved.scrollTop, behavior: "instant" });
+      const raf = window.requestAnimationFrame(() => {
+        scroller?.scrollTo({ top: saved.scrollTop, behavior: "instant" });
+        restoredQueryRef.current = normalizedQuery;
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [normalizedQuery, searchData.length, isAllLoaded]);
+
+  useEffect(() => {
+    if (!normalizedQuery) return;
+    const scroller =
+      pageRef.current?.closest<HTMLElement>(".layout-content") ||
+      document.querySelector<HTMLElement>(".layout-content");
+    if (!scroller) return;
+
+    const onScroll = () => {
+      if (restoredQueryRef.current === normalizedQuery) {
+        saveSearchViewState(normalizedQuery, { scrollTop: scroller.scrollTop });
+      }
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [normalizedQuery]);
 
   // Debounced IMDb search suggestions
   useEffect(() => {
@@ -119,10 +186,16 @@ export const SearchPage: React.FC = () => {
   const submitSearch = () => {
     suppressSuggestionsRef.current = true;
     setSuggestions([]);
-    if (localQuery.trim()) {
-      nativeInputRef.current?.blur();
-      navigate(`/search?q=${encodeURIComponent(localQuery.trim())}`);
+    const trimmed = localQuery.trim();
+    if (!trimmed) return;
+    nativeInputRef.current?.blur();
+    if (trimmed === normalizedQuery) {
+      refresh();
+      return;
     }
+    clearSearchViewState(trimmed);
+    clearRowScrollLeft(`search:${trimmed}:`);
+    navigate(`/search?q=${encodeURIComponent(trimmed)}`);
   };
 
   const handleSearch = (event: React.FormEvent) => {
@@ -134,6 +207,10 @@ export const SearchPage: React.FC = () => {
     suppressSuggestionsRef.current = false;
     setLocalQuery("");
     setSuggestions([]);
+    if (normalizedQuery) {
+      clearSearchViewState(normalizedQuery);
+      clearRowScrollLeft(`search:${normalizedQuery}:`);
+    }
     navigate("/search");
     nativeInputRef.current?.focus();
   };
@@ -170,7 +247,7 @@ export const SearchPage: React.FC = () => {
     suggestions.length > 0;
 
   return (
-    <div className="search-page">
+    <div className="search-page" ref={pageRef}>
       <div className="search-page-header-container">
         <div className="search-page-form-wrapper">
           <form className="search-page-form" onSubmit={handleSearch}>
@@ -227,7 +304,7 @@ export const SearchPage: React.FC = () => {
                     nativeInputRef.current?.blur();
                   }
                 }}
-                autoFocus={!tvMode}
+                autoFocus={!tvMode && !query}
               />
               {localQuery && (
                 <button
@@ -288,15 +365,38 @@ export const SearchPage: React.FC = () => {
         <div className="search-results-meta">
           <p>
             {isAllLoaded ? "Searched for" : "Searching for"}{" "}
-            <span className="text-primary">"{query}"</span>
+            <span className="text-primary">"{normalizedQuery || query}"</span>
           </p>
+          <div className="search-results-actions">
+            {isAllLoaded && failedCount > 0 && (
+              <FocusableButton
+                className="search-action-btn"
+                onClick={retryFailed}
+              >
+                <span>Retry failed ({failedCount})</span>
+              </FocusableButton>
+            )}
+            <FocusableButton
+              className="search-action-btn"
+              onClick={refresh}
+              disabled={isCurrentlyLoading}
+              aria-label="Refresh search results"
+            >
+              <RefreshCw
+                size={14}
+                className={isCurrentlyLoading ? "search-spin" : ""}
+                aria-hidden="true"
+              />
+              <span>Refresh</span>
+            </FocusableButton>
+          </div>
         </div>
       )}
 
       {query &&
         !isCurrentlyLoading &&
         !hasAnyResults &&
-        emptyResults.length > 0 && (
+        (emptyResults.length > 0 || failedCount > 0) && (
           <section className="empty-view search-no-results">
             <h2 className="empty-view-title">No results found</h2>
             <p className="empty-view-text">Try a different title or spelling.</p>
@@ -311,6 +411,7 @@ export const SearchPage: React.FC = () => {
               title={data.title}
               posts={data.Posts}
               providerValue={data.providerValue}
+              scrollKey={`search:${normalizedQuery}:${data.providerValue}`}
               isLoading={
                 loading.find((l) => l.value === data.providerValue)?.isLoading
               }

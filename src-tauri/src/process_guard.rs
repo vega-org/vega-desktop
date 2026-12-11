@@ -27,14 +27,15 @@ pub fn init_process_guard() {
             use windows::Win32::System::JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
                 JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             };
             use windows::Win32::System::Threading::GetCurrentProcess;
 
             match CreateJobObjectW(None, None) {
                 Ok(job_handle) => {
                     let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                    info.BasicLimitInformation.LimitFlags =
+                        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
 
                     let set_res = SetInformationJobObject(
                         job_handle,

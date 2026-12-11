@@ -13,6 +13,7 @@ mod media_probe;
 mod parallel_download;
 pub mod proxy_manager;
 mod stream_server;
+mod subtitle_encoding;
 mod sync_manifest;
 mod torrent;
 pub mod process_guard;
@@ -407,8 +408,37 @@ async fn generate_video_thumbnail(
                 ffmpeg_resolver::prepend_to_path_env(&mut start_cmd, parent);
             }
             start_cmd.arg("-v").arg("error").arg("-nostdin");
+            let is_network =
+                clean_source.starts_with("http://") || clean_source.starts_with("https://");
+            if is_network {
+                start_cmd
+                    .arg("-rw_timeout")
+                    .arg("8000000")
+                    .arg("-reconnect")
+                    .arg("1")
+                    .arg("-reconnect_streamed")
+                    .arg("1")
+                    .arg("-reconnect_delay_max")
+                    .arg("2");
+                if let Some(ref h) = headers {
+                    let mut lines = Vec::new();
+                    for (k, v) in h {
+                        if !k.is_empty()
+                            && k.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                        {
+                            let sanitized = v.replace('\r', "").replace('\n', "");
+                            lines.push(format!("{}: {}", k, sanitized));
+                        }
+                    }
+                    if !lines.is_empty() {
+                        lines.push(String::new());
+                        start_cmd.arg("-headers").arg(lines.join("\r\n"));
+                    }
+                }
+            }
             start_cmd.arg("-ss").arg("1.000");
-            start_cmd.arg("-i").arg(&clean_source);
+            start_cmd.arg("-i").arg(stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
             start_cmd.arg("-frames:v").arg("1");
             start_cmd.arg("-an").arg("-sn");
             start_cmd.arg("-vf").arg("scale=320:-2");
@@ -417,7 +447,25 @@ async fn generate_video_thumbnail(
             start_cmd.arg("-update").arg("1");
             start_cmd.arg("-y").arg(&temp_file);
             if let Ok(mut c) = start_cmd.spawn() {
-                let _ = c.wait();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+                let mut finished = false;
+                while std::time::Instant::now() < deadline {
+                    match c.try_wait() {
+                        Ok(Some(_)) => {
+                            finished = true;
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                        Err(_) => {
+                            let _ = c.kill();
+                            break;
+                        }
+                    }
+                }
+                if !finished {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
             }
         }
 
@@ -463,15 +511,36 @@ fn open_external_player(
     headers: Option<HashMap<String, String>>,
 ) -> Result<(), String> {
     let default_path = if cfg!(target_os = "windows") {
-        r"C:\Program Files\VideoLAN\VLC\vlc.exe"
+        let primary = r"C:\Program Files\VideoLAN\VLC\vlc.exe";
+        let fallback_x86 = r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe";
+        if std::path::Path::new(primary).is_file() {
+            primary
+        } else if std::path::Path::new(fallback_x86).is_file() {
+            fallback_x86
+        } else {
+            primary
+        }
     } else if cfg!(target_os = "macos") {
         "/Applications/VLC.app/Contents/MacOS/VLC"
     } else {
         "/usr/bin/vlc"
     };
-    let path = player_path
-        .filter(|value| !value.trim().is_empty())
+    let mut path = player_path
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
         .unwrap_or_else(|| default_path.to_string());
+
+    #[cfg(target_os = "macos")]
+    {
+        let p = std::path::Path::new(&path);
+        if p.is_dir() && path.ends_with(".app") {
+            let bundle_bin = p.join("Contents").join("MacOS").join("VLC");
+            if bundle_bin.is_file() {
+                path = bundle_bin.to_string_lossy().into_owned();
+            }
+        }
+    }
+
     if !std::path::Path::new(&path).is_file() {
         return Err(format!(
             "VLC was not found at '{}'. Change its path in Settings.",
@@ -480,6 +549,13 @@ fn open_external_player(
     }
 
     let mut command = std::process::Command::new(&path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Break away from Vega's Job Object so closing Vega does not kill VLC.
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+        command.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
+    }
     command.arg("--fullscreen");
     if let Some(headers) = headers {
         for (name, value) in headers {
@@ -494,7 +570,11 @@ fn open_external_player(
             }
         }
     }
-    let local_path = std::path::Path::new(&url);
+    // End of options so stream URLs or filenames cannot inject VLC CLI flags.
+    command.arg("--");
+
+    let trimmed_url = url.trim();
+    let local_path = std::path::Path::new(trimmed_url);
     if local_path.is_absolute() {
         if !local_path.is_file() {
             return Err(format!(
@@ -504,9 +584,30 @@ fn open_external_player(
         }
         let canonical_path = std::fs::canonicalize(local_path)
             .map_err(|error| format!("Failed to resolve local media path: {error}"))?;
-        command.arg(canonical_path);
+        // On Windows, canonicalize() produces \\?\C:\... verbatim paths that VLC fails to open.
+        #[cfg(target_os = "windows")]
+        let resolved_arg = {
+            let s = canonical_path.to_string_lossy();
+            if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}")
+            } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                stripped.to_string()
+            } else {
+                s.into_owned()
+            }
+        };
+        #[cfg(not(target_os = "windows"))]
+        let resolved_arg = canonical_path;
+        command.arg(resolved_arg);
     } else {
-        command.arg(url);
+        let lower = trimmed_url.to_ascii_lowercase();
+        if !(lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("file://"))
+        {
+            return Err("Unsupported stream URL scheme for VLC".to_string());
+        }
+        command.arg(trimmed_url);
     }
 
     command
@@ -684,6 +785,15 @@ pub fn run() {
         std::env::set_var("WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS", "1");
     }
 
+    // Configure librqbit CORS allowlist before spawning any background threads.
+    // Restrict to Tauri app origins and local dev servers rather than allowing every website.
+    if std::env::var_os("CORS_ALLOW_REGEXP").is_none() {
+        std::env::set_var(
+            "CORS_ALLOW_REGEXP",
+            r"^(http|https|tauri)://(tauri\.localhost|localhost(:[0-9]+)?|127\.0\.0\.1(:[0-9]+)?)$",
+        );
+    }
+
     #[cfg(target_os = "windows")]
     configure_bundled_dll_search_path();
 
@@ -733,11 +843,13 @@ pub fn run() {
             local_files: local_files.clone(),
         })
         .manage(download_manager::DownloadState::new())
-        .on_window_event(|_window, event| {
+        .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                stream_server::kill_all_active_sessions();
-                media_probe::cancel_all_active_extractions();
-                tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                if window.label() == "main" {
+                    stream_server::kill_all_active_sessions();
+                    media_probe::cancel_all_active_extractions();
+                    tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                }
             }
         })
         .setup(|app| {

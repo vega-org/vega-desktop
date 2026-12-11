@@ -7,6 +7,7 @@ import {
   LuKeyboard as Keyboard,
   LuExternalLink as ExternalLink,
   LuCopy as Copy,
+  LuSun as Sun,
 } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
 import { settingsStorage } from "../../lib/storage";
@@ -17,6 +18,8 @@ interface MoreOptionsMenuProps {
   onZoomOut?: () => void;
   onResetZoom?: () => void;
   onSetZoom?: (zoom: number) => void;
+  ambientEnabled?: boolean;
+  onToggleAmbient?: () => void;
   onToggleShortcuts?: () => void;
   onOpenVlc?: () => void;
   onCopyLink?: () => void;
@@ -29,6 +32,8 @@ export const MoreOptionsMenu: React.FC<MoreOptionsMenuProps> = ({
   onZoomOut,
   onResetZoom,
   onSetZoom,
+  ambientEnabled,
+  onToggleAmbient,
   onToggleShortcuts,
   onOpenVlc,
   onCopyLink,
@@ -169,6 +174,23 @@ export const MoreOptionsMenu: React.FC<MoreOptionsMenuProps> = ({
             </FocusableButton>
           </div>
         </div>
+
+        {onToggleAmbient && (
+          <FocusableButton
+            focusable={true}
+            focusKey="MORE_AMBIENT"
+            className={`inline-menu-item ${ambientEnabled ? "selected" : ""}`}
+            onClick={() => {
+              onToggleAmbient();
+            }}
+          >
+            <Sun size={18} />
+            <span>Ambient lighting</span>
+            <span className="inline-menu-item-status">
+              {ambientEnabled ? "On" : "Off"}
+            </span>
+          </FocusableButton>
+        )}
 
         {onToggleShortcuts && (
           <FocusableButton

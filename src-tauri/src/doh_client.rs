@@ -69,15 +69,23 @@ pub fn build_hickory_resolver(provider: &str, custom_url: Option<String>) -> Tok
     opts.attempts = 2;
     opts.cache_size = 256;
 
+    let adguard_config = || {
+        let mut config = ResolverConfig::new();
+        for addr_str in ["94.140.14.14:443", "94.140.15.15:443"] {
+            if let Ok(addr) = SocketAddr::from_str(addr_str) {
+                let mut ns = NameServerConfig::new(addr, Protocol::Https);
+                ns.tls_dns_name = Some("dns.adguard-dns.com".to_string());
+                config.add_name_server(ns);
+            }
+        }
+        config
+    };
+
     let config = if let Some(url) = custom_url.filter(|u| !u.is_empty()) {
         if url.to_lowercase().contains("google") {
             ResolverConfig::google_https()
         } else if url.to_lowercase().contains("adguard") {
-            let mut config = ResolverConfig::new();
-            if let Ok(addr) = SocketAddr::from_str("94.140.14.14:443") {
-                config.add_name_server(NameServerConfig::new(addr, Protocol::Https));
-            }
-            config
+            adguard_config()
         } else if url.to_lowercase().contains("quad9") {
             ResolverConfig::quad9_https()
         } else {
@@ -86,13 +94,7 @@ pub fn build_hickory_resolver(provider: &str, custom_url: Option<String>) -> Tok
     } else {
         match provider.to_lowercase().as_str() {
             "google" => ResolverConfig::google_https(),
-            "adguard" => {
-                let mut config = ResolverConfig::new();
-                if let Ok(addr) = SocketAddr::from_str("94.140.14.14:443") {
-                    config.add_name_server(NameServerConfig::new(addr, Protocol::Https));
-                }
-                config
-            }
+            "adguard" => adguard_config(),
             "quad9" => ResolverConfig::quad9_https(),
             _ => ResolverConfig::cloudflare_https(),
         }

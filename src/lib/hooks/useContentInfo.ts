@@ -57,9 +57,8 @@ export const useContentInfo = (link: string, providerValue: string, enabled = tr
   useEffect(() => {
     if (query.data) {
       cacheStorage.setString(cacheKey, JSON.stringify(query.data));
-      cacheStorage.setString(link, JSON.stringify(query.data));
     }
-  }, [cacheKey, link, query.data]);
+  }, [cacheKey, query.data]);
 
   return query;
 };

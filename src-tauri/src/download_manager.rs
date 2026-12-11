@@ -221,6 +221,24 @@ pub async fn start_download(
         active.insert(id.clone(), cancel_tx);
     }
 
+    struct ActiveDownloadGuard {
+        active: Arc<tokio::sync::Mutex<HashMap<String, mpsc::Sender<()>>>>,
+        id: String,
+    }
+    impl Drop for ActiveDownloadGuard {
+        fn drop(&mut self) {
+            let active = self.active.clone();
+            let id = self.id.clone();
+            tokio::spawn(async move {
+                active.lock().await.remove(&id);
+            });
+        }
+    }
+    let _active_guard = ActiveDownloadGuard {
+        active: state.active_downloads.clone(),
+        id: id.clone(),
+    };
+
     let on_progress = |downloaded, total, speed, details| {
         let _ = app.emit(
             "download-progress",
@@ -305,10 +323,12 @@ pub async fn cancel_download(
 
     if let (Some(parent), Some(file_stem)) = (path.parent(), path.file_stem()) {
         if let Some(stem_str) = file_stem.to_str() {
+            let dot_prefix = format!("{stem_str}.");
+            let dash_prefix = format!("{stem_str} - ");
             if let Ok(entries) = std::fs::read_dir(parent) {
                 for entry in entries.flatten() {
                     if let Some(name) = entry.file_name().to_str() {
-                        if name.starts_with(stem_str)
+                        if (name.starts_with(&dot_prefix) || name.starts_with(&dash_prefix))
                             && (name.ends_with(".vtt") || name.ends_with(".srt"))
                         {
                             let _ = std::fs::remove_file(entry.path());
@@ -470,17 +490,20 @@ pub async fn download_m3u8(
 ) -> Result<(), String> {
     use url::Url;
     let mut current_url = url.clone();
-    let mut playlist_text = client
+    let resp = client
         .get(&current_url)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
         .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Failed to fetch playlist (HTTP {})", resp.status()));
+    }
+    let mut playlist_text = resp.text().await.map_err(|e| e.to_string())?;
 
-    let mut parsed = m3u8_rs::parse_playlist_res(playlist_text.as_bytes())
-        .map_err(|_| "Failed to parse m3u8")?;
+    let mut parsed = m3u8_rs::parse_playlist_res(
+        playlist_text.trim_start_matches('\u{feff}').as_bytes(),
+    )
+    .map_err(|_| "Failed to parse m3u8")?;
 
     if let m3u8_rs::Playlist::MasterPlaylist(master) = parsed {
         let variant = master
@@ -492,16 +515,22 @@ pub async fn download_m3u8(
         let base_url = Url::parse(&current_url).map_err(|e| e.to_string())?;
         let next_url = base_url.join(&variant.uri).map_err(|e| e.to_string())?;
         current_url = next_url.to_string();
-        playlist_text = client
+        let variant_resp = client
             .get(&current_url)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .text()
-            .await
             .map_err(|e| e.to_string())?;
-        parsed = m3u8_rs::parse_playlist_res(playlist_text.as_bytes())
-            .map_err(|_| "Failed to parse media playlist")?;
+        if !variant_resp.status().is_success() {
+            return Err(format!(
+                "Failed to fetch media playlist (HTTP {})",
+                variant_resp.status()
+            ));
+        }
+        playlist_text = variant_resp.text().await.map_err(|e| e.to_string())?;
+        parsed = m3u8_rs::parse_playlist_res(
+            playlist_text.trim_start_matches('\u{feff}').as_bytes(),
+        )
+        .map_err(|_| "Failed to parse media playlist")?;
     }
 
     let media_playlist = match parsed {
@@ -524,6 +553,24 @@ pub async fn download_m3u8(
         let mut active = state.active_downloads.lock().await;
         active.insert(id.clone(), cancel_tx);
     }
+
+    struct ActiveDownloadGuard {
+        active: Arc<tokio::sync::Mutex<HashMap<String, mpsc::Sender<()>>>>,
+        id: String,
+    }
+    impl Drop for ActiveDownloadGuard {
+        fn drop(&mut self) {
+            let active = self.active.clone();
+            let id = self.id.clone();
+            tokio::spawn(async move {
+                active.lock().await.remove(&id);
+            });
+        }
+    }
+    let _active_guard = ActiveDownloadGuard {
+        active: state.active_downloads.clone(),
+        id: id.clone(),
+    };
 
     let base_url = Url::parse(&current_url).map_err(|e| e.to_string())?;
     let total_segments = media_playlist.segments.len() as u64;
@@ -568,14 +615,15 @@ pub async fn download_m3u8(
     for (_, key) in &jobs {
         if let Some((key_url, _)) = key {
             if !keys.contains_key(key_url) {
-                let key_bytes = client
+                let key_resp = client
                     .get(key_url.clone())
                     .send()
                     .await
-                    .map_err(|e| e.to_string())?
-                    .bytes()
-                    .await
                     .map_err(|e| e.to_string())?;
+                if !key_resp.status().is_success() {
+                    return Err(format!("Failed to fetch AES key (HTTP {})", key_resp.status()));
+                }
+                let key_bytes = key_resp.bytes().await.map_err(|e| e.to_string())?;
                 keys.insert(key_url.clone(), key_bytes.to_vec());
             }
         }
@@ -587,14 +635,18 @@ pub async fn download_m3u8(
     // EXT-X-MAP (fMP4 init segment) goes before the first segment.
     if let Some(map) = media_playlist.segments.first().and_then(|s| s.map.as_ref()) {
         let map_url = base_url.join(&map.uri).map_err(|e| e.to_string())?;
-        let init_data = client
+        let map_resp = client
             .get(map_url)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .bytes()
-            .await
             .map_err(|e| e.to_string())?;
+        if !map_resp.status().is_success() {
+            return Err(format!(
+                "Failed to fetch EXT-X-MAP init segment (HTTP {})",
+                map_resp.status()
+            ));
+        }
+        let init_data = map_resp.bytes().await.map_err(|e| e.to_string())?;
 
         let is_valid_mp4_init = init_data.len() >= 8
             && (&init_data[4..8] == b"ftyp" || &init_data[4..8] == b"moov");
@@ -710,6 +762,10 @@ pub async fn download_m3u8(
         let mut active = state.active_downloads.lock().await;
         active.remove(&id);
     }
+
+    // Flush and close file handle before renaming (prevents sharing violations on Windows).
+    let _ = dest.flush();
+    drop(dest);
 
     // Determine the correct extension based on whether a VALID init segment was found
     // If valid init segment exists, it's fMP4 (needs .mp4), otherwise it's MPEG-TS (needs .ts)

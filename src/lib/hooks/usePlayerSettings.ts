@@ -28,14 +28,15 @@ export const usePlayerProgress = ({
   }, [localId, activeEpisode?.link]);
 
   useEffect(() => {
-    if (!localId) return;
     videoPositionRef.current = {position: 0, duration: 0};
     lastSavedPositionRef.current = 0;
+    lastHistoryPositionRef.current = 0;
+    if (!localId) return;
     return () => {
       const {position, duration} = videoPositionRef.current;
       saveLocalProgress(position, duration);
     };
-  }, [localId, saveLocalProgress]);
+  }, [localId, activeEpisode?.link, saveLocalProgress]);
 
   // Dedicated function to store watch progress for history display
   const storeWatchProgressForHistory = useCallback(

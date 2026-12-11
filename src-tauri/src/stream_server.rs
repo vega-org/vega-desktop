@@ -368,6 +368,21 @@ pub struct SubsQuery {
 }
 
 #[derive(Deserialize)]
+pub struct ExternalSubtitleQuery {
+    url: String,
+    #[serde(default)]
+    encoding: Option<String>,
+    #[serde(default)]
+    referer: Option<String>,
+    #[serde(default)]
+    ua: Option<String>,
+    #[serde(default)]
+    origin: Option<String>,
+    #[serde(default)]
+    headers: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct CancelQuery {
     session_id: String,
 }
@@ -403,8 +418,15 @@ static PROXY_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 /// connects (servers that allow only one or two connections per IP refuse
 /// the rest) and uses the app's DoH and proxy settings, which FFmpeg ignores.
 pub fn ffmpeg_input_url(source: &str, headers: Option<&HashMap<String, String>>) -> String {
-    let is_network = source.starts_with("http://") || source.starts_with("https://");
-    let Some(port) = PROXY_PORT.get().filter(|_| is_network) else {
+    let lower = source.to_ascii_lowercase();
+    let is_network = lower.starts_with("http://") || lower.starts_with("https://");
+    let is_loopback = lower.starts_with("http://127.0.0.1:")
+        || lower.starts_with("http://127.0.0.1/")
+        || lower.starts_with("http://localhost:")
+        || lower.starts_with("http://localhost/")
+        || lower.starts_with("https://127.0.0.1:")
+        || lower.starts_with("https://localhost:");
+    let Some(port) = PROXY_PORT.get().filter(|_| is_network && !is_loopback) else {
         return source.to_string();
     };
     let mut url = format!("http://127.0.0.1:{}/source?url={}", port, encode_url(source));
@@ -449,6 +471,7 @@ pub async fn start_server(
         .route("/remux/cancel", get(handle_cancel_remux))
         .route("/probe", get(handle_probe))
         .route("/subs", get(handle_subs))
+        .route("/subtitle", get(handle_external_subtitle))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state);
 
@@ -623,14 +646,19 @@ fn collect_request_headers(
         }
     }
 
+    let insert_ci = |map: &mut HashMap<String, String>, name: &str, value: String| {
+        map.retain(|k, _| !k.eq_ignore_ascii_case(name));
+        map.insert(name.to_string(), value);
+    };
+
     if let Some(ref r) = referer {
-        map.insert("Referer".to_string(), r.clone());
+        insert_ci(&mut map, "Referer", r.clone());
     }
     if let Some(ref u) = ua {
-        map.insert("User-Agent".to_string(), u.clone());
+        insert_ci(&mut map, "User-Agent", u.clone());
     }
     if let Some(ref o) = origin {
-        map.insert("Origin".to_string(), o.clone());
+        insert_ci(&mut map, "Origin", o.clone());
     }
 
     let has_ua = map.keys().any(|k| k.eq_ignore_ascii_case("user-agent"));
@@ -675,7 +703,7 @@ fn build_request(
 }
 
 fn resolve_url(base: &str, relative: &str) -> String {
-    if relative.starts_with("http") {
+    if relative.starts_with("http://") || relative.starts_with("https://") {
         return relative.to_string();
     }
     if let Ok(base_url) = url::Url::parse(base) {
@@ -993,7 +1021,7 @@ async fn serve_playlist_or_passthrough(
         }
         prefix.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8(prefix).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let text = String::from_utf8_lossy(&prefix);
     Ok(rewrite_hls_playlist(state, client, headers_map, final_url, is_sub, &text).await)
 }
 
@@ -1164,7 +1192,11 @@ async fn handle_source(
 
     let final_url = response.url().to_string();
     let status = response.status();
-    if status == StatusCode::OK {
+    let starts_at_zero = range
+        .as_deref()
+        .map(|r| r.trim().eq_ignore_ascii_case("bytes=0-"))
+        .unwrap_or(false);
+    if status == StatusCode::OK || (status == StatusCode::PARTIAL_CONTENT && starts_at_zero) {
         return serve_playlist_or_passthrough(
             &state,
             &client,
@@ -1217,6 +1249,8 @@ async fn handle_cancel_remux(
             crate::process_guard::kill_pid(pid);
         }
     }
+    drop(sessions);
+    state.remux_infos.lock().await.remove(&query.session_id);
     StatusCode::OK
 }
 
@@ -1295,6 +1329,31 @@ async fn handle_subs(
                 .into_response()
         }
     }
+}
+
+async fn handle_external_subtitle(
+    State(state): State<ProxyState>,
+    Query(query): Query<ExternalSubtitleQuery>,
+) -> Result<Response, StatusCode> {
+    let headers_map = collect_request_headers(
+        &query.referer,
+        &query.ua,
+        &query.origin,
+        &query.headers,
+    );
+    let client = state.client.read().await.clone();
+    let response = fetch_with_retry(&client, &query.url, &headers_map, None, "subtitle").await?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let decoded =
+        crate::subtitle_encoding::decode_subtitle_bytes(&bytes, query.encoding.as_deref());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(Body::from(decoded))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 #[derive(Clone, Copy)]
@@ -1489,17 +1548,23 @@ fn extract_mp4_output_reference_pts(buf: &[u8]) -> Option<f64> {
 }
 
 fn parse_ffmpeg_source_video_pts(line: &str, video_stream_index: u32) -> Option<f64> {
+    parse_ffmpeg_source_video_pts_opt(line, Some(video_stream_index))
+}
+
+fn parse_ffmpeg_source_video_pts_opt(line: &str, video_stream_index: Option<u32>) -> Option<f64> {
     if !line.contains("demuxer ->") || !line.contains("type:video") {
         return None;
     }
-    let ist_part = line.split("ist_index:").nth(1)?.split_whitespace().next()?;
-    let stream_idx: u32 = if let Some((_, sub)) = ist_part.split_once(':') {
-        sub.parse().ok()?
-    } else {
-        ist_part.parse().ok()?
-    };
-    if stream_idx != video_stream_index {
-        return None;
+    if let Some(expected_idx) = video_stream_index {
+        let ist_part = line.split("ist_index:").nth(1)?.split_whitespace().next()?;
+        let stream_idx: u32 = if let Some((_, sub)) = ist_part.split_once(':') {
+            sub.parse().ok()?
+        } else {
+            ist_part.parse().ok()?
+        };
+        if stream_idx != expected_idx {
+            return None;
+        }
     }
     let marker = "pkt_pts_time:";
     let value = line.split(marker).nth(1)?.split_whitespace().next()?;
@@ -1926,7 +1991,7 @@ async fn handle_remux(
         .take()
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let stderr = child.stderr.take();
-    let video_stream_index = v_idx_opt.unwrap_or(0);
+    let video_stream_index = v_idx_opt;
     let (source_pts_sender, source_pts_receiver) = tokio::sync::oneshot::channel::<f64>();
     if let Some(err_pipe) = stderr {
         tokio::spawn(async move {
@@ -1940,7 +2005,9 @@ async fn handle_remux(
                     Ok(0) | Err(_) => return,
                     Ok(_) => {
                         let text = String::from_utf8_lossy(&line);
-                        if let Some(pts) = parse_ffmpeg_source_video_pts(&text, video_stream_index) {
+                        if let Some(pts) =
+                            parse_ffmpeg_source_video_pts_opt(&text, video_stream_index)
+                        {
                             let _ = source_pts_sender.send(pts);
                             break;
                         }
@@ -1981,7 +2048,7 @@ async fn handle_remux(
             }
             return Err(StatusCode::NO_CONTENT);
         }
-        match tokio::time::timeout(std::time::Duration::from_millis(600), stdout.read(&mut chunk)).await
+        match tokio::time::timeout(std::time::Duration::from_millis(4000), stdout.read(&mut chunk)).await
         {
             Ok(Ok(n)) if n > 0 => {
                 initial_bytes.extend_from_slice(&chunk[..n]);
@@ -2009,7 +2076,7 @@ async fn handle_remux(
         // represents the requested source position.
         Some(requested_start)
     } else {
-        tokio::time::timeout(std::time::Duration::from_millis(80), source_pts_receiver)
+        tokio::time::timeout(std::time::Duration::from_millis(400), source_pts_receiver)
             .await
             .ok()
             .and_then(Result::ok)
@@ -2068,6 +2135,7 @@ async fn handle_remux(
         pid: Option<u32>,
         session_id: Option<String>,
         sessions: SessionRegistry,
+        remux_infos: Arc<tokio::sync::Mutex<HashMap<String, RemuxStreamInfo>>>,
     }
 
     impl Drop for RemuxStreamGuard {
@@ -2077,10 +2145,17 @@ async fn handle_remux(
             }
             if let Some(ref sid) = self.session_id {
                 let sessions = self.sessions.clone();
+                let remux_infos = self.remux_infos.clone();
                 let sid = sid.clone();
+                let my_pid = self.pid;
                 tokio::spawn(async move {
                     let mut lock = sessions.lock().await;
-                    lock.remove(&sid);
+                    let is_same = lock.get(&sid).map(|e| e.pid == my_pid).unwrap_or(false);
+                    if is_same {
+                        lock.remove(&sid);
+                        drop(lock);
+                        remux_infos.lock().await.remove(&sid);
+                    }
                 });
             }
         }
@@ -2090,6 +2165,7 @@ async fn handle_remux(
         pid: child_pid,
         session_id: session_id_opt.clone(),
         sessions: state.sessions.clone(),
+        remux_infos: state.remux_infos.clone(),
     });
 
     let body_stream = stream::try_unfold(

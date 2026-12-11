@@ -34,7 +34,7 @@ export const DownloadsSeriesPage = () => {
   const { showName } = useParams<{ showName: string }>();
   const navigate = useNavigate();
   const { downloads, cancelDownload } = useDownloadStore();
-  const decodedShowName = decodeURIComponent(showName || "");
+  const decodedShowName = showName || "";
 
   const showDownloads = useMemo(
     () =>
@@ -86,12 +86,18 @@ export const DownloadsSeriesPage = () => {
 
   const displayPoster = poster || extractedThumb;
 
-  const currentSeasonDownloads = useMemo(() => {
-    let list = sortDownloadedEpisodes(
-      showDownloads.filter(
-        (item) => (item.seasonTitle || "Extras") === activeSeason,
+  const chronologicalSeasonDownloads = useMemo(
+    () =>
+      sortDownloadedEpisodes(
+        showDownloads.filter(
+          (item) => (item.seasonTitle || "Extras") === activeSeason,
+        ),
       ),
-    );
+    [showDownloads, activeSeason],
+  );
+
+  const currentSeasonDownloads = useMemo(() => {
+    let list = chronologicalSeasonDownloads;
     if (episodeSearch.trim()) {
       const query = episodeSearch.trim().toLowerCase();
       list = list.filter((item) =>
@@ -102,12 +108,12 @@ export const DownloadsSeriesPage = () => {
       list = [...list].reverse();
     }
     return list;
-  }, [showDownloads, activeSeason, episodeSearch, sortOrder]);
+  }, [chronologicalSeasonDownloads, episodeSearch, sortOrder]);
 
   if (!showDownloads.length) return null;
 
-  const handlePlay = (item: DownloadItem, index: number) => {
-    const episodeList = currentSeasonDownloads.map((episode) => ({
+  const handlePlay = (item: DownloadItem, _index: number) => {
+    const episodeList = chronologicalSeasonDownloads.map((episode) => ({
       id: episode.id,
       title: episode.episodeName || episode.title,
       link: episode.filePath,
@@ -115,11 +121,15 @@ export const DownloadsSeriesPage = () => {
       sourceLink: episode.sourceLink,
       skip: episode.skip,
     }));
+    const playIndex = Math.max(
+      0,
+      chronologicalSeasonDownloads.findIndex((episode) => episode.id === item.id),
+    );
 
     navigate("/player", {
       state: {
         episodeList,
-        linkIndex: index,
+        linkIndex: playIndex,
         type: item.type || "series",
         primaryTitle: item.showName || item.title,
         secondaryTitle: item.seasonTitle,

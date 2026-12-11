@@ -14,6 +14,15 @@
   cursor: default;
 }
 
+.player-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
 .player-video-wrapper {
   position: absolute;
   inset: 0;
@@ -25,6 +34,10 @@
   background: #000;
   overflow: hidden;
   z-index: 0;
+}
+
+.player-video-wrapper.ambient-active {
+  background: transparent;
 }
 
 .player-video-element {
@@ -930,6 +943,17 @@ canvas.JASSUB {
 .inline-menu-item.selected {
   color: #fff;
   background: rgba(255, 255, 255, 0.06);
+}
+
+.inline-menu-item-status {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.inline-menu-item.selected .inline-menu-item-status {
+  color: var(--primary, #60a5fa);
 }
 
 .track-details {

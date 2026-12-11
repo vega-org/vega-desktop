@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import {isTauriRuntime} from "../../platform/host";
+import { isTauriRuntime } from "../../platform/host";
 import { settingsStorage } from "../../lib/storage";
 import type { PlayerEngineKind } from "../../lib/storage/SettingsStorage";
 import type {
@@ -8,55 +8,29 @@ import type {
   PlayerControlStyle,
 } from "../../lib/player/controlStyle";
 import { open } from "@tauri-apps/plugin-dialog";
-import { LuFolderOpen as FolderOpen } from "react-icons/lu";
+import {
+  LuFolderOpen as FolderOpen,
+  LuPlay as Play,
+  LuSlidersHorizontal as Sliders,
+  LuExternalLink as ExternalLink,
+  LuSun as Sun,
+} from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
 import { FocusableSlider } from "./SubtitleSettings";
 
-export const PlayerSettings: React.FC = () => {
-  const [showSeekButtons, setShowSeekButtons] = useState<boolean>(true);
-  const [showEpisodeSidebarButton, setShowEpisodeSidebarButton] =
-    useState<boolean>(true);
-  const [watchedPercent, setWatchedPercent] = useState<number>(() =>
-    settingsStorage.getWatchedPercent(),
+export const PlayerEngineSettings: React.FC = () => {
+  const [hwAccelEnabled, setHwAccelEnabled] = useState<boolean>(() =>
+    settingsStorage.isHardwareAccelerationEnabled(),
   );
-  const [controlStyle, setControlStyle] = useState<PlayerControlStyle>(() =>
-    settingsStorage.getPlayerControlStyle(),
-  );
-  const updateControlStyle = (patch: Partial<PlayerControlStyle>) => {
-    const next = { ...controlStyle, ...patch };
-    settingsStorage.setPlayerControlStyle(next);
-    setControlStyle(settingsStorage.getPlayerControlStyle());
-  };
-  const [hwAccelEnabled, setHwAccelEnabled] = useState<boolean>(false);
-  const [externalPlayerEnabled, setExternalPlayerEnabled] = useState(false);
-  const [vlcEnabled, setVlcEnabled] = useState(false);
-  const [vlcPath, setVlcPath] = useState("");
   const [playerEngine, setPlayerEngine] = useState<PlayerEngineKind>(() =>
     settingsStorage.getPlayerEngine(),
   );
   const mpvSupported = settingsStorage.isMpvEngineSupported();
 
-  const isAndroid = navigator.userAgent.toLowerCase().includes("android");
-
-  useEffect(() => {
-    setShowSeekButtons(!settingsStorage.hideSeekButtons());
-    setShowEpisodeSidebarButton(settingsStorage.showPlayerEpisodeSidebar());
-    setHwAccelEnabled(settingsStorage.isHardwareAccelerationEnabled());
-    setExternalPlayerEnabled(settingsStorage.isExternalPlayerEnabled());
-    setVlcEnabled(settingsStorage.isVlcEnabled());
-    setVlcPath(settingsStorage.getVlcPath());
-  }, []);
-
-  const handleToggleSeekButtons = (enabled: boolean) => {
-    setShowSeekButtons(enabled);
-    settingsStorage.setHideSeekButtons(!enabled);
-  };
-
-  const handleToggleEpisodeSidebarButton = (enabled: boolean) => {
-    setShowEpisodeSidebarButton(enabled);
-    settingsStorage.setShowPlayerEpisodeSidebar(enabled);
-  };
+  if (import.meta.env.VITE_TV_HOST) {
+    return null;
+  }
 
   const handleSelectEngine = (engine: PlayerEngineKind) => {
     setPlayerEngine(engine);
@@ -67,6 +41,140 @@ export const PlayerSettings: React.FC = () => {
     const nextState = !hwAccelEnabled;
     setHwAccelEnabled(nextState);
     settingsStorage.setHardwareAccelerationEnabled(nextState);
+  };
+
+  return (
+    <>
+      {/* Playback engines share the desktop controls. */}
+      <div className="settings-row">
+        <div className="settings-info">
+          <h3 className="label-lg">Player Engine</h3>
+          <p className="body-md text-muted">
+            {playerEngine === "mpv"
+              ? "mpv: plays HEVC, 4K and HDR with GPU decoding and low CPU use."
+              : playerEngine === "libmedia"
+                ? "Libmedia: MKV, MP4 and HLS playback in the desktop player."
+                : "Built-in: browser video with FFmpeg conversion for unsupported formats."}{" "}
+            Applies the next time the player opens.
+          </p>
+        </div>
+        <div className="theme-toggle-group">
+          {isTauriRuntime() && (
+            <FocusableButton
+              className={`theme-toggle-btn ${playerEngine === "builtin" ? "active" : ""}`}
+              onClick={() => handleSelectEngine("builtin")}
+            >
+              Built-in
+            </FocusableButton>
+          )}
+          <FocusableButton
+            className={`theme-toggle-btn ${playerEngine === "libmedia" ? "active" : ""}`}
+            onClick={() => handleSelectEngine("libmedia")}
+          >
+            Libmedia
+          </FocusableButton>
+          {mpvSupported && (
+            <FocusableButton
+              className={`theme-toggle-btn ${playerEngine === "mpv" ? "active" : ""}`}
+              onClick={() => handleSelectEngine("mpv")}
+            >
+              mpv
+            </FocusableButton>
+          )}
+        </div>
+      </div>
+
+      {playerEngine === "mpv" && (
+        <>
+          <div className="settings-divider" />
+          {/* Hardware Acceleration (mpv only) */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Hardware Acceleration</h3>
+              <p className="body-md text-muted">
+                Use GPU to decode video. Turn off if you experience playback issues.
+              </p>
+            </div>
+            <Switch
+              checked={hwAccelEnabled}
+              onCheckedChange={() => handleToggleHwAccel()}
+              aria-label="Enable hardware acceleration"
+            />
+          </div>
+        </>
+      )}
+    </>
+  );
+};
+
+export const PlayerControlsSettings: React.FC = () => {
+  const [showSeekButtons, setShowSeekButtons] = useState<boolean>(() =>
+    !settingsStorage.hideSeekButtons(),
+  );
+  const [showEpisodeSidebarButton, setShowEpisodeSidebarButton] =
+    useState<boolean>(() => settingsStorage.showPlayerEpisodeSidebar());
+  const [watchedPercent, setWatchedPercent] = useState<number>(() =>
+    settingsStorage.getWatchedPercent(),
+  );
+  const [controlStyle, setControlStyle] = useState<PlayerControlStyle>(() =>
+    settingsStorage.getPlayerControlStyle(),
+  );
+  const [externalPlayerEnabled, setExternalPlayerEnabled] = useState<boolean>(() =>
+    settingsStorage.isExternalPlayerEnabled(),
+  );
+  const [vlcEnabled, setVlcEnabled] = useState<boolean>(() =>
+    settingsStorage.isVlcEnabled(),
+  );
+  const [vlcPath, setVlcPath] = useState<string>(() =>
+    settingsStorage.getVlcPath(),
+  );
+  const [ambientEnabled, setAmbientEnabled] = useState<boolean>(() =>
+    settingsStorage.isAmbientVideoEnabled(),
+  );
+  const [ambientIntensity, setAmbientIntensity] = useState<number>(() =>
+    Math.round(settingsStorage.getAmbientIntensity() * 100),
+  );
+  const [ambientSpread, setAmbientSpread] = useState<number>(() =>
+    Math.round(settingsStorage.getAmbientSpread() * 100),
+  );
+  const [ambientResponseMs, setAmbientResponseMs] = useState<number>(() =>
+    settingsStorage.getAmbientResponseMs(),
+  );
+
+  const isAndroid = navigator.userAgent.toLowerCase().includes("android");
+
+  useEffect(() => {
+    setShowSeekButtons(!settingsStorage.hideSeekButtons());
+    setShowEpisodeSidebarButton(settingsStorage.showPlayerEpisodeSidebar());
+    setExternalPlayerEnabled(settingsStorage.isExternalPlayerEnabled());
+    setVlcEnabled(settingsStorage.isVlcEnabled());
+    setVlcPath(settingsStorage.getVlcPath());
+    const syncAmbient = () => {
+      setAmbientEnabled(settingsStorage.isAmbientVideoEnabled());
+      setAmbientIntensity(Math.round(settingsStorage.getAmbientIntensity() * 100));
+      setAmbientSpread(Math.round(settingsStorage.getAmbientSpread() * 100));
+      setAmbientResponseMs(settingsStorage.getAmbientResponseMs());
+    };
+    window.addEventListener("vega-ambient-settings-change", syncAmbient);
+    return () => {
+      window.removeEventListener("vega-ambient-settings-change", syncAmbient);
+    };
+  }, []);
+
+  const updateControlStyle = (patch: Partial<PlayerControlStyle>) => {
+    const next = { ...controlStyle, ...patch };
+    settingsStorage.setPlayerControlStyle(next);
+    setControlStyle(settingsStorage.getPlayerControlStyle());
+  };
+
+  const handleToggleSeekButtons = (enabled: boolean) => {
+    setShowSeekButtons(enabled);
+    settingsStorage.setHideSeekButtons(!enabled);
+  };
+
+  const handleToggleEpisodeSidebarButton = (enabled: boolean) => {
+    setShowEpisodeSidebarButton(enabled);
+    settingsStorage.setShowPlayerEpisodeSidebar(enabled);
   };
 
   const handleChangeVlcPath = async () => {
@@ -103,156 +211,137 @@ export const PlayerSettings: React.FC = () => {
   };
 
   return (
-    <div className="player-settings">
-      {/* Player Seek Buttons */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Seek Buttons</h3>
-          <p className="body-md text-muted">
-            Show 10-second rewind and forward buttons in the player
-          </p>
-        </div>
-        <Switch
-          checked={showSeekButtons}
-          onCheckedChange={handleToggleSeekButtons}
-          aria-label="Show player seek buttons"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Episode Sidebar Button */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Episode List Button</h3>
-          <p className="body-md text-muted">
-            Show button on the right edge to quickly open the episode list sidebar
-          </p>
-        </div>
-        <Switch
-          checked={showEpisodeSidebarButton}
-          onCheckedChange={handleToggleEpisodeSidebarButton}
-          aria-label="Show player episode list button"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Mark as watched at */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Mark as watched at</h3>
-          <p className="body-md text-muted">
-            Episodes past this point count as watched and Resume moves to the next one
-          </p>
-        </div>
-        <div className="slider-control">
-          <FocusableSlider
-            min={50}
-            max={95}
-            step={5}
-            value={watchedPercent}
-            aria-label="Mark as watched percent"
-            onChange={(event: { target: { value: string | number } }) => {
-              const next = Number(event.target.value);
-              settingsStorage.setWatchedPercent(next);
-              setWatchedPercent(settingsStorage.getWatchedPercent());
-            }}
-          />
-          <span className="slider-value">{watchedPercent}%</span>
-        </div>
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Split Bottom Controls */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Split Player Control Row</h3>
-          <p className="body-md text-muted">
-            Group bottom player actions into left and right clusters
-          </p>
-        </div>
-        <Switch
-          checked={controlStyle.splitBottomBar}
-          onCheckedChange={(splitBottomBar) =>
-            updateControlStyle({ splitBottomBar })
-          }
-          aria-label="Split player control row"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Bottom Controls Alignment */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Player Controls Alignment</h3>
-          <p className="body-md text-muted">
-            Arrange how bottom controls align across the player bar
-          </p>
-        </div>
-        <div className="theme-toggle-group">
-          {(
-            [
-              ["distributed", "Split"],
-              ["center", "Center"],
-              ["left", "Left"],
-              ["right", "Right"],
-            ] as Array<[PlayerControlAlignment, string]>
-          ).map(([value, label]) => (
-            <FocusableButton
-              key={value}
-              className={`theme-toggle-btn ${controlStyle.alignment === value ? "active" : ""}`}
-              onClick={() => updateControlStyle({ alignment: value })}
-            >
-              {label}
-            </FocusableButton>
-          ))}
-        </div>
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Bottom Left Control Labels */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">
-            {controlStyle.splitBottomBar
-              ? "Left Controls Labels"
-              : "Control Labels"}
-          </h3>
-          <p className="body-md text-muted">
-            Choose full text, compact labels, or icon-only buttons
-          </p>
-        </div>
-        <div className="theme-toggle-group">
-          {(
-            [
-              ["full", "Full"],
-              ["short", "Short"],
-              ["hidden", "Hidden"],
-            ] as Array<[PlayerControlLabels, string]>
-          ).map(([value, label]) => (
-            <FocusableButton
-              key={value}
-              className={`theme-toggle-btn ${controlStyle.labels === value ? "active" : ""}`}
-              onClick={() => updateControlStyle({ labels: value })}
-            >
-              {label}
-            </FocusableButton>
-          ))}
-        </div>
-      </div>
-
-      {controlStyle.splitBottomBar && (
-        <>
-          <div className="settings-divider" />
+    <div className="player-settings settings-subspace-sections">
+      <section className="settings-group">
+        <h2>
+          <Play /> Playback Behavior
+        </h2>
+        <div className="settings-card">
+          {/* Mark as watched at */}
           <div className="settings-row">
             <div className="settings-info">
-              <h3 className="label-lg">Right Controls Labels</h3>
+              <h3 className="label-lg">Mark as watched at</h3>
               <p className="body-md text-muted">
-                Separate label style for the right-side player controls
+                Episodes past this point count as watched and Resume moves to the next one
+              </p>
+            </div>
+            <div className="slider-control">
+              <FocusableSlider
+                min={50}
+                max={95}
+                step={5}
+                value={watchedPercent}
+                aria-label="Mark as watched percent"
+                onChange={(event: { target: { value: string | number } }) => {
+                  const next = Number(event.target.value);
+                  settingsStorage.setWatchedPercent(next);
+                  setWatchedPercent(settingsStorage.getWatchedPercent());
+                }}
+              />
+              <span className="slider-value">{watchedPercent}%</span>
+            </div>
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Player Seek Buttons */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Seek Buttons</h3>
+              <p className="body-md text-muted">
+                Show 10-second rewind and forward buttons in the player
+              </p>
+            </div>
+            <Switch
+              checked={showSeekButtons}
+              onCheckedChange={handleToggleSeekButtons}
+              aria-label="Show player seek buttons"
+            />
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Episode Sidebar Button */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Episode List Button</h3>
+              <p className="body-md text-muted">
+                Show button on the right edge to quickly open the episode list sidebar
+              </p>
+            </div>
+            <Switch
+              checked={showEpisodeSidebarButton}
+              onCheckedChange={handleToggleEpisodeSidebarButton}
+              aria-label="Show player episode list button"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h2>
+          <Sliders /> Control Bar Layout
+        </h2>
+        <div className="settings-card">
+          {/* Split Bottom Controls */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Split Player Control Row</h3>
+              <p className="body-md text-muted">
+                Group bottom player actions into left and right clusters
+              </p>
+            </div>
+            <Switch
+              checked={controlStyle.splitBottomBar}
+              onCheckedChange={(splitBottomBar) =>
+                updateControlStyle({ splitBottomBar })
+              }
+              aria-label="Split player control row"
+            />
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Bottom Controls Alignment */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Player Controls Alignment</h3>
+              <p className="body-md text-muted">
+                Arrange how bottom controls align across the player bar
+              </p>
+            </div>
+            <div className="theme-toggle-group">
+              {(
+                [
+                  ["distributed", "Split"],
+                  ["center", "Center"],
+                  ["left", "Left"],
+                  ["right", "Right"],
+                ] as Array<[PlayerControlAlignment, string]>
+              ).map(([value, label]) => (
+                <FocusableButton
+                  key={value}
+                  className={`theme-toggle-btn ${controlStyle.alignment === value ? "active" : ""}`}
+                  onClick={() => updateControlStyle({ alignment: value })}
+                >
+                  {label}
+                </FocusableButton>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Bottom Left Control Labels */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">
+                {controlStyle.splitBottomBar
+                  ? "Left Controls Labels"
+                  : "Control Labels"}
+              </h3>
+              <p className="body-md text-muted">
+                Choose full text, compact labels, or icon-only buttons
               </p>
             </div>
             <div className="theme-toggle-group">
@@ -265,140 +354,230 @@ export const PlayerSettings: React.FC = () => {
               ).map(([value, label]) => (
                 <FocusableButton
                   key={value}
-                  className={`theme-toggle-btn ${controlStyle.rightLabels === value ? "active" : ""}`}
-                  onClick={() => updateControlStyle({ rightLabels: value })}
+                  className={`theme-toggle-btn ${controlStyle.labels === value ? "active" : ""}`}
+                  onClick={() => updateControlStyle({ labels: value })}
                 >
                   {label}
                 </FocusableButton>
               ))}
             </div>
           </div>
-        </>
-      )}
 
-      <div className="settings-divider" />
-
-      {!import.meta.env.VITE_TV_HOST && (
-        <>
-          {/* Playback engines share the desktop controls. */}
-          <div className="settings-row">
-            <div className="settings-info">
-              <h3 className="label-lg">Player Engine</h3>
-              <p className="body-md text-muted">
-                {playerEngine === "mpv"
-                  ? "mpv: plays HEVC, 4K and HDR with GPU decoding and low CPU use."
-                  : playerEngine === "libmedia" ? "Libmedia: MKV, MP4 and HLS playback in the desktop player." : "Built-in: browser video with FFmpeg conversion for unsupported formats."}{" "}
-                Applies the next time the player opens.
-              </p>
-            </div>
-            <div className="theme-toggle-group">
-              {isTauriRuntime() && <FocusableButton
-                className={`theme-toggle-btn ${playerEngine === "builtin" ? "active" : ""}`}
-                onClick={() => handleSelectEngine("builtin")}
-              >
-                Built-in
-              </FocusableButton>}
-              <FocusableButton className={`theme-toggle-btn ${playerEngine === "libmedia" ? "active" : ""}`} onClick={() => handleSelectEngine("libmedia")}>Libmedia</FocusableButton>
-              {mpvSupported && <FocusableButton
-                className={`theme-toggle-btn ${playerEngine === "mpv" ? "active" : ""}`}
-                onClick={() => handleSelectEngine("mpv")}
-              >
-                mpv
-              </FocusableButton>}
-            </div>
-          </div>
-
-          <div className="settings-divider" />
-        </>
-      )}
-
-      {playerEngine === "mpv" && (
-        <>
-          {/* Hardware Acceleration (mpv only) */}
-          <div className="settings-row">
-            <div className="settings-info">
-              <h3 className="label-lg">Hardware Acceleration</h3>
-              <p className="body-md text-muted">
-                Use GPU to decode video. Turn off if you experience playback issues.
-              </p>
-            </div>
-            <Switch
-              checked={hwAccelEnabled}
-              onCheckedChange={() => handleToggleHwAccel()}
-              aria-label="Enable hardware acceleration"
-            />
-          </div>
-
-          <div className="settings-divider" />
-        </>
-      )}
-
-      {/* External Player / VLC */}
-      {isTauriRuntime() && (isAndroid ? (
-        <div className="settings-row">
-          <div className="settings-info">
-            <h3 className="label-lg">External Player</h3>
-            <p className="body-md text-muted">
-              Show Android&apos;s app chooser for network streams instead of
-              playing them inside Vega.
-            </p>
-          </div>
-          <Switch
-            checked={externalPlayerEnabled}
-            onCheckedChange={handleToggleExternalPlayer}
-            aria-label="Use an external player"
-          />
-        </div>
-      ) : (
-        <>
-          <div className="settings-row">
-            <div className="settings-info">
-              <h3 className="label-lg">VLC Player</h3>
-              <p className="body-md text-muted">
-                Open the selected server directly in VLC instead of Vega&apos;s
-                player.
-              </p>
-            </div>
-            <Switch
-              checked={vlcEnabled}
-              onCheckedChange={handleToggleVlc}
-              aria-label="Use VLC as the external player"
-            />
-          </div>
-          {vlcEnabled && (
+          {controlStyle.splitBottomBar && (
             <>
               <div className="settings-divider" />
               <div className="settings-row">
                 <div className="settings-info">
-                  <h3 className="label-lg">VLC Path</h3>
-                  <p
-                    className="body-md text-muted"
-                    style={{ wordBreak: "break-all" }}
-                  >
-                    {vlcPath}
+                  <h3 className="label-lg">Right Controls Labels</h3>
+                  <p className="body-md text-muted">
+                    Separate label style for the right-side player controls
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: "8px" }}>
-                  <FocusableButton
-                    className="theme-toggle-btn active"
-                    onClick={handleChangeVlcPath}
-                  >
-                    <FolderOpen size={16} /> Change
-                  </FocusableButton>
-                  {vlcPath !== settingsStorage.getDefaultVlcPath() && (
+                <div className="theme-toggle-group">
+                  {(
+                    [
+                      ["full", "Full"],
+                      ["short", "Short"],
+                      ["hidden", "Hidden"],
+                    ] as Array<[PlayerControlLabels, string]>
+                  ).map(([value, label]) => (
                     <FocusableButton
-                      className="theme-toggle-btn"
-                      onClick={handleResetVlcPath}
+                      key={value}
+                      className={`theme-toggle-btn ${controlStyle.rightLabels === value ? "active" : ""}`}
+                      onClick={() => updateControlStyle({ rightLabels: value })}
                     >
-                      Reset
+                      {label}
                     </FocusableButton>
-                  )}
+                  ))}
                 </div>
               </div>
             </>
           )}
-        </>
-      ))}
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h2>
+          <Sun /> Ambient Lighting
+        </h2>
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Ambient lighting</h3>
+              <p className="body-md text-muted">
+                Soft video colors in the black bars around the picture (Built-in
+                &amp; mpv players)
+              </p>
+            </div>
+            <Switch
+              checked={ambientEnabled}
+              onCheckedChange={(next) => {
+                setAmbientEnabled(next);
+                settingsStorage.setAmbientVideoEnabled(next);
+              }}
+              aria-label="Enable ambient lighting"
+            />
+          </div>
+
+          {ambientEnabled && (
+            <>
+              <div className="settings-divider" />
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Ambient intensity</h3>
+                  <p className="body-md text-muted">
+                    Controls brightness of ambient colors in the black bars
+                  </p>
+                </div>
+                <div className="slider-control">
+                  <FocusableSlider
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={ambientIntensity}
+                    aria-label="Ambient intensity"
+                    onChange={(event: { target: { value: string | number } }) => {
+                      const next = Number(event.target.value);
+                      setAmbientIntensity(next);
+                      settingsStorage.setAmbientIntensity(next / 100);
+                    }}
+                  />
+                  <span className="slider-value">{ambientIntensity}%</span>
+                </div>
+              </div>
+
+              <div className="settings-divider" />
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Ambient spread</h3>
+                  <p className="body-md text-muted">
+                    Above 100%, the glow retains more color at the screen edges
+                  </p>
+                </div>
+                <div className="slider-control">
+                  <FocusableSlider
+                    min={10}
+                    max={300}
+                    step={5}
+                    value={ambientSpread}
+                    aria-label="Ambient spread"
+                    onChange={(event: { target: { value: string | number } }) => {
+                      const next = Number(event.target.value);
+                      setAmbientSpread(next);
+                      settingsStorage.setAmbientSpread(next / 100);
+                    }}
+                  />
+                  <span className="slider-value">{ambientSpread}%</span>
+                </div>
+              </div>
+
+              <div className="settings-divider" />
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Ambient responsiveness</h3>
+                  <p className="body-md text-muted">
+                    Lower values follow the video faster and use more power.
+                    Higher values are smoother and use less power. Applies to
+                    Built-in player.
+                  </p>
+                </div>
+                <div className="slider-control">
+                  <FocusableSlider
+                    min={16}
+                    max={1000}
+                    step={4}
+                    value={ambientResponseMs}
+                    aria-label="Ambient responsiveness"
+                    onChange={(event: { target: { value: string | number } }) => {
+                      const next = Number(event.target.value);
+                      setAmbientResponseMs(next);
+                      settingsStorage.setAmbientResponseMs(next);
+                    }}
+                  />
+                  <span className="slider-value">{ambientResponseMs} ms</span>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {isTauriRuntime() && (
+        <section className="settings-group">
+          <h2>
+            <ExternalLink /> External Player
+          </h2>
+          <div className="settings-card">
+            {isAndroid ? (
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">External Player</h3>
+                  <p className="body-md text-muted">
+                    Show Android&apos;s app chooser for network streams instead of
+                    playing them inside Vega.
+                  </p>
+                </div>
+                <Switch
+                  checked={externalPlayerEnabled}
+                  onCheckedChange={handleToggleExternalPlayer}
+                  aria-label="Use an external player"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="settings-row">
+                  <div className="settings-info">
+                    <h3 className="label-lg">VLC Player</h3>
+                    <p className="body-md text-muted">
+                      Open the selected server directly in VLC instead of Vega&apos;s
+                      player.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={vlcEnabled}
+                    onCheckedChange={handleToggleVlc}
+                    aria-label="Use VLC as the external player"
+                  />
+                </div>
+                {vlcEnabled && (
+                  <>
+                    <div className="settings-divider" />
+                    <div className="settings-row">
+                      <div className="settings-info">
+                        <h3 className="label-lg">VLC Path</h3>
+                        <p
+                          className="body-md text-muted"
+                          style={{ wordBreak: "break-all" }}
+                        >
+                          {vlcPath}
+                        </p>
+                      </div>
+                      <div className="settings-row-actions">
+                        <FocusableButton
+                          className="theme-toggle-btn active"
+                          onClick={handleChangeVlcPath}
+                        >
+                          <FolderOpen size={16} /> Change
+                        </FocusableButton>
+                        {vlcPath !== settingsStorage.getDefaultVlcPath() && (
+                          <FocusableButton
+                            className="theme-toggle-btn"
+                            onClick={handleResetVlcPath}
+                          >
+                            Reset
+                          </FocusableButton>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 };
+
+export const PlayerSettings = PlayerControlsSettings;

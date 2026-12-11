@@ -1,26 +1,35 @@
-import { useQuery } from '@tanstack/react-query';
-import { providerManager } from '../services/ProviderManager';
-import { Post } from '../providers/types';
+import { useQuery } from "@tanstack/react-query";
+import { providerManager } from "../services/ProviderManager";
+import { Post } from "../providers/types";
+import {
+  SEARCH_GC_TIME,
+  SEARCH_STALE_TIME,
+  getSearchQueryKey,
+  normalizeSearchQuery,
+} from "../searchCache";
 
-export const useSearch = (query: string, providerValue: string | undefined, enabled: boolean = true) => {
+export const useSearch = (
+  query: string,
+  providerValue: string | undefined,
+  enabled: boolean = true,
+) => {
+  const normalizedQuery = normalizeSearchQuery(query);
   return useQuery({
-    queryKey: ['search', query, providerValue],
-    queryFn: async (): Promise<Post[]> => {
-      if (!providerValue || !query) return [];
-      try {
-        const results = await providerManager.getSearchPosts({
-          searchQuery: query,
-          page: 1,
-          providerValue,
-          signal: new AbortController().signal
-        });
-        return results || [];
-      } catch (error) {
-        console.error('Search error:', error);
-        throw error;
-      }
+    queryKey: getSearchQueryKey(normalizedQuery, providerValue || ""),
+    queryFn: async ({ signal }): Promise<Post[]> => {
+      if (!providerValue || !normalizedQuery) return [];
+      const results = await providerManager.getSearchPosts({
+        searchQuery: normalizedQuery,
+        page: 1,
+        providerValue,
+        signal,
+      });
+      return results || [];
     },
-    enabled: !!providerValue && !!query && enabled,
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    enabled: !!providerValue && !!normalizedQuery && enabled,
+    staleTime: SEARCH_STALE_TIME,
+    gcTime: SEARCH_GC_TIME,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
 };
