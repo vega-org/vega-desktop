@@ -1,6 +1,7 @@
 import { cacheStorage } from "./storage";
-import { queryClient } from "./client";
+import { client, queryClient } from "./client";
 import { clearHeroCache } from "./hooks/useHomePageData";
+import { clearRowScrollLeft, clearSearchViewState } from "./searchCache";
 
 function isDurableWatchProgress(raw: string | undefined): boolean {
   if (!raw) return false;
@@ -24,6 +25,11 @@ export const clearAppCache = async (): Promise<void> => {
     if (isDurableWatchProgress(cacheStorage.getString(key))) continue;
     cacheStorage.delete(key);
   }
-  queryClient.clear();
+  client.clear();
+  if (client !== queryClient) {
+    queryClient.clear();
+  }
   clearHeroCache();
+  clearSearchViewState();
+  clearRowScrollLeft();
 };

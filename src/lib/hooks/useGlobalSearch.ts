@@ -1,8 +1,18 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { providerManager } from '../services/ProviderManager';
-import { Post } from '../providers/types';
-import { settingsStorage } from '../storage';
-import useContentStore from '../zustand/contentStore';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { providerManager } from "../services/ProviderManager";
+import { Post } from "../providers/types";
+import { settingsStorage } from "../storage";
+import useContentStore from "../zustand/contentStore";
+import {
+  SEARCH_GC_TIME,
+  SEARCH_STALE_TIME,
+  clearRowScrollLeft,
+  clearSearchViewState,
+  getSearchQueryKey,
+  getSearchQueryPrefix,
+  normalizeSearchQuery,
+} from "../searchCache";
 
 export interface SearchPageData {
   title: string;
@@ -13,134 +23,175 @@ export interface SearchPageData {
   name: string;
 }
 
+export interface SearchLoadingState {
+  name: string;
+  value: string;
+  isLoading: boolean;
+  error: string | undefined;
+}
+
 export const useGlobalSearch = (query: string) => {
   const { installedProviders } = useContentStore();
-  const [hideAdult, setHideAdult] = useState(() => settingsStorage.hideAdultProviders());
+  const queryClient = useQueryClient();
+  const [hideAdult, setHideAdult] = useState(() =>
+    settingsStorage.hideAdultProviders(),
+  );
+
   useEffect(() => {
     const sync = () => setHideAdult(settingsStorage.hideAdultProviders());
     window.addEventListener("vega-adult-providers-change", sync);
-    return () => window.removeEventListener("vega-adult-providers-change", sync);
+    return () =>
+      window.removeEventListener("vega-adult-providers-change", sync);
   }, []);
+
   const searchableProviders = useMemo(
-    () => installedProviders.filter((item) => !hideAdult || item.adult !== true),
+    () =>
+      installedProviders.filter((item) => !hideAdult || item.adult !== true),
     [installedProviders, hideAdult],
   );
-  const [searchData, setSearchData] = useState<SearchPageData[]>([]);
-  const [emptyResults, setEmptyResults] = useState<SearchPageData[]>([]);
-  
-  const trueLoading = useMemo(
+
+  const normalizedQuery = normalizeSearchQuery(query);
+
+  const queries = useMemo(
     () =>
-      searchableProviders.map(item => ({
-        name: item.display_name,
-        value: item.value,
-        isLoading: true,
-        error: undefined as string | undefined,
-      })),
-    [searchableProviders]
-  );
-
-  const [loading, setLoading] = useState(trueLoading);
-  const abortController = useRef<AbortController | null>(null);
-
-  const searchDataRef = useRef<SearchPageData[]>([]);
-  const emptyResultsRef = useRef<SearchPageData[]>([]);
-
-  const updateSearchData = useCallback((newData: SearchPageData) => {
-    searchDataRef.current = [...searchDataRef.current, newData];
-    setSearchData(searchDataRef.current);
-  }, []);
-
-  const updateEmptyResults = useCallback((newData: SearchPageData) => {
-    emptyResultsRef.current = [...emptyResultsRef.current, newData];
-    setEmptyResults(emptyResultsRef.current);
-  }, []);
-
-  const updateLoading = useCallback(
-    (value: string, updates: Partial<{ isLoading: boolean; error: string }>) => {
-      setLoading(prev =>
-        prev.map(i => (i.value === value ? { ...i, ...updates } : i))
-      );
-    },
-    []
-  );
-
-  const isAllLoaded = useMemo(
-    () => loading.every(i => !i.isLoading),
-    [loading]
-  );
-
-  useEffect(() => {
-    if (!query) {
-      setSearchData([]);
-      setEmptyResults([]);
-      setLoading([]);
-      return;
-    }
-
-    if (abortController.current) {
-      abortController.current.abort();
-    }
-
-    abortController.current = new AbortController();
-    const signal = abortController.current.signal;
-
-    searchDataRef.current = [];
-    emptyResultsRef.current = [];
-    setSearchData([]);
-    setEmptyResults([]);
-    setLoading(trueLoading);
-
-    const fetchPromises: Promise<void>[] = [];
-
-    searchableProviders.forEach(item => {
-      const fetchPromise = (async () => {
-        try {
+      searchableProviders.map((item) => ({
+        queryKey: getSearchQueryKey(normalizedQuery, item.value),
+        queryFn: async ({
+          signal,
+        }: {
+          signal: AbortSignal;
+        }): Promise<Post[]> => {
           const data = await providerManager.getSearchPosts({
-            searchQuery: query,
+            searchQuery: normalizedQuery,
             page: 1,
             providerValue: item.value,
-            signal: signal,
+            signal,
           });
+          return data || [];
+        },
+        enabled: normalizedQuery.length > 0,
+        staleTime: SEARCH_STALE_TIME,
+        gcTime: SEARCH_GC_TIME,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+        retry: false,
+      })),
+    [searchableProviders, normalizedQuery],
+  );
 
-          if (signal.aborted) return;
+  const queryResults = useQueries({ queries });
 
-          const newData = {
+  // Release bounded provider worker slots if the user leaves Search before all
+  // providers settle, while keeping completed results cached and avoiding
+  // canceling React StrictMode's immediate remount.
+  useEffect(() => {
+    if (!normalizedQuery) return;
+    const prefix = getSearchQueryPrefix(normalizedQuery);
+    return () => {
+      queueMicrotask(() => {
+        void queryClient.cancelQueries({
+          queryKey: prefix,
+          predicate: (q) => q.getObserversCount() === 0,
+        });
+      });
+    };
+  }, [normalizedQuery, queryClient]);
+
+  const { searchData, emptyResults, loading, failedCount, isAllLoaded } =
+    useMemo(() => {
+      if (!normalizedQuery) {
+        return {
+          searchData: [] as SearchPageData[],
+          emptyResults: [] as SearchPageData[],
+          loading: [] as SearchLoadingState[],
+          failedCount: 0,
+          isAllLoaded: true,
+        };
+      }
+
+      const nextSearchData: SearchPageData[] = [];
+      const nextEmptyResults: SearchPageData[] = [];
+      const nextLoading: SearchLoadingState[] = [];
+      let nextFailedCount = 0;
+
+      searchableProviders.forEach((item, idx) => {
+        const res = queryResults[idx];
+        const isLoading = Boolean(res && (res.isPending || res.isFetching));
+        const error = res?.isError
+          ? res.error instanceof Error
+            ? res.error.message
+            : String(res.error || "Failed to search")
+          : undefined;
+
+        if (error) {
+          nextFailedCount += 1;
+        }
+
+        nextLoading.push({
+          name: item.display_name,
+          value: item.value,
+          isLoading,
+          error,
+        });
+
+        if (Array.isArray(res?.data)) {
+          const entry: SearchPageData = {
             title: item.display_name,
-            Posts: data || [],
-            filter: query,
+            Posts: res.data,
+            filter: normalizedQuery,
             providerValue: item.value,
             value: item.value,
             name: item.display_name,
           };
-
-          if (data && data.length > 0) {
-            updateSearchData(newData);
-          } else {
-            updateEmptyResults(newData);
+          if (res.data.length > 0) {
+            nextSearchData.push(entry);
+          } else if (!isLoading) {
+            nextEmptyResults.push(entry);
           }
-
-          updateLoading(item.value, { isLoading: false });
-        } catch (error: any) {
-          if (signal.aborted) return;
-
-          console.error(`Error fetching data for ${item.display_name}:`, error);
-          const errorMessage = error?.message || 'Failed to search';
-          updateLoading(item.value, { isLoading: false, error: errorMessage });
         }
-      })();
+      });
 
-      fetchPromises.push(fetchPromise);
+      const allLoaded = nextLoading.every((item) => !item.isLoading);
+
+      return {
+        searchData: nextSearchData,
+        emptyResults: nextEmptyResults,
+        loading: nextLoading,
+        failedCount: nextFailedCount,
+        isAllLoaded: allLoaded,
+      };
+    }, [normalizedQuery, searchableProviders, queryResults]);
+
+  const refresh = useCallback(() => {
+    if (!normalizedQuery) return;
+    clearSearchViewState(normalizedQuery);
+    clearRowScrollLeft(`search:${normalizedQuery}:`);
+    void queryClient.invalidateQueries({
+      queryKey: getSearchQueryPrefix(normalizedQuery),
+      refetchType: "active",
     });
+  }, [normalizedQuery, queryClient]);
 
-    Promise.allSettled(fetchPromises);
-
-    return () => {
-      if (abortController.current) {
-        abortController.current.abort();
-        abortController.current = null;
+  const retryFailed = useCallback(() => {
+    if (!normalizedQuery) return;
+    for (const item of loading) {
+      if (item.error) {
+        void queryClient.refetchQueries({
+          queryKey: getSearchQueryKey(normalizedQuery, item.value),
+          type: "active",
+        });
       }
-    };
-  }, [query, searchableProviders, trueLoading, updateSearchData, updateEmptyResults, updateLoading]);
+    }
+  }, [loading, normalizedQuery, queryClient]);
 
-  return { searchData, emptyResults, loading, isAllLoaded };
+  return {
+    searchData,
+    emptyResults,
+    loading,
+    isAllLoaded,
+    failedCount,
+    refresh,
+    retryFailed,
+  };
 };

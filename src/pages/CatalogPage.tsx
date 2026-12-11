@@ -24,6 +24,11 @@ import { FocusableButton } from "../components/layout/FocusableButton";
 import { Skeleton } from "../components/ui/skeleton";
 import { settingsStorage } from "../lib/storage";
 import { cn } from "../lib/utils";
+import {
+  SEARCH_GC_TIME,
+  SEARCH_STALE_TIME,
+  buildPostContentUrl,
+} from "../lib/searchCache";
 import "./CatalogPage.css";
 
 interface CatalogScrollState {
@@ -93,8 +98,9 @@ export const CatalogPage: React.FC = () => {
       }
       return allPages.length + 1;
     },
-    staleTime: 5 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
+    staleTime: searchQuery.trim() ? SEARCH_STALE_TIME : 5 * 60 * 1000,
+    gcTime: SEARCH_GC_TIME,
+    refetchOnMount: searchQuery.trim() ? false : true,
     enabled:
       !!providerValue &&
       (typeof filter === "string" || typeof searchQuery === "string"),
@@ -172,14 +178,7 @@ export const CatalogPage: React.FC = () => {
         });
       }
 
-      const finalProvider = p.providerValue || providerValue;
-      let url = `/content/${encodeURIComponent(p.link)}`;
-      const params = new URLSearchParams();
-      if (finalProvider) params.append("provider", finalProvider);
-      if (p.image) params.append("poster", p.image);
-      const queryString = params.toString();
-      if (queryString) url += `?${queryString}`;
-      navigate(url);
+      navigate(buildPostContentUrl(p, providerValue));
     },
     [catalogKey, navigate, providerValue, scrollElement],
   );
@@ -259,6 +258,7 @@ export const CatalogPage: React.FC = () => {
               <PostCardItem
                 key={`${post.link}-${index}`}
                 post={post}
+                href={buildPostContentUrl(post, providerValue)}
                 focusKey={`CATALOG_ITEM_${encodeURIComponent(post.link)}`}
                 onClick={handlePostClick}
                 onFocus={() => {

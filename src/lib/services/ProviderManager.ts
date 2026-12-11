@@ -447,6 +447,9 @@ export class ProviderManager {
         signal,
       );
     } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw error;
+      }
       console.error("Error in search posts function:", error);
       throw new Error(
         getErrorMessage(
