@@ -100,6 +100,8 @@ export enum SettingsKeys {
   VLC_PATH = "vlcPath",
   PLAYER_ZOOM = "playerZoom",
   PLAYER_ENGINE = "playerEngine",
+  TORRENT_ENABLED = "torrentEnabled",
+  TORRENT_SEEDING_ENABLED = "torrentSeedingEnabled",
   WARP_ENABLED = "warpEnabled",
   BYEDPI_ENABLED = "byedpiEnabled",
   BYEDPI_CMD_ARGS = "byedpiCmdArgs",
@@ -760,6 +762,32 @@ export class SettingsStorage {
 
   setByeDpiCmdArgs(args: string): void {
     mainStorage.setString(SettingsKeys.BYEDPI_CMD_ARGS, args);
+  }
+
+  private notifyTorrentSettingsChanged(): void {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-torrent-settings-change"));
+    }
+  }
+
+  /** P2P torrenting is opt-in (off by default) to avoid exposing the user's IP. */
+  isTorrentEnabled(): boolean {
+    if (!isTauriRuntime()) return false;
+    return mainStorage.getBool(SettingsKeys.TORRENT_ENABLED, false);
+  }
+
+  setTorrentEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.TORRENT_ENABLED, enabled);
+    this.notifyTorrentSettingsChanged();
+  }
+
+  isTorrentSeedingEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.TORRENT_SEEDING_ENABLED, true);
+  }
+
+  setTorrentSeedingEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.TORRENT_SEEDING_ENABLED, enabled);
+    this.notifyTorrentSettingsChanged();
   }
 
   private notifyAmbientSettingsChanged(): void {

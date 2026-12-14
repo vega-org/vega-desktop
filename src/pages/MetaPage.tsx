@@ -50,6 +50,8 @@ import {
 } from "../lib/utils/episodeProgress";
 import useContentStore from "../lib/zustand/contentStore";
 import { useDownloadStore } from "../lib/zustand/downloadStore";
+import { ensureTorrentEnabled } from "../lib/zustand/torrentConsentStore";
+import { isTorrentStream } from "../lib/services/torrentStreamService";
 import useWatchHistoryStore from "../lib/zustand/watchHistrory";
 import useWatchListStore from "../lib/zustand/watchListStore";
 import "./MetaPage.css";
@@ -614,9 +616,20 @@ export const MetaPage: React.FC = () => {
     }
   };
 
-  const executeDownloadVideo = async (targetContext: DialogContext, stream: Stream) => {
-    if (!canDownload) return;
-    if(!isTauriRuntime()) {await openUrl(stream.link);return;}
+  const executeDownloadVideo = async (
+    targetContext: DialogContext,
+    stream: Stream,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (!canDownload) return false;
+    if (!isTauriRuntime()) {
+      await openUrl(stream.link);
+      return true;
+    }
+    if (isTorrentStream(stream) && !settingsStorage.isTorrentEnabled()) {
+      const allowed = await ensureTorrentEnabled("download", { signal });
+      if (!allowed) return false;
+    }
     const resolvedSkip =
       stream.skip && stream.skip.length > 0
         ? stream.skip
@@ -645,12 +658,18 @@ export const MetaPage: React.FC = () => {
       skip: resolvedSkip,
       videoType: stream.type === "m3u8" || stream.link.includes(".m3u8") ? "m3u8" : stream.type,
     });
+    return true;
   };
 
-  const executeQuickDownload = async (targetContext: DialogContext, stream: Stream, signal?: AbortSignal) => {
-    if (signal?.aborted) return;
-    await executeDownloadVideo(targetContext, stream);
-    if(!isTauriRuntime())return;
+  const executeQuickDownload = async (
+    targetContext: DialogContext,
+    stream: Stream,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (signal?.aborted) return false;
+    const started = await executeDownloadVideo(targetContext, stream, signal);
+    if (!started) return false;
+    if (!isTauriRuntime()) return true;
 
     if (!signal?.aborted && stream.subtitles && stream.subtitles.length > 0) {
       const sub = stream.subtitles[0];
@@ -676,11 +695,13 @@ export const MetaPage: React.FC = () => {
         videoType: sub.type?.includes("vtt") || sub.uri.includes(".vtt") ? "vtt" : "srt",
       });
     }
+    return true;
   };
 
   const selectStream = async (stream: Stream) => {
     if (!dialogContext) return;
-    await executeDownloadVideo(dialogContext, stream);
+    const started = await executeDownloadVideo(dialogContext, stream);
+    if (!started) return;
     setIsDownloadDialogOpen(false);
     setDialogStreams([]);
     setDialogContext(null);
@@ -801,15 +822,21 @@ export const MetaPage: React.FC = () => {
           const stream = streams?.find((item) => /^https?:\/\//i.test(item.link));
           if (!stream) { skipped++; continue; }
           if (action === "copy") links.push(stream.link);
-          else await executeQuickDownload({
-            id, title: `${title} S${groupTitle} E${sourceIndex + 1}`,
-            poster: posterImage, background: bgImage, synopsis: description,
-            showName: title, episodeName: episode.title, seasonTitle: groupTitle,
-            episodeIndex: sourceIndex, type: rowType as "movie" | "series",
-            imdbId: info.imdbId || meta?.imdbId, sourceLink: episode.link,
-            skip: (episode as any).skip || (episode as any).skips ||
-              (activeSeason as any)?.skip || (activeSeason as any)?.skips,
-          }, stream, controller.signal);
+          else {
+            const started = await executeQuickDownload({
+              id, title: `${title} S${groupTitle} E${sourceIndex + 1}`,
+              poster: posterImage, background: bgImage, synopsis: description,
+              showName: title, episodeName: episode.title, seasonTitle: groupTitle,
+              episodeIndex: sourceIndex, type: rowType as "movie" | "series",
+              imdbId: info.imdbId || meta?.imdbId, sourceLink: episode.link,
+              skip: (episode as any).skip || (episode as any).skips ||
+                (activeSeason as any)?.skip || (activeSeason as any)?.skips,
+            }, stream, controller.signal);
+            if (!started) {
+              skipped += selected.length - index;
+              break;
+            }
+          }
           processed++;
         } catch (error) {
           if (controller.signal.aborted) break;

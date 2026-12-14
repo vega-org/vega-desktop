@@ -160,6 +160,8 @@ const BACKUP_SETTINGS: Record<string, SettingType> = {
   [SettingsKeys.VLC_ENABLED]: 'bool',
   [SettingsKeys.PLAYER_ZOOM]: 'number',
   [SettingsKeys.PLAYER_ENGINE]: 'string',
+  [SettingsKeys.TORRENT_ENABLED]: 'bool',
+  [SettingsKeys.TORRENT_SEEDING_ENABLED]: 'bool',
   [SettingsKeys.AMBIENT_VIDEO]: 'bool',
   [SettingsKeys.AMBIENT_INTENSITY]: 'number',
   [SettingsKeys.AMBIENT_SPREAD]: 'number',

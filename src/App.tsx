@@ -20,6 +20,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { AnimatedHourglass } from "./components/AnimatedHourglass";
 import { WafDialog } from "./components/WafDialog";
 import { VerificationConsentDialog } from "./components/VerificationConsentDialog";
+import { TorrentConsentDialog } from "./components/TorrentConsentDialog";
 import { AppUpdateDialog } from "./components/updater/AppUpdateDialog";
 import { BrowserExtensionPermissionPrompt } from "./components/extensions/BrowserExtensionPrompt";
 import useThemeStore from "./lib/zustand/themeStore";
@@ -49,7 +50,10 @@ import { applyThemeTokens } from "./lib/theme";
 import { ToastContainer } from "./components/ui/ToastContainer";
 import { useGamepadNavigation } from "./lib/hooks/useGamepadNavigation";
 import { ModalFocusProvider } from "./lib/context/ModalFocusContext";
-import { cleanupAllStreamTorrents } from "./lib/services/torrentStreamService";
+import {
+  cleanupAllStreamTorrents,
+  syncTorrentConfig,
+} from "./lib/services/torrentStreamService";
 import { syncProxySettings } from "./lib/services/proxyService";
 import {
   setPendingSourceToken,
@@ -117,6 +121,9 @@ export default function App() {
     if (!isTauriRuntime()) return;
     settingsStorage.syncStreamDoh();
     syncProxySettings();
+    syncTorrentConfig().catch((error) =>
+      console.warn("[torrent] Startup config sync failed:", error),
+    );
     initializeSyncService().catch((error) =>
       console.warn("[VegaSync] Startup sync failed:", error),
     );
@@ -246,6 +253,7 @@ export default function App() {
       <QueryClientProvider client={client}>
         <WafDialog />
         <VerificationConsentDialog />
+        <TorrentConsentDialog />
         <AppUpdateDialog />
         <BrowserExtensionPermissionPrompt />
         <ToastContainer />

@@ -107,6 +107,8 @@ const settingsStorageUrl = moduleUrl(`
     VLC_ENABLED: "vlcEnabled",
     PLAYER_ZOOM: "playerZoom",
     PLAYER_ENGINE: "playerEngine",
+    TORRENT_ENABLED: "torrentEnabled",
+    TORRENT_SEEDING_ENABLED: "torrentSeedingEnabled",
   };
   export const settingsStorage = {
     getPrimaryColor: () => mainStorage.getString("primaryColor") || "#FFFFFF",
@@ -1057,4 +1059,25 @@ test("playerControlStyle round-trips in backup", () => {
   const parsed = parseBackup(raw);
   restoreBackup(parsed);
   assert.deepEqual(mainStorage.getObject("playerControlStyle"), style);
+});
+
+test("torrent settings round-trip in backup", () => {
+  mainStorage.setBool("torrentEnabled", true);
+  mainStorage.setBool("torrentSeedingEnabled", false);
+
+  const raw = JSON.stringify(
+    createBackup({
+      settings: true,
+      library: false,
+      providers: false,
+      history: false,
+      progress: false,
+    }),
+  );
+  store.clear();
+
+  const parsed = parseBackup(raw);
+  restoreBackup(parsed);
+  assert.equal(mainStorage.getBool("torrentEnabled", false), true);
+  assert.equal(mainStorage.getBool("torrentSeedingEnabled", true), false);
 });

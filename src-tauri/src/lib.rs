@@ -60,6 +60,7 @@ async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     stream_server::kill_all_active_sessions();
     media_probe::cancel_all_active_extractions();
     proxy_manager::stop_all_proxies().await;
+    app.state::<torrent::TorrentManager>().shutdown().await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         app.restart();
@@ -113,14 +114,19 @@ fn get_local_stream_url(
 }
 
 #[tauri::command]
-fn get_torrent_api_port(
-    state: tauri::State<'_, Option<torrent::TorrentState>>,
+async fn get_torrent_api_port(
+    state: tauri::State<'_, torrent::TorrentManager>,
 ) -> Result<u16, String> {
-    if let Some(ref torrent_state) = *state {
-        Ok(torrent_state.api_port)
-    } else {
-        Err("Torrent service is not available".into())
-    }
+    state.get_api_port().await
+}
+
+#[tauri::command]
+async fn set_torrent_config(
+    state: tauri::State<'_, torrent::TorrentManager>,
+    enabled: bool,
+    disable_upload: bool,
+) -> Result<Option<u16>, String> {
+    state.configure(enabled, disable_upload).await
 }
 
 #[tauri::command]
@@ -849,6 +855,9 @@ pub fn run() {
                     stream_server::kill_all_active_sessions();
                     media_probe::cancel_all_active_extractions();
                     tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                    tauri::async_runtime::block_on(
+                        window.app_handle().state::<torrent::TorrentManager>().shutdown(),
+                    );
                 }
             }
         })
@@ -929,16 +938,7 @@ pub fn run() {
                 .app_cache_dir()
                 .unwrap_or_else(|_| std::env::temp_dir())
                 .join("vega-torrents");
-            let torrent_state = tauri::async_runtime::block_on(async {
-                match torrent::TorrentState::new(torrent_cache_dir).await {
-                    Ok(state) => Some(state),
-                    Err(e) => {
-                        vlog_warn!("[torrent] Failed to initialize torrent engine: {}", e);
-                        None
-                    }
-                }
-            });
-            app.manage(torrent_state);
+            app.manage(torrent::TorrentManager::new(torrent_cache_dir));
 
             Ok(())
         })
@@ -954,6 +954,7 @@ pub fn run() {
             generate_video_thumbnail,
             local_content::list_local_directory,
             get_torrent_api_port,
+            set_torrent_config,
             download_manager::start_download,
             download_manager::pause_download,
             download_manager::cancel_download,
@@ -987,11 +988,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 stream_server::kill_all_active_sessions();
                 media_probe::cancel_all_active_extractions();
                 tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                tauri::async_runtime::block_on(
+                    app_handle.state::<torrent::TorrentManager>().shutdown(),
+                );
             }
         });
 }

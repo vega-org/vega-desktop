@@ -40,9 +40,12 @@ import { AmbientBackground } from "../components/player/AmbientBackground";
 import { useArtworkPalette } from "../lib/hooks/useArtworkPalette";
 import { ControlsFocusProvider } from "../lib/context/ControlsFocusContext";
 import {
+  TorrentDisabledError,
+  isTorrentStream,
   isTorrentUrl,
   resolveTorrentStreamUrl,
 } from "../lib/services/torrentStreamService";
+import { ensureTorrentEnabled } from "../lib/zustand/torrentConsentStore";
 
 import {
   LuArrowLeft as ArrowLeft,
@@ -509,12 +512,20 @@ const TvPlayer: React.FC<any> = ({
   const handlePlayNative = useCallback(
     async (stream: any) => {
       if (!stream?.link) return;
+      if (
+        isTorrentStream(stream) &&
+        isTauriRuntime() &&
+        !settingsStorage.isTorrentEnabled()
+      ) {
+        const allowed = await ensureTorrentEnabled("play");
+        if (!allowed) return;
+      }
       setLaunchError(null);
       setIsLaunching(true);
       try {
         let playUrl = stream.link;
 
-        if (isTorrentUrl(playUrl)) {
+        if (isTorrentStream(stream)) {
           try {
             playUrl = await resolveTorrentStreamUrl(playUrl, {
               episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
@@ -724,7 +735,15 @@ const TvPlayer: React.FC<any> = ({
                       "tv-server-card " +
                       (selectedStream?.link === stream.link ? "selected" : "")
                     }
-                    onClick={() => {
+                    onClick={async () => {
+                      if (
+                        isTorrentStream(stream) &&
+                        isTauriRuntime() &&
+                        !settingsStorage.isTorrentEnabled()
+                      ) {
+                        const allowed = await ensureTorrentEnabled("play");
+                        if (!allowed) return;
+                      }
                       setSelectedStream(stream);
                       handlePlayNative(stream);
                     }}
@@ -889,6 +908,7 @@ const DesktopPlayer: React.FC<any> = ({
   const playerMenuOpenRef = useRef(false);
   const isScrubbingRef = useRef(false);
   const prevStreamLinkRef = useRef<string | null>(null);
+  const hasLoadedVideoRef = useRef(false);
   const appliedAudioForStreamRef = useRef<string | null>(null);
   const appliedSubtitleForStreamRef = useRef<string | null>(null);
   const failedStreamsRef = useRef<Set<string>>(new Set());
@@ -1097,7 +1117,11 @@ const DesktopPlayer: React.FC<any> = ({
     if (!supportsVlcLaunch() || !selectedStream?.link || selectedStream.drm) return;
     try {
       let playUrl = selectedStream.link;
-      if (isTorrentUrl(playUrl)) {
+      if (isTorrentStream(selectedStream)) {
+        if (isTauriRuntime() && !settingsStorage.isTorrentEnabled()) {
+          const allowed = await ensureTorrentEnabled("play");
+          if (!allowed) return;
+        }
         toast("Preparing torrent stream for VLC...");
         playUrl = await resolveTorrentStreamUrl(playUrl, {
           episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
@@ -1184,7 +1208,15 @@ const DesktopPlayer: React.FC<any> = ({
   }, []);
 
   const handleStreamSelect = useCallback(
-    (stream: any, isManual = false) => {
+    async (stream: any, isManual = false) => {
+      if (
+        isTorrentStream(stream) &&
+        isTauriRuntime() &&
+        !settingsStorage.isTorrentEnabled()
+      ) {
+        const allowed = await ensureTorrentEnabled("play");
+        if (!allowed) return;
+      }
       if (isManual && stream?.link) {
         failedStreamsRef.current.delete(stream.link);
       }
@@ -1289,6 +1321,7 @@ const DesktopPlayer: React.FC<any> = ({
   const engineOptions: Parameters<typeof usePlayerEngine>[1] = {
     onError: handlePlaybackError,
     onFileLoaded: () => {
+      hasLoadedVideoRef.current = true;
       if (playbackRateRef.current && playbackRateRef.current !== 1.0) {
         mpv.setPlaybackSpeed(playbackRateRef.current);
       }
@@ -1661,6 +1694,8 @@ const DesktopPlayer: React.FC<any> = ({
     ]);
     if (prevStreamLinkRef.current === loadKey) return;
     prevStreamLinkRef.current = loadKey;
+    let cancelled = false;
+    const consentController = new AbortController();
 
     (async () => {
       const allSubs = [
@@ -1675,7 +1710,23 @@ const DesktopPlayer: React.FC<any> = ({
         return true;
       });
       try {
-        if (isTorrentUrl(selectedStream.link)) {
+        if (isTorrentStream(selectedStream)) {
+          if (isTauriRuntime() && !settingsStorage.isTorrentEnabled()) {
+            const allowed = await ensureTorrentEnabled("play", {
+              signal: consentController.signal,
+            });
+            if (!allowed) {
+              if (cancelled) return;
+              if (prevStreamLinkRef.current === loadKey) {
+                prevStreamLinkRef.current = null;
+              }
+              if (!hasLoadedVideoRef.current) {
+                navigate(-1);
+              }
+              return;
+            }
+          }
+          if (cancelled) return;
           toast("Connecting to torrent...", 3500);
         }
         const torrentEpisode = {
@@ -1693,10 +1744,26 @@ const DesktopPlayer: React.FC<any> = ({
           torrentEpisode,
         );
       } catch (err: any) {
+        if (err instanceof TorrentDisabledError) {
+          if (!cancelled) {
+            if (prevStreamLinkRef.current === loadKey) {
+              prevStreamLinkRef.current = null;
+            }
+            if (!hasLoadedVideoRef.current) {
+              navigate(-1);
+            }
+          }
+          return;
+        }
         console.error("loadFile failed:", err);
         handlePlaybackError(err?.message || "Failed to load stream");
       }
     })();
+
+    return () => {
+      cancelled = true;
+      consentController.abort();
+    };
   }, [
     mpv.isInitialized,
     streamLoading,
@@ -1715,6 +1782,7 @@ const DesktopPlayer: React.FC<any> = ({
     externalSubs,
     mpv.loadFile,
     handlePlaybackError,
+    navigate,
   ]);
 
   useEffect(() => {
