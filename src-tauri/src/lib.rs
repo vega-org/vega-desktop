@@ -531,6 +531,7 @@ fn open_external_player(
     } else {
         "/usr/bin/vlc"
     };
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut path = player_path
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
