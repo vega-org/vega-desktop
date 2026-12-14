@@ -10,6 +10,11 @@ import { parseDownloadRanges } from "../downloadSegmentMap";
 import { useDownloadConnectionsStore } from "./downloadConnectionsStore";
 import { decodeSubtitleBytes } from "../player/subtitleEncoding";
 import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
+import {
+  ensureTorrentApiPort,
+  isTorrentUrl,
+} from "../services/torrentStreamService";
+import { ensureTorrentEnabled } from "./torrentConsentStore";
 
 export interface DownloadItem {
   id: string;
@@ -194,7 +199,7 @@ export const useDownloadStore = create<DownloadState>()(
           }
 
           if (item.isTorrent) {
-            const apiPort = await invoke<number>("get_torrent_api_port");
+            const apiPort = await ensureTorrentApiPort();
             const { fetch } = await import("@tauri-apps/plugin-http");
             const res = await fetch(
               `http://127.0.0.1:${apiPort}/torrents?output_folder=${encodeURIComponent(item.filePath)}&overwrite=true`,
@@ -234,6 +239,7 @@ export const useDownloadStore = create<DownloadState>()(
       };
 
       const scheduleDownloads = () => {
+        const torrentEnabled = settingsStorage.isTorrentEnabled();
         const downloads = Object.values(get().downloads);
         const activeCount = downloads.filter((item) =>
           ACTIVE_DOWNLOAD_STATUSES.has(item.status),
@@ -243,7 +249,10 @@ export const useDownloadStore = create<DownloadState>()(
           0,
         );
         downloads
-          .filter((item) => item.status === "queued")
+          .filter(
+            (item) =>
+              item.status === "queued" && (torrentEnabled || !item.isTorrent),
+          )
           .sort(
             (left, right) =>
               (left.createdAt || 0) - (right.createdAt || 0) ||
@@ -274,7 +283,11 @@ export const useDownloadStore = create<DownloadState>()(
             ? safePathSegment(item.seasonTitle, 48)
             : undefined;
           let filePath;
-          const isTorrent = item.isTorrent || item.url.startsWith("magnet:");
+          const isTorrent = Boolean(
+            item.isTorrent ||
+              item.videoType === "torrent" ||
+              isTorrentUrl(item.url),
+          );
 
           const groupDir = safeSeason
             ? await join(safeDir, safeSeason)
@@ -341,8 +354,8 @@ export const useDownloadStore = create<DownloadState>()(
             },
           }));
 
-          if (item.isTorrent && item.torrentInfoHash) {
-            const apiPort = await invoke<number>("get_torrent_api_port");
+          if (item.isTorrent && item.torrentInfoHash && settingsStorage.isTorrentEnabled()) {
+            const apiPort = await ensureTorrentApiPort();
             const { fetch } = await import("@tauri-apps/plugin-http");
             await fetch(
               `http://127.0.0.1:${apiPort}/torrents/${item.torrentInfoHash}/pause`,
@@ -357,6 +370,11 @@ export const useDownloadStore = create<DownloadState>()(
         resumeDownload: async (id) => {
           const item = get().downloads[id];
           if (!item) return;
+
+          if (item.isTorrent && !settingsStorage.isTorrentEnabled()) {
+            const allowed = await ensureTorrentEnabled("download");
+            if (!allowed) return;
+          }
 
           const isSubtitle =
             item.isSubtitle ||
@@ -384,12 +402,33 @@ export const useDownloadStore = create<DownloadState>()(
           try {
             const baseDir = item.baseDir || (await getDownloadBaseDir());
             if (item.isTorrent && item.torrentInfoHash) {
-              const apiPort = await invoke<number>("get_torrent_api_port");
+              const apiPort = await ensureTorrentApiPort();
               const { fetch } = await import("@tauri-apps/plugin-http");
-              await fetch(
+              const startRes = await fetch(
                 `http://127.0.0.1:${apiPort}/torrents/${item.torrentInfoHash}/start`,
                 { method: "POST" },
               );
+              if (!startRes.ok) {
+                const readdRes = await fetch(
+                  `http://127.0.0.1:${apiPort}/torrents?output_folder=${encodeURIComponent(item.filePath)}&overwrite=true`,
+                  { method: "POST", body: item.url },
+                );
+                if (!readdRes.ok) {
+                  throw new Error("Failed to resume torrent in librqbit");
+                }
+                const data = await readdRes.json().catch(() => null);
+                if (data?.details?.info_hash) {
+                  set((state) => ({
+                    downloads: {
+                      ...state.downloads,
+                      [id]: {
+                        ...state.downloads[id],
+                        torrentInfoHash: data.details.info_hash,
+                      },
+                    },
+                  }));
+                }
+              }
             } else if (!item.isTorrent) {
               await invoke("start_download", {
                 id,
@@ -414,6 +453,10 @@ export const useDownloadStore = create<DownloadState>()(
         startNow: async (id) => {
           const item = get().downloads[id];
           if (!item) return;
+          if (item.isTorrent && !settingsStorage.isTorrentEnabled()) {
+            const allowed = await ensureTorrentEnabled("download");
+            if (!allowed) return;
+          }
           if (item.status === "paused" || item.status === "error") {
             set((state) => ({
               downloads: {
@@ -459,8 +502,8 @@ export const useDownloadStore = create<DownloadState>()(
             const baseDir = target.baseDir || (await getDownloadBaseDir());
 
             try {
-              if (target.isTorrent && target.torrentInfoHash) {
-                const apiPort = await invoke<number>("get_torrent_api_port");
+              if (target.isTorrent && target.torrentInfoHash && settingsStorage.isTorrentEnabled()) {
+                const apiPort = await ensureTorrentApiPort();
                 const { fetch } = await import("@tauri-apps/plugin-http");
                 await fetch(
                   `http://127.0.0.1:${apiPort}/torrents/${target.torrentInfoHash}/delete`,
@@ -650,54 +693,71 @@ export function initDownloadListeners() {
   startTorrentPolling();
 }
 
-async function startTorrentPolling() {
+let torrentPollingIntervalId: ReturnType<typeof setInterval> | null = null;
+let torrentStartupPausedRestored = false;
+
+export async function startTorrentPolling() {
+  if (!isTauriRuntime() || !settingsStorage.isTorrentEnabled()) {
+    return;
+  }
   const { fetch } = await import("@tauri-apps/plugin-http");
 
   // Re-add paused torrents because the scheduler handles queued items.
-  const state = useDownloadStore.getState();
-  const downloads = state.downloads;
-  let apiPort = 0;
-
-  try {
-    apiPort = await invoke<number>("get_torrent_api_port");
-  } catch (e) {
-    console.error("Failed to get torrent port for downloads:", e);
-    return;
-  }
-
-  for (const id in downloads) {
-    const item = downloads[id];
-    if (item.isTorrent && item.status === "paused") {
+  if (!torrentStartupPausedRestored) {
+    const downloads = useDownloadStore.getState().downloads;
+    const pausedTorrents = Object.entries(downloads).filter(
+      ([, item]) => item.isTorrent && item.status === "paused",
+    );
+    if (pausedTorrents.length > 0) {
+      let apiPort = 0;
       try {
-        const res = await fetch(
-          `http://127.0.0.1:${apiPort}/torrents?output_folder=${encodeURIComponent(item.filePath)}&overwrite=true${item.status === "paused" ? "&paused=true" : ""}`,
-          {
-            method: "POST",
-            body: item.url,
-          },
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.details?.info_hash) {
-            useDownloadStore.setState((s) => ({
-              downloads: {
-                ...s.downloads,
-                [id]: {
-                  ...s.downloads[id],
-                  torrentInfoHash: data.details.info_hash,
-                },
-              },
-            }));
-          }
-        }
+        apiPort = await ensureTorrentApiPort();
       } catch (e) {
-        console.error("Failed to re-add torrent on startup:", e);
+        console.error("Failed to get torrent port for downloads:", e);
+        return;
       }
+      torrentStartupPausedRestored = true;
+      for (const [id, item] of pausedTorrents) {
+        try {
+          const res = await fetch(
+            `http://127.0.0.1:${apiPort}/torrents?output_folder=${encodeURIComponent(item.filePath)}&overwrite=true&paused=true`,
+            {
+              method: "POST",
+              body: item.url,
+            },
+          );
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.details?.info_hash) {
+              useDownloadStore.setState((s) => ({
+                downloads: {
+                  ...s.downloads,
+                  [id]: {
+                    ...s.downloads[id],
+                    torrentInfoHash: data.details.info_hash,
+                  },
+                },
+              }));
+            }
+          }
+        } catch (e) {
+          console.error("Failed to re-add torrent on startup:", e);
+        }
+      }
+    } else {
+      torrentStartupPausedRestored = true;
     }
   }
 
+  if (torrentPollingIntervalId !== null) {
+    return;
+  }
+
   // Polling loop
-  setInterval(async () => {
+  torrentPollingIntervalId = setInterval(async () => {
+    if (!isTauriRuntime() || !settingsStorage.isTorrentEnabled()) {
+      return;
+    }
     try {
       const currentState = useDownloadStore.getState();
       const activeTorrents = Object.values(currentState.downloads).filter(
@@ -708,6 +768,7 @@ async function startTorrentPolling() {
       );
 
       if (activeTorrents.length > 0) {
+        const apiPort = await ensureTorrentApiPort();
         const res = await fetch(
           `http://127.0.0.1:${apiPort}/torrents?with_stats=true`,
         );

@@ -14,7 +14,13 @@ import {
   LuSlidersHorizontal as Sliders,
   LuExternalLink as ExternalLink,
   LuSun as Sun,
+  LuMagnet as Magnet,
 } from "react-icons/lu";
+import { syncTorrentConfig } from "../../lib/services/torrentStreamService";
+import {
+  startTorrentPolling,
+  useDownloadStore,
+} from "../../lib/zustand/downloadStore";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
 import { FocusableSlider } from "./SubtitleSettings";
@@ -140,6 +146,12 @@ export const PlayerControlsSettings: React.FC = () => {
   const [ambientResponseMs, setAmbientResponseMs] = useState<number>(() =>
     settingsStorage.getAmbientResponseMs(),
   );
+  const [torrentEnabled, setTorrentEnabled] = useState<boolean>(() =>
+    settingsStorage.isTorrentEnabled(),
+  );
+  const [torrentSeedingEnabled, setTorrentSeedingEnabled] = useState<boolean>(
+    () => settingsStorage.isTorrentSeedingEnabled(),
+  );
 
   const isAndroid = navigator.userAgent.toLowerCase().includes("android");
 
@@ -155,11 +167,80 @@ export const PlayerControlsSettings: React.FC = () => {
       setAmbientSpread(Math.round(settingsStorage.getAmbientSpread() * 100));
       setAmbientResponseMs(settingsStorage.getAmbientResponseMs());
     };
+    const syncTorrent = () => {
+      setTorrentEnabled(settingsStorage.isTorrentEnabled());
+      setTorrentSeedingEnabled(settingsStorage.isTorrentSeedingEnabled());
+    };
     window.addEventListener("vega-ambient-settings-change", syncAmbient);
+    window.addEventListener("vega-torrent-settings-change", syncTorrent);
     return () => {
       window.removeEventListener("vega-ambient-settings-change", syncAmbient);
+      window.removeEventListener("vega-torrent-settings-change", syncTorrent);
     };
   }, []);
+
+  const handleToggleTorrentEnabled = (next: boolean) => {
+    setTorrentEnabled(next);
+    settingsStorage.setTorrentEnabled(next);
+    const store = useDownloadStore.getState();
+    if (!next) {
+      const activeTorrents = Object.values(store.downloads).filter(
+        (item) => item.isTorrent && item.status === "downloading",
+      );
+      void Promise.all(
+        activeTorrents.map((item) => store.pauseDownload(item.id)),
+      )
+        .catch((err) => {
+          console.error("Failed to pause active torrent downloads:", err);
+        })
+        .finally(() => {
+          syncTorrentConfig().catch((err) => {
+            console.error("Failed to sync torrent config:", err);
+          });
+        });
+    } else {
+      syncTorrentConfig()
+        .then(() => {
+          startTorrentPolling();
+          useDownloadStore.getState().scheduleDownloads();
+        })
+        .catch((err) => {
+          console.error("Failed to sync torrent config:", err);
+        });
+    }
+  };
+
+  const handleToggleTorrentSeeding = (next: boolean) => {
+    setTorrentSeedingEnabled(next);
+    settingsStorage.setTorrentSeedingEnabled(next);
+    syncTorrentConfig()
+      .then(() => {
+        if (!settingsStorage.isTorrentEnabled()) return;
+        let requeued = false;
+        useDownloadStore.setState((state) => {
+          let downloads: typeof state.downloads | null = null;
+          for (const [id, current] of Object.entries(state.downloads)) {
+            if (current.isTorrent && current.status === "downloading") {
+              if (!downloads) downloads = { ...state.downloads };
+              downloads[id] = {
+                ...current,
+                status: "queued",
+                torrentInfoHash: undefined,
+              };
+              requeued = true;
+            }
+          }
+          return downloads ? { downloads } : state;
+        });
+        if (requeued) {
+          startTorrentPolling();
+          useDownloadStore.getState().scheduleDownloads();
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to sync torrent config:", err);
+      });
+  };
 
   const updateControlStyle = (patch: Partial<PlayerControlStyle>) => {
     const next = { ...controlStyle, ...patch };
@@ -503,10 +584,51 @@ export const PlayerControlsSettings: React.FC = () => {
       </section>
 
       {isTauriRuntime() && (
-        <section className="settings-group">
-          <h2>
-            <ExternalLink /> External Player
-          </h2>
+        <>
+          <section className="settings-group">
+            <h2>
+              <Magnet /> Torrents (P2P)
+            </h2>
+            <div className="settings-card">
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Enable P2P Torrents</h3>
+                  <p className="body-md text-muted">
+                    Stream and download magnet links &amp; .torrent files using
+                    peer-to-peer networking. Exposes your IP address to peers
+                    unless you use a system VPN (Cloudflare WARP in Vega does
+                    not cover desktop torrents).
+                  </p>
+                </div>
+                <Switch
+                  checked={torrentEnabled}
+                  onCheckedChange={handleToggleTorrentEnabled}
+                  aria-label="Enable P2P Torrents"
+                />
+              </div>
+
+              <div className="settings-divider" />
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Allow Torrent Seeding</h3>
+                  <p className="body-md text-muted">
+                    Upload pieces to other peers while a torrent stream or
+                    download is active. Turn off to block uploads.
+                  </p>
+                </div>
+                <Switch
+                  checked={torrentSeedingEnabled}
+                  onCheckedChange={handleToggleTorrentSeeding}
+                  aria-label="Allow Torrent Seeding"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="settings-group">
+            <h2>
+              <ExternalLink /> External Player
+            </h2>
           <div className="settings-card">
             {isAndroid ? (
               <div className="settings-row">
@@ -575,6 +697,7 @@ export const PlayerControlsSettings: React.FC = () => {
             )}
           </div>
         </section>
+        </>
       )}
     </div>
   );

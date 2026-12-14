@@ -16,6 +16,8 @@ import { buildMpvAmbientShaderOptions } from "../player/ambient";
 import {
   acquireTorrentConsumer,
   deleteTorrentStream,
+  ensureTorrentApiPort,
+  isTorrentUrl,
 } from "../services/torrentStreamService";
 import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
 import { getMpvSubtitleCodepage } from "../player/subtitleEncoding";
@@ -673,12 +675,11 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           "url starts with magnet:",
           url.startsWith("magnet:"),
         );
-        if (type === "torrent" || url.startsWith("magnet:")) {
+        if (type === "torrent" || isTorrentUrl(url)) {
           try {
             console.log("[MPV debug] entering torrent block");
-            const { invoke } = await import("@tauri-apps/api/core");
-            const apiPort = await invoke<number>("get_torrent_api_port");
-            console.log("[MPV debug] get_torrent_api_port returned:", apiPort);
+            const apiPort = await ensureTorrentApiPort();
+            console.log("[MPV debug] ensureTorrentApiPort returned:", apiPort);
             if (apiPort) {
               console.log("[MPV torrent] api port:", apiPort);
 

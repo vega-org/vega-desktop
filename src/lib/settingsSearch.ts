@@ -77,6 +77,8 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "VLC Player", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "external player vlc" },
   { label: "VLC Path", subspace: "player", targets: ["VLC Path", "VLC Player"], section: "Player Controls", tauriOnly: true, keywords: "external player vlc executable path" },
   { label: "External Player", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "android app chooser" },
+  { label: "Enable P2P Torrents", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "torrent p2p magnet ip privacy" },
+  { label: "Allow Torrent Seeding", subspace: "player", section: "Player Controls", tauriOnly: true, keywords: "torrent seed leech upload p2p" },
 
   // Subspace: Subtitles
   { label: "Font Family", subspace: "subtitles", section: "Subtitles", keywords: "subtitle captions font" },

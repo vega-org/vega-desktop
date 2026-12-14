@@ -1,15 +1,29 @@
 import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
+import { settingsStorage } from "../storage/SettingsStorage";
 import {
   episodeTargetFromMetadata,
   pickVideoFileIndex,
   type EpisodeTarget,
 } from "../player/episodeFile";
 
+export class TorrentDisabledError extends Error {
+  constructor(message = "P2P torrenting is disabled in Settings.") {
+    super(message);
+    this.name = "TorrentDisabledError";
+  }
+}
+
 export function isTorrentUrl(url?: string | null): boolean {
   if (!url) return false;
   const trimmed = url.trim().toLowerCase();
   return trimmed.startsWith("magnet:") || /\.torrent(?:[?#]|$)/.test(trimmed);
+}
+
+export function isTorrentStream(
+  stream?: { link?: string | null; type?: string | null } | null,
+): boolean {
+  return stream?.type === "torrent" || isTorrentUrl(stream?.link);
 }
 
 export function extractInfoHash(url?: string | null): string | null {
@@ -34,6 +48,38 @@ export interface TorrentStreamResult {
 }
 
 const activeStreamTorrents = new Map<string, number>();
+let syncConfigChain: Promise<number | null> = Promise.resolve(null);
+
+export function syncTorrentConfig(): Promise<number | null> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve(null);
+  }
+  const run = async (): Promise<number | null> => {
+    const enabled = settingsStorage.isTorrentEnabled();
+    const disableUpload = !settingsStorage.isTorrentSeedingEnabled();
+    return invoke<number | null>("set_torrent_config", {
+      enabled,
+      disableUpload,
+    });
+  };
+  const next = syncConfigChain.then(run, run);
+  syncConfigChain = next.catch(() => null);
+  return next;
+}
+
+export async function ensureTorrentApiPort(): Promise<number> {
+  if (!isTauriRuntime()) {
+    throw new Error("Torrent playback requires the desktop app.");
+  }
+  if (!settingsStorage.isTorrentEnabled()) {
+    throw new TorrentDisabledError();
+  }
+  const configuredPort = await syncTorrentConfig();
+  if (typeof configuredPort === "number" && configuredPort > 0) {
+    return configuredPort;
+  }
+  return invoke<number>("get_torrent_api_port");
+}
 
 export function acquireTorrentConsumer(infoHash?: string | null): void {
   if (!infoHash) return;
@@ -63,7 +109,7 @@ export async function resolveTorrentStream(
   const signal = options?.signal;
   options?.onProgress?.("Connecting to torrent network...");
 
-  const apiPort = await invoke<number>("get_torrent_api_port");
+  const apiPort = await ensureTorrentApiPort();
 
   // 1. Add torrent to librqbit session
   const addRes = await fetch(`http://127.0.0.1:${apiPort}/torrents?overwrite=true`, {
@@ -208,8 +254,9 @@ export async function resolveTorrentStreamUrl(
  * Pauses or cleans up an active streaming torrent in librqbit.
  */
 export async function pauseTorrentStream(infoHash: string): Promise<void> {
+  if (!isTauriRuntime() || !settingsStorage.isTorrentEnabled()) return;
   try {
-    const apiPort = await invoke<number>("get_torrent_api_port");
+    const apiPort = await ensureTorrentApiPort();
     await fetch(`http://127.0.0.1:${apiPort}/torrents/${infoHash}/pause`, {
       method: "POST",
     });
@@ -247,11 +294,11 @@ export async function deleteTorrentStream(
         item.status !== "error",
     );
 
-    if (isSavedOrActiveDownload) {
+    if (isSavedOrActiveDownload || !isTauriRuntime() || !settingsStorage.isTorrentEnabled()) {
       return;
     }
 
-    const apiPort = await invoke<number>("get_torrent_api_port");
+    const apiPort = await ensureTorrentApiPort();
     await fetch(
       `http://127.0.0.1:${apiPort}/torrents/${encodeURIComponent(infoHash)}/delete`,
       {

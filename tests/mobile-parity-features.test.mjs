@@ -483,6 +483,10 @@ test("SETTINGS_SEARCH_ENTRIES map main settings and valid subspaces cleanly", ()
   assert.equal(byLabel("Left Controls Labels")?.subspace, "player");
   assert.equal(byLabel("Ambient lighting")?.subspace, "player");
   assert.equal(byLabel("Ambient intensity")?.subspace, "player");
+  assert.equal(byLabel("Enable P2P Torrents")?.subspace, "player");
+  assert.equal(byLabel("Enable P2P Torrents")?.tauriOnly, true);
+  assert.equal(byLabel("Allow Torrent Seeding")?.subspace, "player");
+  assert.equal(byLabel("Allow Torrent Seeding")?.tauriOnly, true);
   assert.equal(byLabel("Character Encoding")?.subspace, "subtitles");
   assert.equal(byLabel("Download Directory")?.subspace, "downloads");
   assert.equal(byLabel("Cloudflare WARP Mode")?.subspace, "network");

@@ -88,11 +88,13 @@ export const SettingsPage: React.FC = () => {
     const bumpSummary = () => setSummaryTick((n) => n + 1);
     window.addEventListener("vega-ui-scale-change", updateScale);
     window.addEventListener("vega-ambient-settings-change", bumpSummary);
+    window.addEventListener("vega-torrent-settings-change", bumpSummary);
     window.addEventListener("storage", updateScale);
     window.addEventListener("storage", bumpSummary);
     return () => {
       window.removeEventListener("vega-ui-scale-change", updateScale);
       window.removeEventListener("vega-ambient-settings-change", bumpSummary);
+      window.removeEventListener("vega-torrent-settings-change", bumpSummary);
       window.removeEventListener("storage", updateScale);
       window.removeEventListener("storage", bumpSummary);
     };
@@ -145,6 +147,9 @@ export const SettingsPage: React.FC = () => {
       playerSummaryParts.push("Ambient");
     }
     if (isTauri) {
+      if (settingsStorage.isTorrentEnabled()) {
+        playerSummaryParts.push("Torrents");
+      }
       if (isAndroid && settingsStorage.isExternalPlayerEnabled()) {
         playerSummaryParts.push("External");
       } else if (!isAndroid && settingsStorage.isVlcEnabled()) {

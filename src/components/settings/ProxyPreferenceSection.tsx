@@ -167,7 +167,7 @@ export const ProxyPreferenceSection: React.FC = () => {
             )}
           </div>
           <p className="body-md text-muted">
-            Tunnel requests through Cloudflare MASQUE privacy proxy. Bypasses ISP IP/SNI blocking.
+            Tunnel HTTP/HTTPS provider &amp; stream requests through Cloudflare WARP to bypass ISP blocking. Does not cover P2P torrents and is not a no-logs VPN.
           </p>
         </div>
         <div className="settings-stacked-control">
