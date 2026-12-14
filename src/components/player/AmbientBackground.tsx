@@ -538,7 +538,34 @@ function AmbientBackgroundInner({
   }, [tabVisible, paused, intensity, tainted, bars.top, bars.bottom, bars.left, bars.right, videoRef]);
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      glStateRef.current = null;
+      const fallback = init2dState(canvas);
+      if (fallback) {
+        fallback2dRef.current = fallback;
+        rendererKindRef.current = "2d";
+      } else {
+        rendererKindRef.current = "uninitialized";
+      }
+      scheduleDrawRef.current();
+    };
+    const handleContextRestored = () => {
+      const glState = initGlState(canvas);
+      if (glState) {
+        glStateRef.current = glState;
+        fallback2dRef.current = null;
+        rendererKindRef.current = "webgl";
+        scheduleDrawRef.current();
+      }
+    };
+    canvas.addEventListener("webglcontextlost", handleContextLost);
+    canvas.addEventListener("webglcontextrestored", handleContextRestored);
     return () => {
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       if (glStateRef.current) {
         const { gl, program, buffer } = glStateRef.current;
         gl.deleteBuffer(buffer);

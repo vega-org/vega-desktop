@@ -110,7 +110,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "Clear App Cache", subspace: "data", section: "Data & Storage", keywords: "clear cache metadata catalog" },
 
   // Subspace: Updates & Diagnostics
-  { label: "Download Updates in Vega", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "auto install app updates" },
+  { label: "Download Updates in Vega", subspace: "advanced", section: "Updates & Diagnostics", requiresUpdater: true, keywords: "auto install app updates" },
   { label: "Auto Check for Updates", subspace: "advanced", section: "Updates & Diagnostics", requiresUpdater: true, keywords: "startup update check" },
   { label: "Update Channel", subspace: "advanced", section: "Updates & Diagnostics", requiresUpdater: true, keywords: "stable beta internal prerelease channel" },
   { label: "Developer Tools Shortcuts", subspace: "advanced", section: "Updates & Diagnostics", tauriOnly: true, keywords: "devtools f12 inspector" },

@@ -218,25 +218,36 @@ pub async fn start_download(
     let (cancel_tx, mut cancel_rx) = mpsc::channel::<()>(1);
     {
         let mut active = state.active_downloads.lock().await;
-        active.insert(id.clone(), cancel_tx);
+        active.insert(id.clone(), cancel_tx.clone());
     }
 
     struct ActiveDownloadGuard {
         active: Arc<tokio::sync::Mutex<HashMap<String, mpsc::Sender<()>>>>,
         id: String,
+        tx: mpsc::Sender<()>,
+        disarmed: bool,
     }
     impl Drop for ActiveDownloadGuard {
         fn drop(&mut self) {
+            if self.disarmed {
+                return;
+            }
             let active = self.active.clone();
             let id = self.id.clone();
+            let tx = self.tx.clone();
             tokio::spawn(async move {
-                active.lock().await.remove(&id);
+                let mut map = active.lock().await;
+                if map.get(&id).is_some_and(|entry| entry.same_channel(&tx)) {
+                    map.remove(&id);
+                }
             });
         }
     }
-    let _active_guard = ActiveDownloadGuard {
+    let mut _active_guard = ActiveDownloadGuard {
         active: state.active_downloads.clone(),
         id: id.clone(),
+        tx: cancel_tx,
+        disarmed: false,
     };
 
     let on_progress = |downloaded, total, speed, details| {
@@ -262,7 +273,13 @@ pub async fn start_download(
     .await;
     {
         let mut active = state.active_downloads.lock().await;
-        active.remove(&id);
+        if active
+            .get(&id)
+            .is_some_and(|entry| entry.same_channel(&_active_guard.tx))
+        {
+            active.remove(&id);
+        }
+        _active_guard.disarmed = true;
     }
 
     match outcome? {
@@ -551,25 +568,36 @@ pub async fn download_m3u8(
     let (cancel_tx, mut cancel_rx) = mpsc::channel::<()>(1);
     {
         let mut active = state.active_downloads.lock().await;
-        active.insert(id.clone(), cancel_tx);
+        active.insert(id.clone(), cancel_tx.clone());
     }
 
     struct ActiveDownloadGuard {
         active: Arc<tokio::sync::Mutex<HashMap<String, mpsc::Sender<()>>>>,
         id: String,
+        tx: mpsc::Sender<()>,
+        disarmed: bool,
     }
     impl Drop for ActiveDownloadGuard {
         fn drop(&mut self) {
+            if self.disarmed {
+                return;
+            }
             let active = self.active.clone();
             let id = self.id.clone();
+            let tx = self.tx.clone();
             tokio::spawn(async move {
-                active.lock().await.remove(&id);
+                let mut map = active.lock().await;
+                if map.get(&id).is_some_and(|entry| entry.same_channel(&tx)) {
+                    map.remove(&id);
+                }
             });
         }
     }
-    let _active_guard = ActiveDownloadGuard {
+    let mut _active_guard = ActiveDownloadGuard {
         active: state.active_downloads.clone(),
         id: id.clone(),
+        tx: cancel_tx,
+        disarmed: false,
     };
 
     let base_url = Url::parse(&current_url).map_err(|e| e.to_string())?;
@@ -760,7 +788,13 @@ pub async fn download_m3u8(
 
     {
         let mut active = state.active_downloads.lock().await;
-        active.remove(&id);
+        if active
+            .get(&id)
+            .is_some_and(|entry| entry.same_channel(&_active_guard.tx))
+        {
+            active.remove(&id);
+        }
+        _active_guard.disarmed = true;
     }
 
     // Flush and close file handle before renaming (prevents sharing violations on Windows).
