@@ -1208,7 +1208,7 @@ const DesktopPlayer: React.FC<any> = ({
   }, []);
 
   const handleStreamSelect = useCallback(
-    async (stream: any, isManual = false) => {
+    async (stream: any, isManual = false, onAllowed?: () => void) => {
       if (
         isTorrentStream(stream) &&
         isTauriRuntime() &&
@@ -1217,6 +1217,7 @@ const DesktopPlayer: React.FC<any> = ({
         const allowed = await ensureTorrentEnabled("play");
         if (!allowed) return;
       }
+      onAllowed?.();
       if (isManual && stream?.link) {
         failedStreamsRef.current.delete(stream.link);
       }
@@ -1292,8 +1293,9 @@ const DesktopPlayer: React.FC<any> = ({
 
       if (nextStream) {
         const nextName = getServerName(nextStream, nextIndex);
-        toast(`Failed to play ${currentName}. Switching to ${nextName}...`, 2800);
-        handleStreamSelect(nextStream, false);
+        void handleStreamSelect(nextStream, false, () => {
+          toast(`Failed to play ${currentName}. Switching to ${nextName}...`, 2800);
+        });
       } else {
         if (currentStreams.length > 1) {
           toast(

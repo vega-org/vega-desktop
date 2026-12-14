@@ -189,21 +189,57 @@ export const PlayerControlsSettings: React.FC = () => {
       );
       void Promise.all(
         activeTorrents.map((item) => store.pauseDownload(item.id)),
-      ).finally(() => {
-        void syncTorrentConfig();
-      });
+      )
+        .catch((err) => {
+          console.error("Failed to pause active torrent downloads:", err);
+        })
+        .finally(() => {
+          syncTorrentConfig().catch((err) => {
+            console.error("Failed to sync torrent config:", err);
+          });
+        });
     } else {
-      void syncTorrentConfig().then(() => {
-        startTorrentPolling();
-        useDownloadStore.getState().scheduleDownloads();
-      });
+      syncTorrentConfig()
+        .then(() => {
+          startTorrentPolling();
+          useDownloadStore.getState().scheduleDownloads();
+        })
+        .catch((err) => {
+          console.error("Failed to sync torrent config:", err);
+        });
     }
   };
 
   const handleToggleTorrentSeeding = (next: boolean) => {
     setTorrentSeedingEnabled(next);
     settingsStorage.setTorrentSeedingEnabled(next);
-    void syncTorrentConfig();
+    syncTorrentConfig()
+      .then(() => {
+        if (!settingsStorage.isTorrentEnabled()) return;
+        const activeTorrents = Object.entries(
+          useDownloadStore.getState().downloads,
+        ).filter(
+          ([, item]) => item.isTorrent && item.status === "downloading",
+        );
+        if (activeTorrents.length > 0) {
+          useDownloadStore.setState((state) => {
+            const downloads = { ...state.downloads };
+            for (const [id, item] of activeTorrents) {
+              downloads[id] = {
+                ...item,
+                status: "queued",
+                torrentInfoHash: undefined,
+              };
+            }
+            return { downloads };
+          });
+          startTorrentPolling();
+          useDownloadStore.getState().scheduleDownloads();
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to sync torrent config:", err);
+      });
   };
 
   const updateControlStyle = (patch: Partial<PlayerControlStyle>) => {
