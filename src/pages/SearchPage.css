@@ -126,11 +126,68 @@
 
 .search-results-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 12px;
   color: var(--on-surface-variant);
   font-size: 14px;
+}
+
+.search-results-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--rounded-DEFAULT);
+  background-color: var(--surface-container-high);
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.search-action-btn:hover:not(:disabled) {
+  background-color: var(--surface-container-highest);
+  border-color: var(--outline);
+  color: var(--on-surface);
+}
+
+.search-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.search-action-btn.tv-focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  color: var(--on-surface);
+}
+
+.search-spin {
+  animation: search-spin 0.9s linear infinite;
+}
+
+@keyframes search-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .search-results-meta p {

@@ -59,6 +59,10 @@ export enum SettingsKeys {
   ENABLE_SWIPE_GESTURE = "enableSwipeGesture",
   WATCHED_PERCENT = "watchedPercent",
   PLAYER_CONTROL_STYLE = "playerControlStyle",
+  AMBIENT_VIDEO = "ambientVideo",
+  AMBIENT_INTENSITY = "ambientIntensity",
+  AMBIENT_SPREAD = "ambientSpread",
+  AMBIENT_RESPONSE = "ambientResponseMs",
 
   // Quality settings
   EXCLUDED_QUALITIES = "excludedQualities",
@@ -79,6 +83,7 @@ export enum SettingsKeys {
   SUBTITLE_SHADOW_COLOR = "subtitleShadowColor",
   SUBTITLE_SHADOW_SIZE = "subtitleShadowSize",
   SUBTITLE_SHADOW_STYLE = "subtitleShadowStyle",
+  SUBTITLE_ENCODING = "subtitleEncoding",
 
   LIST_VIEW_TYPE = "viewType",
 
@@ -521,7 +526,7 @@ export class SettingsStorage {
   }
 
   getSubtitleOutlineSize(): number {
-    return mainStorage.getNumber(SettingsKeys.SUBTITLE_OUTLINE_SIZE) || 2;
+    return mainStorage.getNumber(SettingsKeys.SUBTITLE_OUTLINE_SIZE) ?? 2;
   }
 
   setSubtitleOutlineSize(size: number): void {
@@ -530,7 +535,7 @@ export class SettingsStorage {
   }
 
   getSubtitleBottomPadding(): number {
-    return mainStorage.getNumber(SettingsKeys.SUBTITLE_BOTTOM_PADDING) || 10;
+    return mainStorage.getNumber(SettingsKeys.SUBTITLE_BOTTOM_PADDING) ?? 10;
   }
 
   setSubtitleBottomPadding(padding: number): void {
@@ -588,6 +593,15 @@ export class SettingsStorage {
 
   setSubtitleShadowStyle(style: string): void {
     mainStorage.setString(SettingsKeys.SUBTITLE_SHADOW_STYLE, style);
+    this.notifySubtitleSettingsChanged();
+  }
+
+  getSubtitleEncoding(): string {
+    return mainStorage.getString(SettingsKeys.SUBTITLE_ENCODING) || "auto";
+  }
+
+  setSubtitleEncoding(encoding: string): void {
+    mainStorage.setString(SettingsKeys.SUBTITLE_ENCODING, encoding || "auto");
     this.notifySubtitleSettingsChanged();
   }
 
@@ -746,6 +760,69 @@ export class SettingsStorage {
 
   setByeDpiCmdArgs(args: string): void {
     mainStorage.setString(SettingsKeys.BYEDPI_CMD_ARGS, args);
+  }
+
+  private notifyAmbientSettingsChanged(): void {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-ambient-settings-change"));
+    }
+  }
+
+  isAmbientVideoEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.AMBIENT_VIDEO, false);
+  }
+
+  setAmbientVideoEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.AMBIENT_VIDEO, enabled);
+    this.notifyAmbientSettingsChanged();
+  }
+
+  getAmbientIntensity(): number {
+    const value = mainStorage.getNumber(SettingsKeys.AMBIENT_INTENSITY);
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0, Math.min(1, value))
+      : 0.35;
+  }
+
+  setAmbientIntensity(value: number): void {
+    if (!Number.isFinite(value)) return;
+    mainStorage.setNumber(
+      SettingsKeys.AMBIENT_INTENSITY,
+      Math.max(0, Math.min(1, value)),
+    );
+    this.notifyAmbientSettingsChanged();
+  }
+
+  getAmbientSpread(): number {
+    const value = mainStorage.getNumber(SettingsKeys.AMBIENT_SPREAD);
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0.1, Math.min(3, value))
+      : 1;
+  }
+
+  setAmbientSpread(value: number): void {
+    if (!Number.isFinite(value)) return;
+    mainStorage.setNumber(
+      SettingsKeys.AMBIENT_SPREAD,
+      Math.max(0.1, Math.min(3, value)),
+    );
+    this.notifyAmbientSettingsChanged();
+  }
+
+  getAmbientResponseMs(): number {
+    const value = mainStorage.getNumber(SettingsKeys.AMBIENT_RESPONSE);
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.round(Math.max(16, Math.min(1000, value)))
+      : 220;
+  }
+
+  setAmbientResponseMs(value: number): void {
+    if (!Number.isFinite(value)) return;
+    mainStorage.setNumber(
+      SettingsKeys.AMBIENT_RESPONSE,
+      Math.round(Math.max(16, Math.min(1000, value))),
+    );
+    this.notifyAmbientSettingsChanged();
   }
 }
 

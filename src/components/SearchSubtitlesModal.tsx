@@ -33,6 +33,7 @@ const subLanguageIds = [
   { name: "Japanese", id: "jpn" },
   { name: "Korean", id: "kor" },
   { name: "Arabic", id: "ara" },
+  { name: "Bengali", id: "ben" },
   { name: "Hindi", id: "hin" },
   { name: "Dutch", id: "dut" },
   { name: "Swedish", id: "swe" },

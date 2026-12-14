@@ -88,7 +88,7 @@ export const openWebView = async (
         cookie: existingCookies,
         cookieMap,
         url,
-        userAgent: pickUserAgent(options?.headers) || commonHeaders['User-Agent'],
+        userAgent: getVerificationUserAgent(author, url) || pickUserAgent(options?.headers) || commonHeaders['User-Agent'],
       };
     }
   }

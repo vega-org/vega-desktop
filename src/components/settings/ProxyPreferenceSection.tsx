@@ -68,6 +68,7 @@ export const ProxyPreferenceSection: React.FC = () => {
     } catch (err) {
       console.error("[ProxyPreference] Failed to toggle WARP:", err);
       setWarpEnabled(settingsStorage.isWarpEnabled());
+      setByeDpiEnabled(settingsStorage.isByeDpiEnabled());
     } finally {
       setWarpLoading(false);
       refreshStatuses();
@@ -94,6 +95,7 @@ export const ProxyPreferenceSection: React.FC = () => {
     } catch (err) {
       console.error("[ProxyPreference] Failed to toggle ByeDPI:", err);
       setByeDpiEnabled(settingsStorage.isByeDpiEnabled());
+      setWarpEnabled(settingsStorage.isWarpEnabled());
     } finally {
       setByeDpiLoading(false);
       refreshStatuses();

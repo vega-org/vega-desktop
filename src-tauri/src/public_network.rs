@@ -20,6 +20,12 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
                 return is_public_ip(IpAddr::V4(v4));
             }
             let b = ip.octets();
+            // RFC 6052 well-known NAT64 prefix 64:ff9b::/96 — validate embedded IPv4
+            if b[..12] == [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+                return is_public_ip(IpAddr::V4(std::net::Ipv4Addr::new(
+                    b[12], b[13], b[14], b[15],
+                )));
+            }
             (b[0] & 0xe0) == 0x20
                 && !(b[0] == 0x20 && b[1] == 2)
                 && !(b[0] == 0x20 && b[1] == 1 && (b[2] < 2 || (b[2] == 0x0d && b[3] == 0xb8)))

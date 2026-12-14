@@ -153,12 +153,17 @@ const BACKUP_SETTINGS: Record<string, SettingType> = {
   [SettingsKeys.SUBTITLE_SHADOW_COLOR]: 'string',
   [SettingsKeys.SUBTITLE_SHADOW_SIZE]: 'number',
   [SettingsKeys.SUBTITLE_SHADOW_STYLE]: 'string',
+  [SettingsKeys.SUBTITLE_ENCODING]: 'string',
   [SettingsKeys.HARDWARE_ACCELERATION]: 'bool',
   [SettingsKeys.DEVTOOLS_SHORTCUTS_ENABLED]: 'bool',
   [SettingsKeys.EXTERNAL_PLAYER_ENABLED]: 'bool',
   [SettingsKeys.VLC_ENABLED]: 'bool',
   [SettingsKeys.PLAYER_ZOOM]: 'number',
   [SettingsKeys.PLAYER_ENGINE]: 'string',
+  [SettingsKeys.AMBIENT_VIDEO]: 'bool',
+  [SettingsKeys.AMBIENT_INTENSITY]: 'number',
+  [SettingsKeys.AMBIENT_SPREAD]: 'number',
+  [SettingsKeys.AMBIENT_RESPONSE]: 'number',
 };
 type SettingValue = boolean | string | number | string[];
 

@@ -291,6 +291,15 @@ export const useStream = ({
     refetchOnWindowFocus: false,
   });
 
+  // Clear stale stream when switching episodes so the old episode doesn't reload
+  useEffect(() => {
+    if (localPlaceholder && localPlaceholder.length > 0) {
+      setSelectedStream(localPlaceholder[0]);
+    } else {
+      setSelectedStream({ server: "", link: "", type: "" });
+    }
+  }, [activeEpisode?.link, localPlaceholder]);
+
   // Update selected stream when data changes
   useEffect(() => {
     if (streamData && streamData.length > 0) {

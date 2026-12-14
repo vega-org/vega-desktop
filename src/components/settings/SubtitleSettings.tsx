@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { settingsStorage } from '../../lib/storage';
+import { SUBTITLE_ENCODING_OPTIONS } from '../../lib/player/subtitleEncoding';
 import { CustomSelect } from '../CustomSelect';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation-react';
 
@@ -195,6 +196,7 @@ export const SubtitleSettings: React.FC = () => {
   const [shadowColor, setShadowColor] = useState<string>('#000000');
   const [shadowSize, setShadowSize] = useState<number>(2);
   const [shadowStyle, setShadowStyle] = useState<string>('drop');
+  const [encoding, setEncoding] = useState<string>('auto');
 
   useEffect(() => {
     setFontFamily(settingsStorage.getSubtitleFontFamily());
@@ -207,6 +209,7 @@ export const SubtitleSettings: React.FC = () => {
     setShadowColor(settingsStorage.getSubtitleShadowColor());
     setShadowSize(settingsStorage.getSubtitleShadowSize());
     setShadowStyle(settingsStorage.getSubtitleShadowStyle());
+    setEncoding(settingsStorage.getSubtitleEncoding());
   }, []);
 
   const handleFontFamilyChange = (val: string) => {
@@ -264,6 +267,11 @@ export const SubtitleSettings: React.FC = () => {
     settingsStorage.setSubtitleShadowStyle(val);
   };
 
+  const handleEncodingChange = (val: string) => {
+    setEncoding(val);
+    settingsStorage.setSubtitleEncoding(val);
+  };
+
   const isOutlineNone = !outlineColor || outlineColor === 'transparent' || outlineColor === 'none' || outlineSize === 0;
   const isShadowNone = !shadowColor || shadowColor === 'transparent' || shadowColor === 'none';
 
@@ -298,9 +306,9 @@ export const SubtitleSettings: React.FC = () => {
   };
 
   return (
-    <div className="subtitle-settings">
+    <div className="subtitle-settings settings-subspace-sections">
       {/* Live Preview */}
-      <div className="subtitle-preview-container">
+      <div className="subtitle-preview-sticky">
         <div className="subtitle-preview-box">
           <div className="subtitle-preview-screen">
             <span className="subtitle-preview-badge">Live Preview</span>
@@ -329,152 +337,184 @@ export const SubtitleSettings: React.FC = () => {
         </div>
       </div>
 
-      <div className="settings-divider" />
+      {/* Typography */}
+      <section className="settings-group">
+        <h2>Typography</h2>
+        <div className="settings-card">
+          {/* Font Family */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Font Family</h3>
+            </div>
+            <CustomSelect 
+              options={FONT_FAMILY_OPTIONS}
+              value={fontFamily}
+              onChange={handleFontFamilyChange}
+            />
+          </div>
 
-      {/* Font Family */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Font Family</h3>
+          <div className="settings-divider" />
+
+          {/* Font Size */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Font Size ({fontSize}px)</h3>
+            </div>
+            <FocusableSlider 
+              min={12} 
+              max={100} 
+              step={2} 
+              value={fontSize} 
+              onChange={handleFontSizeChange}
+              className="slider"
+            />
+          </div>
+          
+          <div className="settings-divider" />
+          
+          {/* Font Weight */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Font Weight ({getFontWeightLabel(fontWeight)})</h3>
+            </div>
+            <FocusableSlider 
+              min={100} 
+              max={900} 
+              step={100} 
+              value={fontWeight} 
+              onChange={handleFontWeightChange}
+              className="slider"
+            />
+          </div>
         </div>
-        <CustomSelect 
-          options={FONT_FAMILY_OPTIONS}
-          value={fontFamily}
-          onChange={handleFontFamilyChange}
-        />
-      </div>
+      </section>
 
-      <div className="settings-divider" />
+      {/* Colors & Effects */}
+      <section className="settings-group">
+        <h2>Colors &amp; Effects</h2>
+        <div className="settings-card">
+          {/* Text Color */}
+          <ColorPickerRow 
+            title="Subtitle Color"
+            subtitle="Primary text color of subtitles"
+            value={textColor}
+            onChange={handleTextColorChange}
+            presets={TEXT_COLOR_PRESETS}
+          />
+          
+          <div className="settings-divider" />
+          
+          {/* Outline Size */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Outline Size ({outlineSize}px)</h3>
+            </div>
+            <FocusableSlider 
+              min={0} 
+              max={10} 
+              step={1} 
+              value={outlineSize} 
+              onChange={handleOutlineSizeChange}
+              className="slider"
+            />
+          </div>
 
-      {/* Font Size */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Font Size ({fontSize}px)</h3>
+          <div className="settings-divider" />
+
+          {/* Outline Color */}
+          <ColorPickerRow 
+            title="Outline Color"
+            subtitle="Border stroke color around subtitle text"
+            value={outlineColor}
+            onChange={handleOutlineColorChange}
+            presets={OUTLINE_COLOR_PRESETS}
+          />
+
+          <div className="settings-divider" />
+
+          {/* Shadow Style */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Shadow Style</h3>
+              <p className="body-md text-muted">Type of shadow effect applied behind subtitles</p>
+            </div>
+            <CustomSelect 
+              options={SHADOW_STYLE_OPTIONS}
+              value={shadowStyle}
+              onChange={handleShadowStyleChange}
+            />
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Shadow Size */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Shadow Size ({shadowSize}px)</h3>
+            </div>
+            <FocusableSlider 
+              min={0} 
+              max={10} 
+              step={1} 
+              value={shadowSize} 
+              onChange={handleShadowSizeChange}
+              className="slider"
+            />
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Shadow Color */}
+          <ColorPickerRow 
+            title="Shadow Color"
+            subtitle="Drop shadow color behind subtitle text"
+            value={shadowColor}
+            onChange={handleShadowColorChange}
+            presets={SHADOW_COLOR_PRESETS}
+          />
         </div>
-        <FocusableSlider 
-          min={12} 
-          max={100} 
-          step={2} 
-          value={fontSize} 
-          onChange={handleFontSizeChange}
-          className="slider"
-        />
-      </div>
-      
-      <div className="settings-divider" />
-      
-      {/* Font Weight */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Font Weight ({getFontWeightLabel(fontWeight)})</h3>
+      </section>
+
+      {/* Position & Encoding */}
+      <section className="settings-group">
+        <h2>Position &amp; Encoding</h2>
+        <div className="settings-card">
+          {/* Bottom Padding */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Bottom Padding ({bottomPadding}px)</h3>
+            </div>
+            <FocusableSlider 
+              min={0} 
+              max={50} 
+              step={5} 
+              value={bottomPadding} 
+              onChange={handleBottomPaddingChange}
+              className="slider"
+            />
+          </div>
+
+          <div className="settings-divider" />
+
+          {/* Character Encoding */}
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Character Encoding</h3>
+              <p className="body-md text-muted">
+                Auto-detects UTF-8 and repairs double-encoded subtitles, or force a specific charset
+              </p>
+            </div>
+            <CustomSelect
+              value={encoding}
+              onChange={handleEncodingChange}
+              options={SUBTITLE_ENCODING_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+            />
+          </div>
         </div>
-        <FocusableSlider 
-          min={100} 
-          max={900} 
-          step={100} 
-          value={fontWeight} 
-          onChange={handleFontWeightChange}
-          className="slider"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Text Color */}
-      <ColorPickerRow 
-        title="Subtitle Color"
-        subtitle="Primary text color of subtitles"
-        value={textColor}
-        onChange={handleTextColorChange}
-        presets={TEXT_COLOR_PRESETS}
-      />
-      
-      <div className="settings-divider" />
-      
-      {/* Outline Size */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Outline Size ({outlineSize}px)</h3>
-        </div>
-        <FocusableSlider 
-          min={0} 
-          max={10} 
-          step={1} 
-          value={outlineSize} 
-          onChange={handleOutlineSizeChange}
-          className="slider"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Outline Color */}
-      <ColorPickerRow 
-        title="Outline Color"
-        subtitle="Border stroke color around subtitle text"
-        value={outlineColor}
-        onChange={handleOutlineColorChange}
-        presets={OUTLINE_COLOR_PRESETS}
-      />
-
-      <div className="settings-divider" />
-
-      {/* Shadow Style */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Shadow Style</h3>
-          <p className="body-md text-muted">Type of shadow effect applied behind subtitles</p>
-        </div>
-        <CustomSelect 
-          options={SHADOW_STYLE_OPTIONS}
-          value={shadowStyle}
-          onChange={handleShadowStyleChange}
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Shadow Size */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Shadow Size ({shadowSize}px)</h3>
-        </div>
-        <FocusableSlider 
-          min={0} 
-          max={10} 
-          step={1} 
-          value={shadowSize} 
-          onChange={handleShadowSizeChange}
-          className="slider"
-        />
-      </div>
-
-      <div className="settings-divider" />
-
-      {/* Shadow Color */}
-      <ColorPickerRow 
-        title="Shadow Color"
-        subtitle="Drop shadow color behind subtitle text"
-        value={shadowColor}
-        onChange={handleShadowColorChange}
-        presets={SHADOW_COLOR_PRESETS}
-      />
-
-      <div className="settings-divider" />
-
-      {/* Bottom Padding */}
-      <div className="settings-row">
-        <div className="settings-info">
-          <h3 className="label-lg">Bottom Padding ({bottomPadding}px)</h3>
-        </div>
-        <FocusableSlider 
-          min={0} 
-          max={50} 
-          step={5} 
-          value={bottomPadding} 
-          onChange={handleBottomPaddingChange}
-          className="slider"
-        />
-      </div>
+      </section>
     </div>
   );
 };

@@ -5,7 +5,7 @@ import {LocalSeasonList} from '../components/content/LocalSeasonList';
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { openExternalUrl as openUrl } from "../platform/externalLinks";
 import {isTauriRuntime, supportsMediaDownloads} from "../platform/host";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { resume } from "@noriginmedia/norigin-spatial-navigation-core";
 import { LuArrowDownNarrowWide, LuArrowDownWideNarrow, LuArrowLeft, LuCircleAlert, LuRefreshCw, LuSearch, LuX } from "react-icons/lu";
@@ -195,7 +195,21 @@ const EpisodeSearchField: React.FC<EpisodeSearchFieldProps> = ({
 export const MetaPage: React.FC = () => {
   const { url } = useParams<{ url: string }>();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
+  const handleBack = () => {
+    const restoreRoot = (location.state as { sidebarRestoreRoot?: string } | null)
+      ?.sidebarRestoreRoot;
+    if (restoreRoot) {
+      navigate(restoreRoot);
+      return;
+    }
+    if (typeof window !== "undefined" && window.history.state?.idx === 0) {
+      navigate(location.pathname.startsWith("/watchlist") ? "/watchlist" : "/");
+      return;
+    }
+    navigate(-1);
+  };
   const { provider, installedProviders } = useContentStore();
   const { addDownload, downloads, cancelDownload } = useDownloadStore();
   const watchList = useWatchListStore((state) => state.watchList);
@@ -210,7 +224,7 @@ export const MetaPage: React.FC = () => {
   const canDownload = supportsMediaDownloads();
   const { ref: focusRef, focusKey } = useFocusable({ focusable: tvMode, trackChildren: true });
 
-  const link = url?.startsWith("vega-local:") ? url : decodeURIComponent(url || "");
+  const link = url || "";
   const activeProviderValue = searchParams.get("provider") || provider?.value || "";
   const episodeSortOrderKey = `${EPISODE_SORT_ORDER_KEY_PREFIX}:${activeProviderValue}:${link}`;
   const { info, meta, localTitle, isLoading, error, refetch } = useContentDetails(link, activeProviderValue);
@@ -233,6 +247,14 @@ export const MetaPage: React.FC = () => {
   const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [batchResult, setBatchResult] = useState("");
   const batchController = useRef<AbortController | null>(null);
+  const downloadPrepController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      downloadPrepController.current?.abort();
+      downloadPrepController.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedEpisodes(new Set());
@@ -290,11 +312,16 @@ export const MetaPage: React.FC = () => {
       setActiveSeason(null);
       return;
     }
-    const currentStillExists = activeSeason && filteredLinkList.some((item: Link) => item.title === activeSeason.title);
-    if (currentStillExists) return;
+    const matching = providerSeason
+      ? filteredLinkList.find((item: Link) => item.title === providerSeason.title)
+      : undefined;
+    if (matching) {
+      if (matching !== providerSeason) setActiveSeason(matching);
+      return;
+    }
     const savedTitle = localStorage.getItem(`vega_season_${link}`);
     setActiveSeason(filteredLinkList.find((item: Link) => item.title === savedTitle) ?? filteredLinkList[0]);
-  }, [filteredLinkList, activeSeason, link]);
+  }, [filteredLinkList, providerSeason, link]);
 
   const { data: providerEpisodeList, isLoading: episodeLoading, error: episodeError } = useEpisodes(
     activeSeason?.episodesLink,
@@ -434,7 +461,7 @@ export const MetaPage: React.FC = () => {
         <h1>Could not load details</h1>
         <p>{error instanceof Error ? error.message : "Content was not found."}</p>
         <div className="content-state-actions">
-          <FocusableButton className="content-secondary-button" onClick={() => navigate(-1)}><LuArrowLeft size={18} /> Go back</FocusableButton>
+          <FocusableButton className="content-secondary-button" onClick={handleBack}><LuArrowLeft size={18} /> Go back</FocusableButton>
           {offlineDownload && <FocusableButton className="content-primary-button" onClick={() => navigate("/player", { state: buildOfflinePlayerStateForDownload(offlineDownload, downloads, { fallbackProvider: activeProviderValue, fallbackInfoUrl: link }) })}>Play downloaded</FocusableButton>} <FocusableButton className={offlineDownload ? "content-secondary-button" : "content-primary-button"} onClick={() => void refetch()}><LuRefreshCw size={18} /> Retry</FocusableButton>
         </div>
       </main>
@@ -537,16 +564,20 @@ export const MetaPage: React.FC = () => {
       setIsDownloadDialogOpen(true);
     }
 
+    downloadPrepController.current?.abort();
+    const prepController = new AbortController();
+    downloadPrepController.current = prepController;
     setIsDialogLoading(true);
     setExtractingId(id);
     try {
       const streams = await providerManager.getStream({
         link: episode.link,
         type,
-        signal: new AbortController().signal,
+        signal: prepController.signal,
         providerValue: activeProviderValue,
         isDownload: true,
       });
+      if (prepController.signal.aborted) return;
       const validStreams = streams || [];
       setDialogStreams(validStreams);
       if (validStreams.length === 0) {
@@ -556,12 +587,14 @@ export const MetaPage: React.FC = () => {
         }
       } else if (isQuickDownload) {
         await executeQuickDownload(newContext, validStreams[0]);
+        if (prepController.signal.aborted) return;
         setIsDownloadDialogOpen(false);
         setDialogStreams([]);
         setDialogContext(null);
         setDialogError(null);
       }
     } catch (caughtError) {
+      if (prepController.signal.aborted) return;
       console.error("Failed to extract stream for download", caughtError);
       setDialogStreams([]);
       setDialogError(
@@ -573,8 +606,11 @@ export const MetaPage: React.FC = () => {
         setIsDownloadDialogOpen(true);
       }
     } finally {
-      setIsDialogLoading(false);
-      setExtractingId(null);
+      if (downloadPrepController.current === prepController) {
+        downloadPrepController.current = null;
+        setIsDialogLoading(false);
+        setExtractingId(null);
+      }
     }
   };
 
@@ -701,10 +737,7 @@ export const MetaPage: React.FC = () => {
       !episodeSearch.trim() || episode.title?.toLowerCase().includes(episodeSearch.trim().toLowerCase()),
     );
   if (sortOrder === "desc") displayedRows.reverse();
-  const playableRows =
-    !episodeSearch.trim() && sortOrder === "asc"
-      ? chronologicalRows
-      : displayedRows.map(({ episode }) => episode);
+  const playableRows = chronologicalRows;
   const runSelectedEpisodes = async (action: "copy" | "download") => {
     if (batchController.current || !selectedEpisodes.size) return;
     const controller = new AbortController();
@@ -901,7 +934,7 @@ export const MetaPage: React.FC = () => {
           rating={meta?.imdbRating || info.rating}
           genres={meta?.genre}
           tags={info.tags}
-          onBack={() => navigate(-1)}
+          onBack={handleBack}
           onMore={localTitle ? undefined : () => setMetadataOpen(true)}
           isPortrait={isPortrait}
           posterContain={heroLayout.containPoster}
@@ -1076,10 +1109,7 @@ export const MetaPage: React.FC = () => {
                         ? activeSeason.title
                         : "Play"
                       : `${activeSeason?.title || "Episode"} ${sourceIndex + 1}`);
-                  const playIndex =
-                    !episodeSearch.trim() && sortOrder === "asc"
-                      ? Math.max(0, findEpisodeIndex(playableRows, episode))
-                      : index;
+                  const playIndex = Math.max(0, findEpisodeIndex(playableRows, episode));
                   return (
                     <EpisodeRow
                       key={`${episode.link}-${index}`}
@@ -1132,11 +1162,14 @@ export const MetaPage: React.FC = () => {
         <DownloadServerDialog
           isOpen={isDownloadDialogOpen}
           onClose={() => {
+            downloadPrepController.current?.abort();
+            downloadPrepController.current = null;
             setIsDownloadDialogOpen(false);
             setDialogStreams([]);
             setDialogContext(null);
             setDialogError(null);
             setIsDialogLoading(false);
+            setExtractingId(null);
           }}
           streams={dialogStreams}
           loading={isDialogLoading}

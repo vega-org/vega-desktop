@@ -22,9 +22,12 @@ const shared=moduleUrl(`export class LibmediaEngine {
  async destroy(){this.destroyed=true;}
 }`);
 const styles=moduleUrl(`export const config={fontFamily:'Arial',fontSize:40,fontWeight:400,outlineSize:2,bottomPadding:35,textColor:'#FFFFFF',outlineColor:'#000000',shadowColor:'#000000',shadowSize:2,shadowStyle:'drop'};export function getSubtitleStyleConfig(){return config;}`);
+const subEncodingSource=await readFile(new URL('../src/lib/player/subtitleEncoding.ts',import.meta.url),'utf8');
+const subEncodingUrl=moduleUrl(ts.transpileModule(subEncodingSource,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText);
+const settingsStubUrl=moduleUrl(`export const settingsStorage={getSubtitleEncoding(){return 'auto';}};`);
 const input=await readFile(new URL('../src/lib/player/LibmediaPlayerAdapter.ts',import.meta.url),'utf8');
 const js=ts.transpileModule(input,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText
- .replaceAll("'../../platform/mediaDelivery'",JSON.stringify(mediaUrl)).replaceAll("'../../platform/network'",JSON.stringify(networkUrl)).replaceAll("'../../platform/host'",JSON.stringify(hostUrl)).replaceAll("'@vega/libmedia-engine'",JSON.stringify(shared)).replaceAll("'./subUtils'",JSON.stringify(styles)).replace("import './libmedia-subtitles.css';",'');
+ .replaceAll("'../../platform/mediaDelivery'",JSON.stringify(mediaUrl)).replaceAll("'../../platform/network'",JSON.stringify(networkUrl)).replaceAll("'../../platform/host'",JSON.stringify(hostUrl)).replaceAll("'@vega/libmedia-engine'",JSON.stringify(shared)).replaceAll("'./subUtils'",JSON.stringify(styles)).replaceAll("'./subtitleEncoding'",JSON.stringify(subEncodingUrl)).replaceAll("'../storage/SettingsStorage'",JSON.stringify(settingsStubUrl)).replace("import './libmedia-subtitles.css';",'');
 const {LibmediaPlayerAdapter}=await import(moduleUrl(js));
 const {LibmediaEngine}=await import(shared);
 globalThis.document={createElement:()=>({style:{setProperty(key,value){this[key]=value;}},remove(){this.removed=true;}})};

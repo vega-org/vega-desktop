@@ -8,6 +8,8 @@ import { settingsStorage } from "../storage/SettingsStorage";
 import type { SkipInterval } from "../providers/types";
 import { parseDownloadRanges } from "../downloadSegmentMap";
 import { useDownloadConnectionsStore } from "./downloadConnectionsStore";
+import { decodeSubtitleBytes } from "../player/subtitleEncoding";
+import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
 
 export interface DownloadItem {
   id: string;
@@ -163,7 +165,12 @@ export const useDownloadStore = create<DownloadState>()(
               headers: item.headers,
             });
             if (!response.ok) throw new Error("Failed to download subtitle");
-            const content = await response.text();
+            const raw = await response.arrayBuffer();
+            const content = decodeSubtitleBytes(
+              raw,
+              settingsStorage.getSubtitleEncoding(),
+              response.headers.get("content-type"),
+            );
             await invoke("save_subtitle", {
               baseDir,
               path: item.filePath,
@@ -182,6 +189,7 @@ export const useDownloadStore = create<DownloadState>()(
                 },
               },
             }));
+            scheduleDownloads();
             return;
           }
 
@@ -350,6 +358,17 @@ export const useDownloadStore = create<DownloadState>()(
           const item = get().downloads[id];
           if (!item) return;
 
+          const isSubtitle =
+            item.isSubtitle ||
+            item.id.includes("_subtitle_") ||
+            item.videoType === "vtt" ||
+            item.videoType === "srt";
+
+          if (isSubtitle || (item.isTorrent && !item.torrentInfoHash)) {
+            await startDownloadItem(id);
+            return;
+          }
+
           set((state) => ({
             downloads: {
               ...state.downloads,
@@ -502,7 +521,7 @@ export const useDownloadStore = create<DownloadState>()(
         updateProgress: (id, downloaded, total, speed) => {
           set((state) => {
             const item = state.downloads[id];
-            if (!item) return state;
+            if (!item || item.status !== "downloading") return state;
             return {
               downloads: {
                 ...state.downloads,
@@ -511,7 +530,6 @@ export const useDownloadStore = create<DownloadState>()(
                   downloadedBytes: downloaded,
                   totalBytes: total,
                   speed,
-                  status: "downloading",
                 },
               },
             };
@@ -726,6 +744,56 @@ async function startTorrentPolling() {
                     `http://127.0.0.1:${apiPort}/torrents/${active.torrentInfoHash}/pause`,
                     { method: "POST" },
                   );
+                  let resolvedFilePath = active.filePath;
+                  try {
+                    const detailRes = await fetch(
+                      `http://127.0.0.1:${apiPort}/torrents/${active.torrentInfoHash}`,
+                    );
+                    if (detailRes.ok) {
+                      const detail = await detailRes.json();
+                      const files = Array.isArray(detail?.files) ? detail.files : [];
+                      if (files.length > 0) {
+                        const fileList = files.map((f: any, idx: number) => ({
+                          index: typeof f.index === "number" ? f.index : idx,
+                          name: f.name || "",
+                          path: typeof f.path === "string" ? f.path : f.name,
+                          size: f.length || 0,
+                        }));
+                        const target = episodeTargetFromMetadata(
+                          active.sourceLink,
+                          active.episodeName || active.title,
+                          active.seasonTitle,
+                        );
+                        const pickedIndex = pickVideoFileIndex(fileList, target);
+                        const picked =
+                          files.find(
+                            (f: any, idx: number) =>
+                              (typeof f.index === "number" ? f.index : idx) === pickedIndex,
+                          ) || files[pickedIndex];
+                        const relName = picked?.name || picked?.path;
+                        if (typeof relName === "string" && relName.trim()) {
+                          resolvedFilePath = await join(active.filePath, relName);
+                        }
+                      }
+                    }
+                  } catch {
+                    // Keep existing filePath if torrent details lookup fails
+                  }
+                  if (resolvedFilePath !== active.filePath) {
+                    useDownloadStore.setState((state) => {
+                      const existing = state.downloads[active.id];
+                      if (!existing) return state;
+                      return {
+                        downloads: {
+                          ...state.downloads,
+                          [active.id]: {
+                            ...existing,
+                            filePath: resolvedFilePath,
+                          },
+                        },
+                      };
+                    });
+                  }
                   currentState.markCompleted(active.id);
                 }
               }

@@ -3,6 +3,7 @@ import { LuX as X } from "react-icons/lu";
 import { useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
 import { settingsStorage } from "../../lib/storage";
+import { isTauriRuntime } from "../../platform/host";
 import { cn } from "../../lib/utils";
 import { cardArtwork } from "../../lib/cardArtwork";
 import {
@@ -52,11 +53,17 @@ export const parseAspectRatio = (
 interface PostCardItemProps {
   post: Post;
   onClick: (post: Post) => void;
+  href?: string;
   onRemove?: (post: Post, e: React.MouseEvent) => void;
   /** Tooltip of the remove button. */
   removeLabel?: string;
   focusKey?: string;
   onFocus?: () => void;
+}
+
+function openPostInNewTab(targetHref: string): void {
+  const resolved = import.meta.env.VITE_TV_HOST ? `#${targetHref}` : targetHref;
+  window.open(resolved, "_blank", "noopener,noreferrer");
 }
 
 function PostRemoveButton({post, onRemove, label, cardFocusKey, tvMode, onFocusChange}: {
@@ -96,6 +103,7 @@ function PostRemoveButton({post, onRemove, label, cardFocusKey, tvMode, onFocusC
 export const PostCardItem = memo(function PostCardItem({
   post,
   onClick,
+  href,
   onRemove,
   removeLabel = "Remove from history",
   focusKey: customFocusKey,
@@ -175,7 +183,29 @@ export const PostCardItem = memo(function PostCardItem({
       }}
       onPointerLeave={() => clearTimeout(paletteTimer.current)}
       onPointerDown={() => clearTimeout(paletteTimer.current)}
-      onClick={() => {
+      onMouseDown={(event) => {
+        if (event.button === 1 && href && !isTauriRuntime()) {
+          event.preventDefault();
+        }
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1 && href && !isTauriRuntime()) {
+          event.preventDefault();
+          event.stopPropagation();
+          openPostInNewTab(href);
+        }
+      }}
+      onClick={(event) => {
+        if (
+          href &&
+          !isTauriRuntime() &&
+          (event.ctrlKey || event.metaKey || event.shiftKey)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          openPostInNewTab(href);
+          return;
+        }
         clearTimeout(paletteTimer.current);
         prepareTheme();
         onClick(post);
@@ -192,6 +222,21 @@ export const PostCardItem = memo(function PostCardItem({
             e.stopPropagation();
             onRemove(post, e as any);
           }
+          return;
+        }
+        if (
+          !tvMode &&
+          e.target === e.currentTarget &&
+          (e.key === "Enter" || e.key === " ")
+        ) {
+          e.preventDefault();
+          if (href && !isTauriRuntime() && (e.ctrlKey || e.metaKey)) {
+            openPostInNewTab(href);
+            return;
+          }
+          clearTimeout(paletteTimer.current);
+          prepareTheme();
+          onClick(post);
         }
       }}
       role="button"

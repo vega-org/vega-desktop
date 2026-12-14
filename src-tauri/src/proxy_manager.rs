@@ -211,7 +211,6 @@ pub fn resolve_proxy_binary(
                 candidate_dirs.push(contents.join("resources").join(folder_name));
                 candidate_dirs.push(contents.join("resources").join("resources").join(folder_name));
                 candidate_dirs.push(contents.join(folder_name));
-                candidate_dirs.push(contents.to_path_buf());
             }
             if let Some(target_dir) = parent.parent() {
                 if let Some(src_tauri_dir) = target_dir.parent() {
@@ -221,12 +220,11 @@ pub fn resolve_proxy_binary(
         }
     }
 
-    // Check current working directory
+    // Check current working directory (only app-specific subdirectories, never broad system roots)
     if let Ok(cwd) = std::env::current_dir() {
         candidate_dirs.push(cwd.join("src-tauri").join("resources").join(folder_name));
         candidate_dirs.push(cwd.join("resources").join(folder_name));
         candidate_dirs.push(cwd.join(folder_name));
-        candidate_dirs.push(cwd);
     }
 
     // Direct check in candidate dirs
@@ -399,7 +397,15 @@ pub async fn download_proxy_binary(folder_name: &str, base_name: &str) -> Result
         .await
         .map_err(|e| format!("Failed to read download stream: {}", e))?;
 
-    let temp_dir = std::env::temp_dir().join(format!("vega-dl-{}", std::process::id()));
+    let unique_suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "vega-dl-{}-{}",
+        std::process::id(),
+        unique_suffix
+    ));
     let _ = std::fs::create_dir_all(&temp_dir);
 
     let archive_path = temp_dir.join(if is_zip { "pkg.zip" } else { "pkg.tar.gz" });
@@ -412,10 +418,11 @@ pub async fn download_proxy_binary(folder_name: &str, base_name: &str) -> Result
 
     #[cfg(target_os = "windows")]
     {
+        let escape_ps = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
         let ps_cmd = format!(
             "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-            archive_path.display(),
-            extract_dir.display()
+            escape_ps(&archive_path),
+            escape_ps(&extract_dir)
         );
         let status = tokio::process::Command::new("powershell")
             .arg("-NoProfile")
@@ -692,14 +699,15 @@ pub async fn start_warp(app: tauri::AppHandle) -> Result<ProxyStatus, String> {
             .arg("-c")
             .arg(&config_path)
             .arg("register")
-            .arg("-a");
+            .arg("-a")
+            .kill_on_drop(true);
 
         #[cfg(target_os = "windows")]
         reg_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = reg_cmd
-            .output()
+        let output = tokio::time::timeout(std::time::Duration::from_secs(30), reg_cmd.output())
             .await
+            .map_err(|_| "WARP registration timed out".to_string())?
             .map_err(|e| format!("Failed to register WARP client: {}", e))?;
 
         if !output.status.success() {

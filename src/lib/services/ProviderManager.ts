@@ -447,6 +447,9 @@ export class ProviderManager {
         signal,
       );
     } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw error;
+      }
       console.error("Error in search posts function:", error);
       throw new Error(
         getErrorMessage(
@@ -555,7 +558,10 @@ export class ProviderManager {
         if (stream.drm.certificateUrl) publicHttpUrl(stream.drm.certificateUrl);
       }
       if (stream.localBaseDir) throw new Error('Providers cannot supply local file directories');
-      for (const subtitle of stream.subtitles || []) publicHttpUrl(subtitle.uri);
+      for (const subtitle of stream.subtitles || []) {
+        const subUrl = subtitle.uri || (subtitle as any).url;
+        if (subUrl) publicHttpUrl(subUrl);
+      }
       const headers =
         stream.headers && typeof stream.headers === "object"
           ? stream.headers
@@ -651,19 +657,24 @@ export class ProviderManager {
           : null;
 
         let res;
-        try {
-          res = await axios.get(testUrl, { timeout: 2000 });
-          settingsAuthor = undefined;
-        } catch {
-          if (sourceUrl) {
-            settingsAuthor = source?.author;
-            res = await axios.get(sourceUrl, {
-              timeout: 8000,
-              // Use the active platform's networking and source credentials.
-              adapter: platformAxiosAdapter,
-              headers: getSourceRequestHeaders(source?.author, sourceUrl),
-            });
+        if (extensionManager.isTestMode()) {
+          try {
+            res = await axios.get(testUrl, { timeout: 2000, responseType: "text", transformResponse: [(v) => v] });
+            settingsAuthor = undefined;
+          } catch {
+            // Fall back to configured source below
           }
+        }
+        if (!res && sourceUrl) {
+          settingsAuthor = source?.author;
+          res = await axios.get(sourceUrl, {
+            timeout: 8000,
+            responseType: "text",
+            transformResponse: [(v) => v],
+            // Use the active platform's networking and source credentials.
+            adapter: platformAxiosAdapter,
+            headers: getSourceRequestHeaders(source?.author, sourceUrl),
+          });
         }
 
         if (res?.data) {

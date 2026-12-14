@@ -610,6 +610,10 @@ export class ExtensionManager {
   /**
    * Enable/disable test mode
    */
+  isTestMode(): boolean {
+    return this.testMode;
+  }
+
   setTestMode(enabled: boolean): void {
     this.testMode = enabled;
     console.log(`Test mode ${enabled ? "enabled" : "disabled"}`);
