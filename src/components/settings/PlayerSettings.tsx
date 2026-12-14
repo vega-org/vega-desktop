@@ -216,23 +216,23 @@ export const PlayerControlsSettings: React.FC = () => {
     syncTorrentConfig()
       .then(() => {
         if (!settingsStorage.isTorrentEnabled()) return;
-        const activeTorrents = Object.entries(
-          useDownloadStore.getState().downloads,
-        ).filter(
-          ([, item]) => item.isTorrent && item.status === "downloading",
-        );
-        if (activeTorrents.length > 0) {
-          useDownloadStore.setState((state) => {
-            const downloads = { ...state.downloads };
-            for (const [id, item] of activeTorrents) {
+        let requeued = false;
+        useDownloadStore.setState((state) => {
+          let downloads: typeof state.downloads | null = null;
+          for (const [id, current] of Object.entries(state.downloads)) {
+            if (current.isTorrent && current.status === "downloading") {
+              if (!downloads) downloads = { ...state.downloads };
               downloads[id] = {
-                ...item,
+                ...current,
                 status: "queued",
                 torrentInfoHash: undefined,
               };
+              requeued = true;
             }
-            return { downloads };
-          });
+          }
+          return downloads ? { downloads } : state;
+        });
+        if (requeued) {
           startTorrentPolling();
           useDownloadStore.getState().scheduleDownloads();
         }
