@@ -93,7 +93,7 @@ test('Issue #13: HtmlVideoEngine preserves buffered cache on in-range seek and V
   assert.match(player, /prepareVlcPlaybackTarget/);
   // Rust VLC launcher strips \\?\ prefix, passes -- option terminator, and breaks away from Job Object
   assert.match(libRs, /strip_prefix\(r"\\\\\?\\"\)/);
-  assert.match(libRs, /command\.arg\("--"\)/);
+  assert.match(libRs, /(?:command\.arg\("--"\)|args\.push\("--"\.to_string\(\)\))/);
   assert.match(libRs, /CREATE_BREAKAWAY_FROM_JOB/);
   assert.match(guardRs, /JOB_OBJECT_LIMIT_BREAKAWAY_OK/);
 });
