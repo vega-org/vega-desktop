@@ -204,7 +204,7 @@ function AmbientBackgroundInner({
 
   const glStateRef = useRef<GlState | null>(null);
   const fallback2dRef = useRef<Fallback2dState | null>(null);
-  const rendererKindRef = useRef<"uninitialized" | "webgl" | "2d">("uninitialized");
+  const rendererKindRef = useRef<"uninitialized" | "webgl" | "2d" | "lost">("uninitialized");
 
   const configRef = useRef({ intensity, spread, responseMs });
   configRef.current = { intensity, spread, responseMs };
@@ -292,6 +292,11 @@ function AmbientBackgroundInner({
       if (canvas.width !== physW || canvas.height !== physH) {
         canvas.width = physW;
         canvas.height = physH;
+      }
+
+      if (rendererKindRef.current === "lost") {
+        lastFrameTimeRef.current = 0;
+        return;
       }
 
       if (rendererKindRef.current === "uninitialized") {
@@ -543,14 +548,7 @@ function AmbientBackgroundInner({
     const handleContextLost = (event: Event) => {
       event.preventDefault();
       glStateRef.current = null;
-      const fallback = init2dState(canvas);
-      if (fallback) {
-        fallback2dRef.current = fallback;
-        rendererKindRef.current = "2d";
-      } else {
-        rendererKindRef.current = "uninitialized";
-      }
-      scheduleDrawRef.current();
+      rendererKindRef.current = "lost";
     };
     const handleContextRestored = () => {
       const glState = initGlState(canvas);
