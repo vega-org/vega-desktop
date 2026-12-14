@@ -192,6 +192,28 @@ fn decode_latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| b as char).collect()
 }
 
+/// Returns true if `decode_subtitle_bytes` handles this encoding directly.
+/// Explicit charsets outside this set should be passed through raw so players
+/// such as MPV can decode them using their configured `sub-codepage`.
+pub fn is_supported_subtitle_encoding(encoding: Option<&str>) -> bool {
+    let enc = encoding.unwrap_or("auto").trim().to_ascii_lowercase();
+    matches!(
+        enc.as_str(),
+        ""
+            | "auto"
+            | "utf-8"
+            | "utf8"
+            | "utf-16le"
+            | "utf16le"
+            | "utf-16be"
+            | "utf16be"
+            | "windows-1252"
+            | "cp1252"
+            | "iso-8859-1"
+            | "latin1"
+    )
+}
+
 /// Decodes raw subtitle bytes into clean UTF-8 text.
 /// Supports `auto`, `utf-8`, `utf-16le`, `utf-16be`, `windows-1252`, `iso-8859-1`,
 /// and automatically repairs double-encoded UTF-8 mojibake (e.g. Bengali/Indic/Arabic/CJK).
@@ -276,5 +298,17 @@ mod tests {
 
         let french = "À la maison, c'est déjà l'été !";
         assert_eq!(repair_mojibake(french), french);
+    }
+
+    #[test]
+    fn identifies_supported_and_passthrough_encodings() {
+        assert!(is_supported_subtitle_encoding(None));
+        assert!(is_supported_subtitle_encoding(Some("auto")));
+        assert!(is_supported_subtitle_encoding(Some("UTF-8")));
+        assert!(is_supported_subtitle_encoding(Some("windows-1252")));
+        assert!(is_supported_subtitle_encoding(Some("iso-8859-1")));
+        assert!(!is_supported_subtitle_encoding(Some("windows-1256")));
+        assert!(!is_supported_subtitle_encoding(Some("shift_jis")));
+        assert!(!is_supported_subtitle_encoding(Some("gbk")));
     }
 }

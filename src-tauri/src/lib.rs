@@ -554,30 +554,22 @@ fn open_external_player(
         ));
     }
 
-    let mut command = std::process::Command::new(&path);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        // Break away from Vega's Job Object so closing Vega does not kill VLC.
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
-        command.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
-    }
-    command.arg("--fullscreen");
+    let mut args = vec!["--fullscreen".to_string()];
     if let Some(headers) = headers {
         for (name, value) in headers {
             match name.to_ascii_lowercase().as_str() {
                 "user-agent" => {
-                    command.arg(format!("--http-user-agent={value}"));
+                    args.push(format!("--http-user-agent={value}"));
                 }
                 "referer" | "referrer" => {
-                    command.arg(format!("--http-referrer={value}"));
+                    args.push(format!("--http-referrer={value}"));
                 }
                 _ => {}
             }
         }
     }
     // End of options so stream URLs or filenames cannot inject VLC CLI flags.
-    command.arg("--");
+    args.push("--".to_string());
 
     let trimmed_url = url.trim();
     let local_path = std::path::Path::new(trimmed_url);
@@ -603,8 +595,8 @@ fn open_external_player(
             }
         };
         #[cfg(not(target_os = "windows"))]
-        let resolved_arg = canonical_path;
-        command.arg(resolved_arg);
+        let resolved_arg = canonical_path.to_string_lossy().into_owned();
+        args.push(resolved_arg);
     } else {
         let lower = trimmed_url.to_ascii_lowercase();
         if !(lower.starts_with("http://")
@@ -613,13 +605,32 @@ fn open_external_player(
         {
             return Err("Unsupported stream URL scheme for VLC".to_string());
         }
-        command.arg(trimmed_url);
+        args.push(trimmed_url.to_string());
     }
 
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Failed to launch VLC: {error}"))
+    let spawn_vlc = |breakaway: bool| {
+        let mut command = std::process::Command::new(&path);
+        #[cfg(target_os = "windows")]
+        if breakaway {
+            use std::os::windows::process::CommandExt;
+            // Break away from Vega's Job Object so closing Vega does not kill VLC.
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+            command.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = breakaway;
+        command.args(&args);
+        command.spawn()
+    };
+
+    match spawn_vlc(cfg!(target_os = "windows")) {
+        Ok(_) => Ok(()),
+        #[cfg(target_os = "windows")]
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => spawn_vlc(false)
+            .map(|_| ())
+            .map_err(|retry_error| format!("Failed to launch VLC: {retry_error}")),
+        Err(error) => Err(format!("Failed to launch VLC: {error}")),
+    }
 }
 
 #[tauri::command]

@@ -1331,6 +1331,8 @@ async fn handle_subs(
     }
 }
 
+const MAX_SUBTITLE_BYTES: usize = 16 * 1024 * 1024;
+
 async fn handle_external_subtitle(
     State(state): State<ProxyState>,
     Query(query): Query<ExternalSubtitleQuery>,
@@ -1343,10 +1345,36 @@ async fn handle_external_subtitle(
     );
     let client = state.client.read().await.clone();
     let response = fetch_with_retry(&client, &query.url, &headers_map, None, "subtitle").await?;
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_SUBTITLE_BYTES as u64)
+    {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if bytes.len() + chunk.len() > MAX_SUBTITLE_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !crate::subtitle_encoding::is_supported_subtitle_encoding(query.encoding.as_deref()) {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(
+                header::CONTENT_TYPE,
+                content_type.as_deref().unwrap_or("application/octet-stream"),
+            )
+            .body(Body::from(bytes))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+    }
     let decoded =
         crate::subtitle_encoding::decode_subtitle_bytes(&bytes, query.encoding.as_deref());
     Response::builder()
