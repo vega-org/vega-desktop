@@ -95,9 +95,11 @@ const settingsSearchUrl = await compileModule("../src/lib/settingsSearch.ts", {
   "./storage/StorageService": storageFacadeUrl,
 });
 
+const providerSourcesUrl = await compileModule("../src/lib/providers/providerSources.ts");
 const extensionStorageUrl = await compileModule("../src/lib/storage/extensionStorage.ts", {
   "./StorageService": storageFacadeUrl,
   "./sourceTokenStorage": moduleUrl(`export const sourceTokenStorage = { delete() {} };`),
+  "../providers/providerSources": providerSourcesUrl,
 });
 const helpersMockUrl = moduleUrl(`
   export const createProviderSource = (input) => ({ author: "demo", url: "https://example.com/" + input });
@@ -109,6 +111,7 @@ const localBundleUrl = await compileModule("../src/lib/services/localProviderBun
   "../storage/extensionStorage": extensionStorageUrl,
   "../storage/StorageService": storageFacadeUrl,
   "../utils/helpers": helpersMockUrl,
+  "../providers/providerSources": providerSourcesUrl,
   "./providerVersion": providerVersionUrl,
 });
 const offlineContinueWatchingUrl = await compileModule(

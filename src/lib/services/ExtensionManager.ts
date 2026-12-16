@@ -1,5 +1,6 @@
 import {ProviderVersionMismatchError, validateProviderModuleVersion, validateProviderModuleSet} from './providerVersion';
 import { isLocalFileSourceUrl, readLocalBundledManifest, readLocalBundledModules } from './localProviderBundle';
+import { parseManifestPayload } from '../providers/providerSources';
 import axios from "axios";
 import { platformAxiosAdapter } from "../../platform/network";
 import {
@@ -186,11 +187,9 @@ export class ExtensionManager {
           : getSourceRequestHeaders(activeSource.author, manifestUrl),
       });
 
-      if (!response.data || !Array.isArray(response.data)) {
-        throw new Error("Invalid manifest format");
-      }
+      const { items, name: manifestName } = parseManifestPayload(response.data);
 
-      const providers: ProviderExtension[] = response.data
+      const providers: ProviderExtension[] = items
         // A path that leaves the source folder is unsafe; skip that entry.
         .filter(
           (item: any) =>
@@ -210,6 +209,13 @@ export class ExtensionManager {
           ...(item.path ? { path: item.path } : {}),
           ...(item.integrity === undefined ? {} : {integrity:parseProviderIntegrity(item.integrity)}),
         }));
+
+      if (!this.testMode) {
+        extensionStorage.setProviderSourceName?.(
+          activeSource.author,
+          manifestName,
+        );
+      }
 
       // Cache the manifest
       extensionStorage.setManifestCache(providers, activeSource.author);

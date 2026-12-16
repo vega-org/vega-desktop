@@ -1,6 +1,7 @@
 import {mainStorage} from './StorageService';
 import {sourceTokenStorage} from './sourceTokenStorage';
 import type {ProviderIntegrity} from '../services/providerIntegrity';
+import {normalizeSourceName} from '../providers/providerSources';
 
 /**
  * Provider Source
@@ -11,6 +12,7 @@ export interface ProviderSource {
   url: string;
   /** Custom sources only; others use `${url}/manifest.json`. */
   manifestUrl?: string;
+  name?: string;
   isDefault?: boolean;
 }
 
@@ -112,13 +114,19 @@ export class ExtensionStorage {
   /**
    * Add provider sources
    */
-  addProviderSources(author: string, url: string, manifestUrl?: string): void {
+  addProviderSources(
+    author: string,
+    url: string,
+    manifestUrl?: string,
+    name?: string,
+  ): void {
     const normalizedAuthor = author.trim();
     const normalizedUrl = this.normalizeUrl(url);
     if (!normalizedAuthor || !normalizedUrl) {
       return;
     }
 
+    const normalizedName = normalizeSourceName(name);
     const sources =
       mainStorage.getArray<ProviderSource>(ExtensionKeys.PROVIDER_SOURCES) ||
       [];
@@ -134,12 +142,20 @@ export class ExtensionStorage {
       } else {
         delete updated.manifestUrl;
       }
+      if (name !== undefined) {
+        if (normalizedName !== undefined) {
+          updated.name = normalizedName;
+        } else {
+          delete updated.name;
+        }
+      }
       sources[existingIndex] = updated;
     } else {
       sources.push({
         author: normalizedAuthor,
         url: normalizedUrl,
         ...(manifestUrl ? {manifestUrl} : {}),
+        ...(normalizedName ? {name: normalizedName} : {}),
         isDefault: sources.length === 0,
       });
     }
@@ -214,6 +230,33 @@ export class ExtensionStorage {
       ...s,
       isDefault: s.author === author,
     }));
+    mainStorage.setArray(ExtensionKeys.PROVIDER_SOURCES, updated);
+  }
+
+  /**
+   * Update manifest display name for a stored source
+   */
+  setProviderSourceName(author: string, name?: string): void {
+    const sources = this.getProviderSources();
+    const index = sources.findIndex(s => s.author === author);
+    if (index < 0) {
+      return;
+    }
+
+    const nextName = normalizeSourceName(name);
+    if ((sources[index].name ?? undefined) === nextName) {
+      return;
+    }
+
+    const updated = [...sources];
+    const nextSource: ProviderSource = {...updated[index]};
+    if (nextName !== undefined) {
+      nextSource.name = nextName;
+    } else {
+      delete nextSource.name;
+    }
+    updated[index] = nextSource;
+
     mainStorage.setArray(ExtensionKeys.PROVIDER_SOURCES, updated);
   }
 

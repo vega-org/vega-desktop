@@ -34,6 +34,7 @@ function fixture(app) {
   }
   const settings=load('storage/SettingsStorage.ts',{
     './StorageService':{mainStorage},'@tauri-apps/api/core':{},'../../platform/host':{},'../../platform/deviceLayout':{},
+    'react-native':{Platform:{OS:'android'}},'../../theme/backgrounds':{},
     '../player/controlStyle':{},'../player/controlLayout':{},'../downloadLocation':{},
     './settingsKeys':existsSync(new URL('storage/settingsKeys.ts',root))?load('storage/settingsKeys.ts',{}):{},
   });
@@ -48,6 +49,7 @@ function fixture(app) {
     './localProviderBundle':{isLocalFileSourceUrl:()=>false,readLocalBundledManifest:()=>null,readLocalBundledModules:()=>null},
     './sourceRequests':{validateSourceTransport(){},getSourceRequestHeaders:()=>({}),throwIfRateLimited(){},throwIfSourceForbidden(){}},
     './providerIntegrity':{verifyProviderModule:async()=>{}},
+    '../providers/providerSources':load('providers/providerSources.ts',{}),
   });
   const fetchManifest=extensionManager.fetchManifest.bind(extensionManager);
   extensionManager.initialize=async()=>{};

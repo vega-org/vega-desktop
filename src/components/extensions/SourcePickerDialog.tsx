@@ -4,6 +4,7 @@ import { LuBlocks as Blocks, LuCheck as Check, LuLock as Lock, LuTrash2 as Trash
 import { FocusableButton } from "../layout/FocusableButton";
 import { useDialogFocusBoundary } from "../../lib/hooks/useDialogFocusBoundary";
 import { ProviderSource } from "../../lib/storage/extensionStorage";
+import { getProviderSourceDisplayName } from "../../lib/providers/providerSources";
 import { sourceTokenStorage } from "../../lib/storage/sourceTokenStorage";
 
 interface SourcePickerDialogProps {
@@ -69,6 +70,7 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
             <div className="source-picker-list">
               {sources.map((source) => {
                 const selected = activeSource?.author === source.author;
+                const displayName = getProviderSourceDisplayName(source);
                 return (
                   <div
                     className={`source-picker-item${selected ? " selected" : ""}`}
@@ -88,7 +90,7 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
                       </span>
                       <div className="source-picker-copy">
                         <strong>
-                          {source.author}
+                          {displayName}
                           {sourceTokenStorage.has(source.author) && (
                             <Lock
                               size={13}
@@ -105,8 +107,8 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
                       className="source-picker-remove"
                       focusKey={`SOURCE_PICKER_REMOVE_${source.author}`}
                       onClick={() => onRequestRemoveSource(source)}
-                      title={`Remove ${source.author}`}
-                      aria-label={`Remove ${source.author}`}
+                      title={`Remove ${displayName}`}
+                      aria-label={`Remove ${displayName}`}
                     >
                       <Trash2 size={18} />
                     </FocusableButton>

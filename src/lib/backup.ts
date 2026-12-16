@@ -249,9 +249,14 @@ const isProviderModule = (value: unknown): value is ProviderModule =>
   !!(value as ProviderModule).modules &&
   typeof (value as ProviderModule).modules === 'object';
 
-const isProviderSource = (value: unknown): value is ProviderSource =>
-  typeof (value as ProviderSource)?.author === 'string' &&
-  typeof (value as ProviderSource)?.url === 'string';
+const isProviderSource = (value: unknown): value is ProviderSource => {
+  const source = value as ProviderSource;
+  return (
+    typeof source?.author === 'string' &&
+    typeof source?.url === 'string' &&
+    (source.name === undefined || typeof source.name === 'string')
+  );
+};
 
 const parseWatchProgress = (raw?: string): WatchProgress | null => {
   if (!raw || !raw.startsWith('{')) return null;

@@ -24,6 +24,7 @@ import { FocusableButton } from "../components/layout/FocusableButton";
 import { extensionManager } from "../lib/services/ExtensionManager";
 import { updateProvidersService } from "../lib/services/UpdateProviders";
 import { deprecatedProviderKeys } from "../lib/providers/deprecatedProviders";
+import { getProviderSourceDisplayName } from "../lib/providers/providerSources";
 import {
   deleteLocalProviderBundle,
   isLocalFileSourceUrl,
@@ -81,8 +82,10 @@ const isSameProvider = (
 
 const ProviderIdentity = ({
   provider,
+  sourceLabel,
 }: {
   provider: ProviderExtension;
+  sourceLabel?: string;
 }) => (
   <div className="provider-identity">
     <div className="provider-icon" aria-hidden="true">
@@ -98,7 +101,9 @@ const ProviderIdentity = ({
             NSFW
           </span>
         )}
-        <span className="provider-chip source">{provider.source?.author}</span>
+        <span className="provider-chip source">
+          {sourceLabel || provider.source?.author}
+        </span>
       </div>
     </div>
   </div>
@@ -115,6 +120,13 @@ export const ExtensionsPage: React.FC = () => {
   } = useContentStore();
 
   const [sources, setSources] = useState<ProviderSource[]>([]);
+  const sourceLabelByAuthor = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const source of sources) {
+      labels.set(source.author, getProviderSourceDisplayName(source));
+    }
+    return labels;
+  }, [sources]);
   const [activeSource, setActiveSource] = useState<ProviderSource | null>(null);
   const [inputValue, setInputValue] = useState("");
   const [isPrivateSource, setIsPrivateSource] = useState(false);
@@ -213,6 +225,16 @@ export const ExtensionsPage: React.FC = () => {
       setRefreshing(true);
       setError("");
       const providers = await extensionManager.fetchManifest(source, true);
+      const nextSources = extensionStorage.getProviderSources();
+      setSources(nextSources);
+      setActiveSource((prev) => {
+        const targetAuthor = prev?.author || source.author;
+        return (
+          nextSources.find((item) => item.author === targetAuthor) ??
+          nextSources.find((item) => item.author === source.author) ??
+          source
+        );
+      });
       setAvailableProviders(providers);
       await updateProvidersService.checkForUpdatesAndAutoUpdate(true);
       setInstalledProviders(extensionStorage.getInstalledProviders());
@@ -424,11 +446,12 @@ export const ExtensionsPage: React.FC = () => {
       }
       resetAddSourceForm();
       setShowAddSource(false);
+      const importedLabel = getProviderSourceDisplayName(result.source);
       toast({
         title: "Providers imported",
         message: result.autoInstalledProvider
-          ? `Imported ${result.source.author} and installed ${result.autoInstalledProvider.display_name}`
-          : `Imported ${result.providers.length} providers from ${result.source.author}`,
+          ? `Imported ${importedLabel} and installed ${result.autoInstalledProvider.display_name}`
+          : `Imported ${result.providers.length} providers from ${importedLabel}`,
         type: "success",
       });
     } catch (caughtError: unknown) {
@@ -688,7 +711,11 @@ export const ExtensionsPage: React.FC = () => {
               <small>
                 {activeSource ? "Active source" : "No source selected"}
               </small>
-              <strong>{activeSource?.author ?? "Add a source to begin"}</strong>
+              <strong>
+                {activeSource
+                  ? getProviderSourceDisplayName(activeSource)
+                  : "Add a source to begin"}
+              </strong>
             </span>
             <ChevronDown size={20} />
           </FocusableButton>
@@ -743,6 +770,9 @@ export const ExtensionsPage: React.FC = () => {
           <div className="providers-list">
             {providers.map((provider) => {
               const key = providerKey(provider);
+              const sourceLabel =
+                sourceLabelByAuthor.get(provider.source?.author || "") ||
+                provider.source?.author;
               const installed = installedProviders.some((item) =>
                 isSameProvider(item, provider),
               );
@@ -771,10 +801,16 @@ export const ExtensionsPage: React.FC = () => {
                       aria-label={`Use ${provider.display_name}`}
                       focusKey={`PROVIDER_USE_${key}`}
                     >
-                      <ProviderIdentity provider={provider} />
+                      <ProviderIdentity
+                        provider={provider}
+                        sourceLabel={sourceLabel}
+                      />
                     </FocusableButton>
                   ) : (
-                    <ProviderIdentity provider={provider} />
+                    <ProviderIdentity
+                      provider={provider}
+                      sourceLabel={sourceLabel}
+                    />
                   )}
                   <div
                     className="provider-actions"
@@ -918,7 +954,7 @@ export const ExtensionsPage: React.FC = () => {
               setTimeout(() => setFocus("EXTENSIONS_SOURCE_PICKER"), 50);
           }
         }}
-        title={`Remove ${sourceToRemove?.author}?`}
+        title={`Remove ${getProviderSourceDisplayName(sourceToRemove)}?`}
         description="Providers installed from this source will also be removed from this device."
         confirmLabel="Remove source"
         focusKeyPrefix="REMOVE_SOURCE"
