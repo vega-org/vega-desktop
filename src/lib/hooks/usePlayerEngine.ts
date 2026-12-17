@@ -219,13 +219,26 @@ export function usePlayerEngine(
   }, [setupEngine, videoRef]);
 
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+    // Android WebView has no Screen Wake Lock API; MainActivity exposes a native bridge.
+    const screenBridge =
+      typeof window === "undefined"
+        ? null
+        : ((window as unknown as {
+            VegaScreen?: { setKeepScreenOn: (keepOn: boolean) => void };
+          }).VegaScreen ?? null);
+    const supportsWakeLock =
+      typeof navigator !== "undefined" && "wakeLock" in navigator;
+    if (!screenBridge && !supportsWakeLock) return;
     let wakeLock: any = null;
     let isReleased = false;
 
     const requestLock = async () => {
+      if (engineState.isPaused || isReleased) return;
       try {
-        if (!engineState.isPaused && !wakeLock && !isReleased) {
+        screenBridge?.setKeepScreenOn(true);
+      } catch {}
+      try {
+        if (supportsWakeLock && !wakeLock) {
           wakeLock = await (navigator as any).wakeLock.request("screen");
           wakeLock.addEventListener?.("release", () => {
             wakeLock = null;
@@ -235,6 +248,9 @@ export function usePlayerEngine(
     };
 
     const releaseLock = async () => {
+      try {
+        screenBridge?.setKeepScreenOn(false);
+      } catch {}
       try {
         if (wakeLock) {
           await wakeLock.release();
