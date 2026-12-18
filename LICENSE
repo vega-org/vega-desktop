@@ -1,0 +1,114 @@
+Vega Noncommercial Share-Alike License 1.0
+
+1. Scope and permission
+
+"Vega" means the original material that its copyright holders expressly
+offer under this license. "You" means the person or organization exercising
+these permissions. A "covered work" is Vega or a work based on Vega that
+requires permission from Vega's copyright holders under copyright law.
+This includes a modified or renamed app and an app incorporating covered
+code. Merely distributing an independent program alongside Vega does not
+make that program a covered work.
+
+Each copyright holder grants you a worldwide, royalty-free, nonexclusive
+license, for the duration of copyright, to use, copy, study, modify, run,
+display and distribute their covered material for noncommercial purposes,
+subject to the conditions below. Each recipient receives these permissions
+directly from the relevant copyright holders. You need not publish changes
+you keep private.
+
+2. No commercial use or monetization
+
+You may not use a covered work for commercial advantage, business operations
+or financial gain, directly or indirectly, for yourself or another party.
+You may not monetize a covered work, even if users can download it for free
+or you earn no profit. These restrictions include the following activities.
+
+- Selling, renting or licensing access to the app, its code or its features.
+- Charging for downloads, subscriptions, upgrades, support or hosted access.
+- Earning advertising, sponsorship, referral or affiliate revenue from it.
+- Using it to solicit donations, tips or other payments.
+- Bundling it with a paid product or using it to provide, promote or operate
+  a commercial product or service, including internal business use.
+
+Commercial use requires separate prior written permission from all relevant
+rights holders or their authorized representatives. This license grants no
+such permission.
+
+3. Public source and same-license distribution
+
+Distribution includes sharing source or binaries with another person or
+organization, whether publicly or privately, including through an app store,
+a website or a direct download. If you distribute a covered work, you must
+meet all of the following conditions.
+
+- Offer the entire covered work, including your modifications, under this
+  same license, version 1.0. Include this license and the applicable NOTICE.
+  Do not add legal or technical restrictions on the rights granted here.
+- By the time you distribute a version, publish its complete corresponding
+  source at a working public URL. Anyone must be able to download it without
+  payment, registration or a request for access. Keep it available while
+  you distribute that version and for three years after you last distribute
+  it. Each distributed version must have an identifiable matching revision.
+- Provide the preferred form for modifying the work, including your changes,
+  build and installation instructions, scripts, dependency versions, patches
+  and configuration templates needed to build and run that version. Link
+  to the exact versions of separately available dependencies. Do not publish
+  private keys, credentials or user data. Explain how to supply replacements.
+- Put the source URL and matching version or revision in the distribution
+  documentation and on the download or listing page you control. A link to
+  unmodified upstream code is insufficient for a modified version.
+
+If you let others interact remotely with a modified covered work on a
+server, the same licensing, source and credit requirements apply even if
+you never distribute a copy. Display a prominent source link in the user
+interface. Keep each version's source publicly available throughout its
+operation and for three years after you last make it available to users.
+
+4. Credit and changes
+
+Keep all applicable copyright, attribution and license notices. Include the
+following credit and the original project URL from NOTICE in the source
+distribution, documentation and any app listing you control.
+
+    Based on Vega, developed by Vega Org and its contributors.
+
+Every distributed app must also display this credit, the original project
+URL and a working link to its own corresponding source in a readily
+accessible About, Credits or Legal screen. The credit must be legible and
+available without signing in. For software without a graphical interface,
+include the same information in its help or equivalent user-facing output.
+
+If you distribute a modified version, identify who maintains it, describe
+the significant changes and date them. Unless authorized by Vega Org, label
+the modified version "Unofficial modification of Vega" alongside the credit.
+Do not imply that Vega Org or its contributors endorse your version.
+
+5. Other rights and earlier versions
+
+This license grants no trademark rights. You may refer to Vega by name to
+give the required credit and accurately describe origin. See TRADEMARK.md.
+
+Separately licensed material remains subject to its own terms. Nothing here
+limits permissions granted independently, rights in earlier versions or
+exceptions and limitations under applicable law. Preserve third-party
+notices and comply with applicable source, modification, reverse engineering
+and relinking rights. If you cannot meet all applicable distribution terms
+together, do not distribute the combination.
+
+6. Termination
+
+Your permissions terminate automatically if you violate these conditions.
+They are reinstated when you fully correct the violation within 30 days
+after first receiving written notice of it from a copyright holder, provided
+this is your first notice from that holder. Otherwise, reinstatement requires
+that holder's written consent. Termination does not end the rights of other
+recipients who comply. Obligations for copies already distributed survive.
+
+7. Warranty and liability
+
+To the fullest extent permitted by law, the work is provided as is, without
+warranties of any kind, including merchantability, fitness for a particular
+purpose and noninfringement. No copyright holder or contributor is liable
+for damages arising from the work or its use except where the law requires
+otherwise.

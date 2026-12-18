@@ -1,0 +1,16 @@
+Vega Desktop
+
+Based on Vega, developed by Vega Org and its contributors.
+https://github.com/vega-org/vega-desktop
+
+Copyright in each contribution remains with its respective rights holder.
+Contributor history is available at https://github.com/vega-org/vega-desktop/graphs/contributors
+and in the Git history of the corresponding revision.
+
+The Vega Noncommercial Share-Alike License 1.0 applies only to material
+offered under it by the relevant rights holders. See LICENSE. For licensing
+inquiries, contact the project maintainers through https://github.com/vega-org.
+
+Third-party software, including the libmedia playback components, retains
+its own licenses and notices. See the corresponding dependency sources and
+the notices accompanying each build. No earlier grant is revoked.
