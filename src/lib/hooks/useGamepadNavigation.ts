@@ -15,6 +15,23 @@ const INITIAL_DELAY_MS = 400;
 const REPEAT_INTERVAL_MS = 90;
 const STICK_DEADZONE = 0.45;
 
+// Never touch the Gamepad API on Android (Android TV APK, Android browsers).
+//
+// As soon as a page calls navigator.getGamepads() or listens for "gamepadconnected",
+// Chromium's Android GamepadList starts consuming KEYCODE_DPAD_* events from every input
+// device whose sources include SOURCE_JOYSTICK. Many Bluetooth TV remotes (Sony Bravia,
+// TCL, ...) register as KEYBOARD|DPAD|JOYSTICK, so their arrow presses stop arriving as
+// keydown events and only show up as sampled gamepad button state. Re-synthesising key
+// events from rAF polling loses quick taps and the first press, repeats badly and produces
+// untrusted events without keyCode. v2.0.4 never used the Gamepad API and the remote worked.
+//
+// Android already delivers D-pad input from real game controllers as native arrow keys while
+// the Gamepad API is inactive, and MainActivity maps controller A/B to OK/Back.
+export function isGamepadApiSafe(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return !/android/i.test(navigator.userAgent);
+}
+
 export function useGamepadNavigation() {
   const [enabled, setEnabled] = useState(() => settingsStorage.isTvModeEnabled());
   const rafRef = useRef<number | null>(null);
@@ -37,7 +54,7 @@ export function useGamepadNavigation() {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !isGamepadApiSafe()) return;
     const stop = () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;

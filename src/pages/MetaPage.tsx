@@ -451,6 +451,12 @@ export const MetaPage: React.FC = () => {
       });
   }, [downloadList, dialogContext, link]);
 
+  const { rows, type: rowType } = seasonRows(activeSeason, episodeList, info?.type);
+  const chronologicalRows = useMemo(
+    () => toChronologicalEpisodes(rows, activeSeason?.title || ""),
+    [rows, activeSeason?.title],
+  );
+
   const isThemeLoading = dynamicThemeEnabled && (isLoading || !paletteReady);
   if ((isLoading && !info) || isThemeLoading) {
     return <ContentDetailSkeleton />;
@@ -747,11 +753,6 @@ export const MetaPage: React.FC = () => {
     setDialogError(null);
   };
 
-  const { rows, type: rowType } = seasonRows(activeSeason, episodeList, info.type);
-  const chronologicalRows = useMemo(
-    () => toChronologicalEpisodes(rows, activeSeason?.title || ""),
-    [rows, activeSeason?.title],
-  );
   const displayedRows = rows
     .map((episode: any, sourceIndex: number) => ({ episode, sourceIndex }))
     .filter(({ episode }) =>
