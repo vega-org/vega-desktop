@@ -320,3 +320,21 @@ test('MainActivity wires VegaScreen bridge and maps controller A/B to native OK/
   assert.match(kt, /KeyEvent\.KEYCODE_BUTTON_A\s*->\s*KeyEvent\.KEYCODE_DPAD_CENTER/);
   assert.match(kt, /KeyEvent\.KEYCODE_BUTTON_B\s*->\s*KeyEvent\.KEYCODE_BACK/);
 });
+
+test('MetaPage calls all React hooks before any early return (prevents black screen Error #310)', () => {
+  const src = readFileSync(
+    new URL('../src/pages/MetaPage.tsx', import.meta.url),
+    'utf8',
+  );
+  const firstEarlyReturn = src.indexOf('return <ContentDetailSkeleton />');
+  assert.ok(firstEarlyReturn > 0, 'expected ContentDetailSkeleton early return');
+  const afterEarlyReturn = src.slice(firstEarlyReturn);
+  const hookAfterReturn = afterEarlyReturn.match(
+    /\buse(?:State|Effect|Memo|Callback|Ref|LayoutEffect|Context|Reducer)\s*\(/,
+  );
+  assert.equal(
+    hookAfterReturn,
+    null,
+    `found React hook called after early return in MetaPage.tsx: ${hookAfterReturn?.[0]}`,
+  );
+});
