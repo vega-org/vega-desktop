@@ -4,6 +4,7 @@ import useLocalContentStore from '../zustand/localContentStore';
 import {localContentId, localContentInfo} from '../localContent/library';
 import {scanEpisodes} from '../localContent/model';
 import {listLocalFolder} from '../localContent/files';
+import {mergeImportedIds} from '../importedIds';
 import {useEffect} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {providerManager} from '../services/ProviderManager';
@@ -158,21 +159,7 @@ export const useContentDetails = (
   );
   const mergedRating = Number(source?.rating);
   const mergedIds = source
-    ? {
-        ...baseInfo?.ids,
-        ...(sourceImdbId ? {imdb: sourceImdbId} : {}),
-        ...(sourceTmdbId ? {tmdb: sourceTmdbId} : {}),
-        ...(source.service === 'anilist' && /^\d+$/.test(source.remoteId)
-          ? {anilist: Number(source.remoteId)}
-          : source.anilistId
-            ? {anilist: source.anilistId}
-            : {}),
-        ...(source.service === 'myanimelist' && /^\d+$/.test(source.remoteId)
-          ? {mal: Number(source.remoteId)}
-          : source.malId
-            ? {mal: source.malId}
-            : {}),
-      }
+    ? mergeImportedIds(baseInfo?.ids, source, {imdb: sourceImdbId, tmdb: sourceTmdbId}, conflictingIds)
     : undefined;
   const info = baseInfo && source ? {
     ...baseInfo,
