@@ -313,7 +313,7 @@ export default function App() {
               <Route index element={<HomePage />} />
               <Route path="feed" element={
                 <Suspense fallback={
-                  <div role="status" aria-label="Loading feed" style={{display:'grid',placeItems:'center',minHeight:'50vh'}}>
+                  <div role="status" aria-label="Loading feed" className="route-loading-fallback">
                     <AnimatedHourglass />
                   </div>
                 }>
@@ -322,7 +322,7 @@ export default function App() {
               } />
               <Route path="/feed/catalog/:catalogId" element={
                 <Suspense fallback={
-                  <div role="status" aria-label="Loading catalog" style={{display:'grid',placeItems:'center',minHeight:'50vh'}}>
+                  <div role="status" aria-label="Loading catalog" className="route-loading-fallback">
                     <AnimatedHourglass />
                   </div>
                 }>

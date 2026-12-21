@@ -83,3 +83,11 @@ body.player-window-fullscreen .layout-drag-region {
 .layout-root {
   --glass-sidebar-space: 84px;
 }
+
+.route-loading-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
