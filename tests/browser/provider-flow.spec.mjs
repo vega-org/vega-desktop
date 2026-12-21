@@ -33,10 +33,13 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
   // Exercise a cold title page even if Home starts prefetching metadata.
   let releaseMetadata;
   const metadataReady = new Promise(resolve => { releaseMetadata = resolve; });
+  let releaseSpanishSub;
+  const spanishSubReady = new Promise(resolve => { releaseSpanishSub = resolve; });
   await page.route(`${base}/**`, async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (!downloadOnly && path === '/api/meta') await metadataReady;
+    if (!downloadOnly && path === '/es.srt') await spanishSubReady;
     let value;
     if (path === '/manifest.json') value = [{value: 'fixture', display_name: 'Browser Test Provider', version: '1.0.0', type: 'global'}];
     else if (path.startsWith('/dist/fixture/')) {
@@ -50,7 +53,19 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
     ];
     else if (path === '/api/stream') {
       requestedEpisodes.push(url.searchParams.get('episode'));
-      value = [{server: 'Browser fixture', type: 'mp4', link: `${base}/video.mp4`}];
+      value = [{
+        server: 'Browser fixture',
+        type: 'mp4',
+        link: `${base}/video.mp4`,
+        subtitles: downloadOnly ? [] : [
+          {title: 'English', language: 'en', uri: `${base}/en.srt`},
+          {title: 'Spanish', language: 'es', uri: `${base}/es.srt`},
+        ],
+      }];
+    } else if (path === '/en.srt') {
+      await route.fulfill({contentType: 'text/plain', headers: {'Access-Control-Allow-Origin': '*'}, body: '1\n00:00:00,000 --> 00:00:10,000\nHello\n\n'}); return;
+    } else if (path === '/es.srt') {
+      await route.fulfill({contentType: 'text/plain', headers: {'Access-Control-Allow-Origin': '*'}, body: '1\n00:00:00,000 --> 00:00:10,000\nHola\n\n'}); return;
     }
     else if (path === '/video.mp4') {
       await route.fulfill({contentType: 'video/mp4', headers: {'Access-Control-Allow-Origin': '*'}, body: readFileSync(videoPath)}); return;
@@ -117,6 +132,32 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
   await page.keyboard.press('f');
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
   await expect(page.getByRole('button', {name: 'PIP', exact: true})).toHaveCount(0);
+  if (!await page.locator('.player-controls-wrapper.visible').count()) {
+    await page.locator('.player-video-wrapper').click();
+  }
+  const subtitlesBtn = page.getByRole('button', {name: 'Subtitles', exact: true});
+  await expect(subtitlesBtn).toBeVisible();
+  await expect(subtitlesBtn).not.toHaveAttribute('aria-busy', 'true');
+  try {
+    await subtitlesBtn.click();
+    await page.locator('.inline-menu').getByRole('button', {name: /Spanish/}).click();
+    await expect(page.locator('.player-toast')).toContainText('Loading subtitles: Spanish');
+    await expect(page.locator('.player-toast .player-toast-spinner')).toBeVisible();
+    await expect(subtitlesBtn).toHaveAttribute('aria-busy', 'true');
+    await expect(subtitlesBtn.locator('.player-action-spinner')).toBeVisible();
+    await subtitlesBtn.click();
+    const spanishRow = page.locator('.inline-menu').getByRole('button', {name: /Spanish/});
+    await expect(spanishRow).toHaveAttribute('aria-busy', 'true');
+    await expect(spanishRow.locator('.inline-menu-spinner')).toBeVisible();
+  } finally {
+    releaseSpanishSub();
+  }
+  await expect(page.locator('.player-toast')).toContainText('Subtitles: Spanish');
+  await expect(page.locator('.player-toast .player-toast-spinner')).toHaveCount(0);
+  await expect(subtitlesBtn).not.toHaveAttribute('aria-busy', 'true');
+  const spanishRowDone = page.locator('.inline-menu').getByRole('button', {name: /Spanish/});
+  await expect(spanishRowDone).toHaveClass(/selected/);
+  await expect(spanishRowDone.locator('.inline-menu-spinner')).toHaveCount(0);
   await page.goto('/settings');
   await expect(page.getByRole('heading', {name: 'Settings', exact: true})).toBeVisible();
   for (const path of ['/manifest.json', '/api/posts', '/api/meta', '/api/episodes', '/api/stream']) expect(reached.has(path), path).toBe(true);

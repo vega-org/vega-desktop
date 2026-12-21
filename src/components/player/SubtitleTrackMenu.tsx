@@ -8,6 +8,7 @@ import {trackLanguage} from '../../lib/player/trackLanguage';
 
 interface SubtitleTrackMenuProps {
   subtitleTracks: MpvTrack[];
+  pendingSubtitleTrackId?: number | "no" | "auto" | "external" | null;
   subtitleDelay: number;
   onSubtitleDelayChange?: (delayMs: number) => void;
   onSelectSubtitleTrack: (id: number | "no" | "auto") => void;
@@ -18,6 +19,7 @@ interface SubtitleTrackMenuProps {
 
 export const SubtitleTrackMenu: React.FC<SubtitleTrackMenuProps> = ({
   subtitleTracks,
+  pendingSubtitleTrackId,
   subtitleDelay,
   onSubtitleDelayChange,
   onSelectSubtitleTrack,
@@ -164,18 +166,30 @@ export const SubtitleTrackMenu: React.FC<SubtitleTrackMenuProps> = ({
           </div>
         </div>
 
-        <FocusableButton
-          focusable={true}
-          focusKey="SUB_TRACK_OFF"
-          className={`inline-menu-item ${!subtitleTracks.some((t) => t.selected) ? "selected" : ""}`}
-          onClick={() => {
-            onSelectSubtitleTrack("no");
-            onClose();
-          }}
-        >
-          <span>Off</span>
-          {!subtitleTracks.some((t) => t.selected) && <Check size={14} />}
-        </FocusableButton>
+        {(() => {
+          const isOffPending = pendingSubtitleTrackId === "no";
+          const isOffSelected =
+            pendingSubtitleTrackId == null && !subtitleTracks.some((t) => t.selected);
+          return (
+            <FocusableButton
+              focusable={true}
+              focusKey="SUB_TRACK_OFF"
+              className={`inline-menu-item ${isOffSelected ? "selected" : ""} ${isOffPending ? "loading" : ""}`}
+              aria-busy={isOffPending || undefined}
+              onClick={() => {
+                onSelectSubtitleTrack("no");
+                onClose();
+              }}
+            >
+              <span>Off</span>
+              {isOffPending ? (
+                <span className="loading-spinner inline-menu-spinner" aria-hidden="true" />
+              ) : (
+                isOffSelected && <Check size={14} />
+              )}
+            </FocusableButton>
+          );
+        })()}
 
         {subtitleTracks.map((t, subIdx) => {
           const language = trackLanguage(t.lang);
@@ -183,13 +197,16 @@ export const SubtitleTrackMenu: React.FC<SubtitleTrackMenuProps> = ({
           const number = sameLanguage.findIndex(track => track.id === t.id) + 1;
           const mainLabel = `${language}${sameLanguage.length > 1 ? ` #${number}` : ''}`;
           const secondaryLabel = t.title && ![language.toLowerCase(), t.lang?.toLowerCase()].includes(t.title.toLowerCase()) ? t.title : '';
+          const isPending = pendingSubtitleTrackId === t.id;
+          const isSelected = pendingSubtitleTrackId == null && t.selected;
 
           return (
             <FocusableButton
               key={t.id}
               focusable={true}
               focusKey={`SUB_TRACK_${t.id}_${subIdx}`}
-              className={`inline-menu-item ${t.selected ? "selected" : ""}`}
+              className={`inline-menu-item ${isSelected ? "selected" : ""} ${isPending ? "loading" : ""}`}
+              aria-busy={isPending || undefined}
               onClick={() => {
                 onSelectSubtitleTrack(t.id);
                 onClose();
@@ -220,7 +237,11 @@ export const SubtitleTrackMenu: React.FC<SubtitleTrackMenuProps> = ({
                   </span>
                 )}
               </div>
-              {t.selected && <Check size={14} />}
+              {isPending ? (
+                <span className="loading-spinner inline-menu-spinner" aria-hidden="true" />
+              ) : (
+                isSelected && <Check size={14} />
+              )}
             </FocusableButton>
           );
         })}

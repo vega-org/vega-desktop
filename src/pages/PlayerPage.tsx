@@ -298,7 +298,7 @@ const formatTrackLabel = (track: {
     language &&
     title.toLocaleLowerCase() !== language.toLocaleLowerCase()
   ) {
-    return `${title} Â· ${language.toUpperCase()}`;
+    return `${title} · ${language.toUpperCase()}`;
   }
   return title || language?.toUpperCase() || `Track ${track.id}`;
 };
@@ -931,8 +931,19 @@ const DesktopPlayer: React.FC<any> = ({
     Array.isArray(state.episodeList) &&
     state.episodeList.length > 1 &&
     state.type !== "movie";
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    message: string;
+    loading?: boolean;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [pendingSubtitleTrackId, setPendingSubtitleTrackId] = useState<
+    number | "no" | "auto" | "external" | null
+  >(null);
+  const pendingSubtitleTrackIdRef = useRef<
+    number | "no" | "auto" | "external" | null
+  >(null);
+  pendingSubtitleTrackIdRef.current = pendingSubtitleTrackId;
+  const subtitleSwitchSeqRef = useRef(0);
   const controlsTimerRef = useRef<number | null>(null);
   const playerMenuOpenRef = useRef(false);
   const isScrubbingRef = useRef(false);
@@ -1138,16 +1149,92 @@ const DesktopPlayer: React.FC<any> = ({
     return () => document.body.classList.remove("player-controls-hidden");
   }, [showControls]);
 
-  const toast = useCallback((msg: string, duration = 2200) => {
-    setToastMessage(msg);
+  const toast = useCallback((msg: string, duration = 2200, loading = false) => {
+    setToastState({ message: msg, loading });
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
+      setToastState(null);
       toastTimerRef.current = null;
     }, duration);
   }, []);
+
+  useEffect(() => {
+    subtitleSwitchSeqRef.current += 1;
+    setPendingSubtitleTrackId(null);
+  }, [selectedStream?.link, activeEpisodeIndex, streamReloadNonce]);
+
+  const handleSelectSubtitleTrack = useCallback(
+    (id: number | "no" | "auto") => {
+      const seq = ++subtitleSwitchSeqRef.current;
+      appliedSubtitleForStreamRef.current = selectedStreamRef.current?.link || null;
+      setPendingSubtitleTrackId(id);
+      if (id === "no") {
+        toast("Turning subtitles off...", 10_000, true);
+        Promise.resolve(mpvRef.current.selectTrack("sid", "no"))
+          .then(() => {
+            if (subtitleSwitchSeqRef.current !== seq) return;
+            setPendingSubtitleTrackId(null);
+            saveSubtitlePreference(stateRef.current, "off");
+            toast("Subtitles: Off");
+          })
+          .catch((err) => {
+            if (subtitleSwitchSeqRef.current !== seq) return;
+            setPendingSubtitleTrackId(null);
+            console.warn("[PlayerPage] Subtitle disable failed:", err);
+            toast(err?.message || "Failed to switch subtitle track", 3000);
+          });
+        return;
+      }
+      const subTracks = mpvRef.current.subtitleTracks || [];
+      const index = subTracks.findIndex((item) => item.id === id);
+      const track = subTracks[index];
+      const label = track ? formatTrackLabel(track) : String(id);
+      toast(`Loading subtitles: ${label}...`, 20_000, true);
+      Promise.resolve(mpvRef.current.selectTrack("sid", id))
+        .then(() => {
+          if (subtitleSwitchSeqRef.current !== seq) return;
+          setPendingSubtitleTrackId(null);
+          if (track) {
+            saveSubtitlePreference(
+              stateRef.current,
+              track,
+              index >= 0 ? index : undefined,
+            );
+          }
+          toast(`Subtitles: ${label}`);
+        })
+        .catch((err) => {
+          if (subtitleSwitchSeqRef.current !== seq) return;
+          setPendingSubtitleTrackId(null);
+          console.warn("[PlayerPage] Subtitle track switch failed:", err);
+          toast(err?.message || "Failed to switch subtitle track", 3000);
+        });
+    },
+    [toast],
+  );
+
+  const handleAddSubtitleFile = useCallback(
+    async (path: string, title?: string) => {
+      const seq = ++subtitleSwitchSeqRef.current;
+      const label = title?.trim() || "External";
+      setPendingSubtitleTrackId("external");
+      toast(`Loading subtitles: ${label}...`, 20_000, true);
+      try {
+        await mpvRef.current.addSubtitleFile(path, title);
+        if (subtitleSwitchSeqRef.current !== seq) return;
+        setPendingSubtitleTrackId(null);
+        toast(`Subtitles: ${label}`);
+      } catch (err: any) {
+        if (subtitleSwitchSeqRef.current !== seq) return;
+        setPendingSubtitleTrackId(null);
+        console.warn("[PlayerPage] External subtitle load failed:", err);
+        toast(err?.message || "Failed to load subtitle", 3000);
+      }
+    },
+    [toast],
+  );
 
   const openInVlc = useCallback(async () => {
     if (!supportsVlcLaunch() || !selectedStream?.link || selectedStream.drm) return;
@@ -2664,32 +2751,22 @@ const DesktopPlayer: React.FC<any> = ({
         case "c":
         case "t": {
           e.preventDefault();
-          appliedSubtitleForStreamRef.current =
-            selectedStreamRef.current?.link || null;
           const subTracks = mpvRef.current.subtitleTracks || [];
-          const selectedIndex = subTracks.findIndex((track) => track.selected);
+          const pendingId = pendingSubtitleTrackIdRef.current;
+          const pendingIndex =
+            typeof pendingId === "number"
+              ? subTracks.findIndex((track) => track.id === pendingId)
+              : -1;
+          const selectedIndex =
+            pendingId === "no"
+              ? -1
+              : pendingIndex >= 0
+                ? pendingIndex
+                : subTracks.findIndex((track) => track.selected);
           if (!subTracks.length || selectedIndex === subTracks.length - 1) {
-            Promise.resolve(mpvRef.current.selectTrack("sid", "no"))
-              .then(() => {
-                saveSubtitlePreference(stateRef.current, "off");
-                toast("Subtitles: Off");
-              })
-              .catch((err) => {
-                console.warn("[PlayerPage] Subtitle disable failed:", err);
-                toast(err?.message || "Failed to switch subtitle track", 3000);
-              });
+            handleSelectSubtitleTrack("no");
           } else {
-            const nextIndex = selectedIndex + 1;
-            const nextTrack = subTracks[nextIndex];
-            Promise.resolve(mpvRef.current.selectTrack("sid", nextTrack.id))
-              .then(() => {
-                saveSubtitlePreference(stateRef.current, nextTrack, nextIndex);
-                toast(`Subtitles: ${formatTrackLabel(nextTrack)}`);
-              })
-              .catch((err) => {
-                console.warn("[PlayerPage] Subtitle track switch failed:", err);
-                toast(err?.message || "Failed to switch subtitle track", 3000);
-              });
+            handleSelectSubtitleTrack(subTracks[selectedIndex + 1].id);
           }
           revealControls();
           break;
@@ -2802,6 +2879,7 @@ const DesktopPlayer: React.FC<any> = ({
     revealControls,
     scheduleHide,
     toast,
+    handleSelectSubtitleTrack,
     handleZoomIn,
     handleZoomOut,
     handleResetZoom,
@@ -3081,40 +3159,8 @@ const DesktopPlayer: React.FC<any> = ({
                 toast(err?.message || "Failed to switch audio track", 3000);
               });
           }}
-          onSelectSubtitleTrack={(id) => {
-            appliedSubtitleForStreamRef.current = selectedStream?.link || null;
-            if (id === "no") {
-              Promise.resolve(mpv.selectTrack("sid", id))
-                .then(() => {
-                  saveSubtitlePreference(state, "off");
-                  toast("Subtitles: Off");
-                })
-                .catch((err) => {
-                  console.warn("[PlayerPage] Subtitle disable failed:", err);
-                  toast(err?.message || "Failed to switch subtitle track", 3000);
-                });
-            } else {
-              const index = mpv.subtitleTracks.findIndex(
-                (item) => item.id === id,
-              );
-              const track = mpv.subtitleTracks[index];
-              Promise.resolve(mpv.selectTrack("sid", id))
-                .then(() => {
-                  if (track) {
-                    saveSubtitlePreference(
-                      state,
-                      track,
-                      index >= 0 ? index : undefined,
-                    );
-                  }
-                  toast(`Subtitles: ${track ? formatTrackLabel(track) : String(id)}`);
-                })
-                .catch((err) => {
-                  console.warn("[PlayerPage] Subtitle track switch failed:", err);
-                  toast(err?.message || "Failed to switch subtitle track", 3000);
-                });
-            }
-          }}
+          pendingSubtitleTrackId={pendingSubtitleTrackId}
+          onSelectSubtitleTrack={handleSelectSubtitleTrack}
           onSelectVideoTrack={(id) => {
             const track = typeof id === "number" ? mpv.videoTracks.find((t) => t.id === id) : undefined;
             if (id === "auto") {
@@ -3130,7 +3176,7 @@ const DesktopPlayer: React.FC<any> = ({
               toast(err?.message || "Failed to switch quality", 3000);
             });
           }}
-          onAddSubtitleFile={(path, title) => mpv.addSubtitleFile(path, title)}
+          onAddSubtitleFile={handleAddSubtitleFile}
           onPlaybackRateChange={(rate) => {
             setPlaybackRate(rate);
             mpv.setPlaybackSpeed(rate);
@@ -3245,7 +3291,21 @@ const DesktopPlayer: React.FC<any> = ({
       )}
 
       {playbackTracking.dialog}
-      {toastMessage && <div className="player-toast">{toastMessage}</div>}
+      {toastState && (
+        <div
+          className={`player-toast${toastState.loading ? " is-loading" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {toastState.loading && (
+            <span
+              className="loading-spinner player-toast-spinner"
+              aria-hidden="true"
+            />
+          )}
+          <span>{toastState.message}</span>
+        </div>
+      )}
     </div>
   );
 };

@@ -954,6 +954,26 @@ canvas.JASSUB {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.inline-menu-item.loading {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.inline-menu-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.player-action-spinner {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+  flex-shrink: 0;
+}
+
 .inline-menu-item-status {
   margin-left: auto;
   font-size: 11px;
@@ -1828,6 +1848,10 @@ canvas.JASSUB {
   left: 50%;
   transform: translateX(-50%);
   z-index: 300;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   padding: 8px 22px;
   background: rgba(18, 18, 18, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -1841,6 +1865,13 @@ canvas.JASSUB {
   max-width: min(90vw, 720px);
   text-align: center;
   animation: toastFadeIn 0.12s ease-out;
+}
+
+.player-toast-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  flex-shrink: 0;
 }
 
 @keyframes toastFadeIn {

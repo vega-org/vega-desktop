@@ -92,6 +92,7 @@ interface PlayerControlsProps {
   selectedStream?: any;
   onSelectStream?: (stream: any) => void;
   onSelectAudioTrack: (id: number | "no" | "auto") => void;
+  pendingSubtitleTrackId?: number | "no" | "auto" | "external" | null;
   onSelectSubtitleTrack: (id: number | "no" | "auto") => void;
   onSelectVideoTrack: (id: number | "no" | "auto") => void;
   onAddSubtitleFile?: (path: string, title?: string) => void | Promise<void>;
@@ -195,6 +196,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   selectedStream,
   onSelectStream,
   onSelectAudioTrack,
+  pendingSubtitleTrackId,
   onSelectSubtitleTrack,
   onSelectVideoTrack,
   onAddSubtitleFile,
@@ -938,28 +940,52 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
               </div>
 
               <div className="inline-menu-container">
-                <FocusableButton
-                  focusable={true}
-                  focusKey="PLAYER_SUBTITLES"
-                  className={`action-btn text-btn ${openMenu === "subtitle" ? "active" : ""}`}
-                  onClick={(e) => toggleMenu(e, "subtitle")}
-                  title="Subtitles"
-                  aria-label="Subtitles"
-                >
-                  <Subtitles size={20} />
-                  <span>
-                    {(() => {
-                      const sel = subtitleTracks.find((t) => t.selected);
-                      if (!sel) return "";
-                      if (sel.lang && sel.lang !== "und") return sel.lang.toUpperCase().slice(0, 2);
-                      if (sel.title) return sel.title.slice(0, 3).toUpperCase();
-                      return "SUB";
-                    })()}
-                  </span>
-                </FocusableButton>
+                {(() => {
+                  const isSubtitleLoading =
+                    pendingSubtitleTrackId !== undefined &&
+                    pendingSubtitleTrackId !== null;
+                  const activeSub =
+                    (typeof pendingSubtitleTrackId === "number"
+                      ? subtitleTracks.find((t) => t.id === pendingSubtitleTrackId)
+                      : undefined) ?? subtitleTracks.find((t) => t.selected);
+                  const subtitleLabel =
+                    pendingSubtitleTrackId === "no"
+                      ? ""
+                      : pendingSubtitleTrackId === "external"
+                        ? "..."
+                        : !activeSub
+                          ? ""
+                          : activeSub.lang && activeSub.lang !== "und"
+                            ? activeSub.lang.toUpperCase().slice(0, 2)
+                            : activeSub.title
+                              ? activeSub.title.slice(0, 3).toUpperCase()
+                              : "SUB";
+                  return (
+                    <FocusableButton
+                      focusable={true}
+                      focusKey="PLAYER_SUBTITLES"
+                      className={`action-btn text-btn ${openMenu === "subtitle" ? "active" : ""} ${isSubtitleLoading ? "is-loading" : ""}`}
+                      onClick={(e) => toggleMenu(e, "subtitle")}
+                      title={isSubtitleLoading ? "Loading subtitles..." : "Subtitles"}
+                      aria-label="Subtitles"
+                      aria-busy={isSubtitleLoading || undefined}
+                    >
+                      {isSubtitleLoading ? (
+                        <span
+                          className="loading-spinner player-action-spinner"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Subtitles size={20} />
+                      )}
+                      <span>{subtitleLabel}</span>
+                    </FocusableButton>
+                  );
+                })()}
                 {openMenu === "subtitle" && (
                   <SubtitleTrackMenu
                     subtitleTracks={subtitleTracks}
+                    pendingSubtitleTrackId={pendingSubtitleTrackId}
                     subtitleDelay={subtitleDelay}
                     onSubtitleDelayChange={onSubtitleDelayChange}
                     onSelectSubtitleTrack={onSelectSubtitleTrack}
