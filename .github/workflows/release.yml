@@ -163,8 +163,10 @@ jobs:
           gh release upload "app-v$version" "store-bundle/Vega_${version}_x64_arm64.msixbundle" --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Failed to upload the Windows Store bundle.' }
 
+  # TV release jobs are disabled so only Windows, Linux, and macOS desktop releases are published.
   release-samsung-tizen:
     name: Samsung Tizen
+    if: false
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -198,6 +200,7 @@ jobs:
 
   release-lg-webos:
     name: LG webOS
+    if: false
     permissions:
       contents: write
     runs-on: ubuntu-22.04
@@ -229,6 +232,7 @@ jobs:
 
   release-amazon-vega:
     name: Amazon Vega OS
+    if: false
     permissions:
       contents: write
     runs-on: ubuntu-22.04
@@ -278,6 +282,7 @@ jobs:
         run: bash scripts/upload-tv-release.sh amazon-vega
 
   release-android:
+    if: false
     permissions:
       contents: write
     env:
