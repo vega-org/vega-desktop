@@ -330,18 +330,27 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
   const currentMatch = traktEntry?.match;
   const currentProgress = traktEntry?.progress;
   const traktKey = currentMatch ? targetKey("trakt", currentMatch) : "";
-  const defaultEpisode = source ?? currentProgress?.next ?? { season: 1, episode: 1 };
+  // Aired episodes from Trakt, grouped by season, bound the steppers like mobile.
+  const aired = currentProgress?.available ?? [];
+  const airedSeasons = new Map<number, number[]>();
+  for (const item of aired) {
+    airedSeasons.set(item.season, [...(airedSeasons.get(item.season) ?? []), item.episode]);
+  }
+  for (const list of airedSeasons.values()) list.sort((a, b) => a - b);
+  const isAired = (item?: { season: number; episode: number }) =>
+    Boolean(item && (!aired.length || aired.some(entry => sameTrackingEpisode(entry, item))));
+  // Start on an episode that exists. Prefer the playing episode, then Trakt's next, then the
+  // first unwatched regular episode, so the steppers never open on a season that isn't listed.
+  const regular = aired.filter(item => item.season > 0)
+    .sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const defaultEpisode = [source, currentProgress?.next].find(isAired)
+    ?? regular.find(item => !currentProgress?.watched.some(watched => sameTrackingEpisode(watched, item)))
+    ?? regular[0] ?? aired[0] ?? { season: 1, episode: 1 };
   const seasonText = useDraft(traktKey, "season", String(defaultEpisode.season));
   const episodeText = useDraft(traktKey, "episode", String(defaultEpisode.episode));
   const season = parseNumber(seasonText, 0);
   const episode = parseNumber(episodeText, 1);
   const traktEpisode = season === undefined || episode === undefined ? undefined : { season, episode };
-  // Aired episodes from Trakt, grouped by season, bound the steppers like mobile.
-  const airedSeasons = new Map<number, number[]>();
-  for (const item of currentProgress?.available ?? []) {
-    airedSeasons.set(item.season, [...(airedSeasons.get(item.season) ?? []), item.episode]);
-  }
-  for (const list of airedSeasons.values()) list.sort((a, b) => a - b);
   const seasonOptions = airedSeasons.size ? [...airedSeasons.keys()].sort((a, b) => a - b) : undefined;
   const episodeOptions = season !== undefined ? airedSeasons.get(season) : undefined;
   const traktEpisodeAired = !airedSeasons.size || Boolean(traktEpisode && episodeOptions?.includes(traktEpisode.episode));
