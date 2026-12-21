@@ -273,6 +273,23 @@ async fn get_client(
         .build()
         .map_err(|e| format!("Failed to build wreq client: {:#?}", e))?;
 
+    // Chrome emulation adds navigation fetch metadata (Sec-Fetch-Site: none,
+    // Mode: navigate, Dest: document) to every request. Provider API calls are
+    // not navigations, and some Cloudflare-fronted sources reject them with 403.
+    // Match the mobile client: send Sec-Fetch headers only when the provider
+    // supplies them.
+    if public_only {
+        client
+            .update()
+            .headers(|headers| {
+                for name in ["sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user"] {
+                    headers.remove(name);
+                }
+            })
+            .apply()
+            .map_err(|e| format!("Failed to configure wreq client: {:#?}", e))?;
+    }
+
     let mut cache = CLIENT_CACHE.write().await;
     cache.insert(key, client.clone());
 

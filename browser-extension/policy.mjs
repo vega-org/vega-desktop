@@ -46,7 +46,11 @@ export function prefixUrlCondition(prefix) {
 export function requestChanges(headers) {
   const values = new Map(headers);
   // Never send the user's browser-profile cookies or HTTP authorization implicitly.
-  const result = ['cookie', 'authorization'].filter(name => !values.has(name)).map(header => ({header, operation: 'remove'}));
+  // Chrome marks extension fetches with Sec-Fetch-Site: none, which some
+  // Cloudflare-fronted sources reject with 403. Native hosts send no Sec-Fetch
+  // headers, so drop them unless the provider supplied its own.
+  const implicit = ['cookie', 'authorization', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user'];
+  const result = implicit.filter(name => !values.has(name)).map(header => ({header, operation: 'remove'}));
   return [...result, ...headers.map(([header, value]) => ({header, operation: 'set', value}))];
 }
 export function redirectHeaders(headers, previous, next) {

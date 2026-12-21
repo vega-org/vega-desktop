@@ -42,7 +42,10 @@ test('cross-origin redirects strip credentials and custom secrets while preservi
   assert.deepEqual(redirectHeaders(headers, 'https://a.example/one', 'https://a.example/two'), headers);
   assert.deepEqual(redirectHeaders(headers, 'https://a.example/', 'https://b.example/'), [['origin', 'https://source.example'], ['referer', 'https://source.example/'], ['x-requested-with', 'XMLHttpRequest']]);
   assert.deepEqual(redirectHeaders(headersOf([['X-Requested-With', 'custom-secret'], ['Referer', 'https://source.example/']]), 'https://a.example/', 'https://b.example/'), [['referer', 'https://source.example/']]);
-  assert.deepEqual(requestChanges([]), [{header: 'cookie', operation: 'remove'}, {header: 'authorization', operation: 'remove'}]);
+  assert.deepEqual(requestChanges([]), ['cookie', 'authorization', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user'].map(header => ({header, operation: 'remove'})));
+  const supplied = requestChanges([['sec-fetch-site', 'same-origin']]);
+  assert.ok(!supplied.some(change => change.header === 'sec-fetch-site' && change.operation === 'remove'));
+  assert.ok(supplied.some(change => change.header === 'sec-fetch-site' && change.operation === 'set' && change.value === 'same-origin'));
 });
 
 test('DNR URL conditions avoid regexFilter on long signed URLs unless wildcards require it', () => {

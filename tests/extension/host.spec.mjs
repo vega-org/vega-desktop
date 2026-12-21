@@ -136,6 +136,7 @@ test('extension activates automatically only on Vega/local pages and delivers pr
     expect(data.redirect).toBe(302); expect(data.location).toBe('/data'); expect(data.followed).toBe(200);
     expect(data.cross.cookie).toBeUndefined(); expect(data.cross.authorization).toBeUndefined(); expect(data.cross['x-api-key']).toBeUndefined();
     expect(data.cookies).toHaveLength(2); expect(data.own.cookie).toContain('provider=owned'); expect(data.other.cookie).toBeUndefined();
+    for (const name of ['sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user']) expect(data.own[name], `implicit ${name}`).toBeUndefined();
     expect((await context.cookies(remote)).some(cookie => cookie.name === 'provider')).toBe(false);
     const auth = await page.evaluate(async remote => {
       const {providerFetch} = await import('/src/platform/network.ts');
