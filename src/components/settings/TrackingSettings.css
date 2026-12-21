@@ -81,3 +81,20 @@
   align-items: center;
   gap: 8px;
 }
+
+.settings-card.playback-tracking-card {
+  margin-top: 12px;
+}
+
+.playback-tracking-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 2px;
+}
+
+.playback-tracking-card-heading .text-muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

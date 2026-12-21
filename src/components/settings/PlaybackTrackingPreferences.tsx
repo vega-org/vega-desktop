@@ -17,6 +17,7 @@ import {
   subscribeTrackingPreferences,
 } from "../../lib/tracking/preferences";
 import { TRACKER_SERVICES } from "../../lib/tracking/trackerAuth";
+import { TrackerLogo } from "../tracking/TrackerLogo";
 import { Switch } from "../ui/switch";
 
 function PlaybackSwitch({ title, description, enabled, disabled, onChange }: {
@@ -33,13 +34,15 @@ function PlaybackSwitch({ title, description, enabled, disabled, onChange }: {
   );
 }
 
-export function PlaybackTrackingPreferences({ accounts }: { accounts: Connections }) {
+export function PlaybackTrackingPreferences({ accounts, combinedAnime = false }: { accounts: Connections; combinedAnime?: boolean }) {
   const [, setVersion] = useState(0);
 
   useEffect(() => subscribeTrackingPreferences(() => setVersion(v => v + 1)), []);
 
   const connected = TRACKER_SERVICES.filter(({ id }) => Boolean(accounts[id]));
   if (!connected.length) return null;
+  // Combined MAL & AniList settings live in the Anime tracking section.
+  const separate = connected.filter(({ id }) => !(combinedAnime && (id === "myanimelist" || id === "anilist")));
 
   return (
     <section className="settings-group">
@@ -52,17 +55,16 @@ export function PlaybackTrackingPreferences({ accounts }: { accounts: Connection
           onChange={setAutoUpdateToast}
         />
       </div>
-      {connected.map(({ id }) => {
+      {separate.map(({ id }) => {
         const connection = accounts[id]!;
         const auto = automaticEnabled(id, connection.name);
         const name = serviceName(id);
         return (
-          <div key={id} className="settings-card" style={{ marginTop: 12 }}>
-            <div className="settings-row">
-              <div className="settings-info">
-                <h3 className="label-lg">{name}</h3>
-                <p className="body-md text-muted">@{connection.name}</p>
-              </div>
+          <div key={id} className="settings-card playback-tracking-card">
+            <div className="playback-tracking-card-heading">
+              <TrackerLogo id={id} size={22} />
+              <h3 className="label-lg">{name}</h3>
+              <span className="body-md text-muted">@{connection.name}</span>
             </div>
             <PlaybackSwitch
               title={`Automatic tracking on ${name}`}

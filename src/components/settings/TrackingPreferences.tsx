@@ -3,7 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { LuListChecks, LuMap } from "react-icons/lu";
 import {
   animeCombined, animeOnly, animeServices, setAnimeCombined, setAnimeOnly, serviceName, trackingConnections,
+  type Connections,
 } from "../../lib/tracking/manualTracking";
+import {
+  alwaysConfirm, automaticEnabled, confirmGuesses, requireOptIn, setAlwaysConfirm, setAutomaticEnabled,
+  setConfirmGuesses, setRequireOptIn, subscribeTrackingPreferences,
+} from "../../lib/tracking/preferences";
+import type { TrackerId } from "../../lib/tracking/trackerAuth";
 import {
   clearMappings, mappingEnabled, mappingStatus, mappingUpdates, refreshMappings,
   setMappingEnabled, setMappingUpdates, type MappingStatus,
@@ -23,6 +29,39 @@ function TrackingSwitch({ title, description, enabled, disabled, onChange }: {
       </div>
       <Switch aria-label={title} checked={enabled} disabled={disabled} onCheckedChange={onChange} />
     </div>
+  );
+}
+
+/** Shared settings for MAL and AniList once they are combined. Each switch writes both accounts. */
+function CombinedAnimeSettings({ accounts, onChange }: { accounts: Connections; onChange: () => void }) {
+  const [, setVersion] = useState(0);
+  useEffect(() => subscribeTrackingPreferences(() => setVersion(version => version + 1)), []);
+  const pair = animeServices.flatMap(service => accounts[service] ? [{ service, name: accounts[service]!.name }] : []);
+  const every = (read: (service: TrackerId, name: string) => boolean) => pair.every(({ service, name }) => read(service, name));
+  const writeBoth = (write: (service: TrackerId, name: string, value: boolean) => void) => (value: boolean) => {
+    for (const { service, name } of pair) write(service, name, value);
+    onChange();
+  };
+  const auto = every(automaticEnabled);
+  return (
+    <>
+      <TrackingSwitch title="Only show tracking for anime"
+        description="Show MAL & AniList for anime identified by providers or episode mappings."
+        enabled={animeServices.every(service => animeOnly(service))}
+        onChange={value => {
+          for (const service of animeServices) setAnimeOnly(service, value);
+          onChange();
+        }} />
+      <TrackingSwitch title="Automatic tracking" description="Update MAL & AniList automatically during playback."
+        enabled={auto} onChange={writeBoth(setAutomaticEnabled)} />
+      <TrackingSwitch title="Require per-title opt-in" description="Only track titles you enable on their Info page."
+        enabled={every(requireOptIn)} disabled={!auto} onChange={writeBoth(setRequireOptIn)} />
+      <TrackingSwitch title="Confirm guessed episodes" description="Ask before updating episodes inferred from titles."
+        enabled={every(confirmGuesses)} disabled={!auto} onChange={writeBoth(setConfirmGuesses)} />
+      <TrackingSwitch title="Always confirm episodes"
+        description="Ask before every automatic update, even when episode numbers are exact."
+        enabled={every(alwaysConfirm)} disabled={!auto} onChange={writeBoth(setAlwaysConfirm)} />
+    </>
   );
 }
 
@@ -77,13 +116,15 @@ export function TrackingPreferences({ accountVersion }: { accountVersion: number
           <h2><LuListChecks size={20} /> Anime tracking</h2>
           <div className="settings-card">
             {connectedPair && (
-              <TrackingSwitch title="Combine MAL & AniList" description="Edit both list entries from one tracking dialog."
+              <TrackingSwitch title="Combine MAL & AniList" description="Match once and update both lists with shared tracking settings."
                 enabled={combined} onChange={value => {
                   setAnimeCombined(accounts, value);
                   setPreferenceVersion(version => version + 1);
                 }} />
             )}
-            {animeServices.filter(service => accounts[service]).map(service => (
+            {combined ? (
+              <CombinedAnimeSettings accounts={accounts} onChange={() => setPreferenceVersion(version => version + 1)} />
+            ) : animeServices.filter(service => accounts[service]).map(service => (
               <TrackingSwitch key={service} title={`Only show ${serviceName(service)} for anime`}
                 enabled={animeOnly(service)} onChange={value => {
                   setAnimeOnly(service, value);
@@ -93,7 +134,7 @@ export function TrackingPreferences({ accountVersion }: { accountVersion: number
           </div>
         </section>
       )}
-      {accounts && <PlaybackTrackingPreferences accounts={accounts} />}
+      {accounts && <PlaybackTrackingPreferences accounts={accounts} combinedAnime={combined} />}
       <section className="settings-group">
         <h2><LuMap size={20} /> Anime episode mapping</h2>
         <div className="settings-card">
