@@ -750,10 +750,12 @@
 
 /* Loading placeholders keep the dialog close to its final height. */
 .tracking-skeleton {
+  --tracking-bone: var(--surface-container-highest);
+  --tracking-bone-shine: color-mix(in srgb, var(--on-surface) 14%, var(--surface-container-highest));
   display: block;
   max-width: 100%;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--skeleton-base) 0%, var(--skeleton-highlight) 50%, var(--skeleton-base) 100%);
+  background: linear-gradient(90deg, var(--tracking-bone) 0%, var(--tracking-bone-shine) 50%, var(--tracking-bone) 100%);
   background-size: 220% 100%;
   animation: themed-shimmer 1.4s ease-in-out infinite;
 }
