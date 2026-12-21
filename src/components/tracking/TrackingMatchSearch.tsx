@@ -42,7 +42,17 @@ export function TrackingMatchSearch({
           <LuX size={17} />
         </FocusableButton>
       </form>
-      {results.isFetching && <p className="tracking-note" role="status">Searching…</p>}
+      {results.isFetching && !results.data && (
+        <div className="tracking-match-results" role="status" aria-label="Searching">
+          {[0, 1, 2].map(key => (
+            <div className="tracking-match-result tracking-skeleton-lines" key={key} aria-hidden="true">
+              <span className="tracking-skeleton" style={{ width: "50%", height: 16 }} />
+              <span className="tracking-skeleton" style={{ width: "92%", height: 12 }} />
+              <span className="tracking-skeleton" style={{ width: "70%", height: 12 }} />
+            </div>
+          ))}
+        </div>
+      )}
       {results.isError && <p className="tracking-error" role="alert">{results.error.message}</p>}
       {!results.isFetching && results.data?.length === 0 && <p className="tracking-note">No matches found.</p>}
       <div className="tracking-match-results">

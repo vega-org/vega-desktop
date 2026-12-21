@@ -75,6 +75,57 @@ function Stepper({ label, value, onChange, min, max, options, disabled, suffix }
   );
 }
 
+function Bone({ width = "100%", height = 14, radius }: { width?: number | string; height?: number; radius?: number }) {
+  return <span className="tracking-skeleton" aria-hidden="true" style={{ width, height, borderRadius: radius }} />;
+}
+
+function MatchSkeleton({ series }: { series: boolean }) {
+  return (
+    <div className="tracking-match">
+      <Bone width="55%" height={19} />
+      <div className="tracking-progress">
+        <div className="tracking-progress-text"><Bone width="42%" height={16} />{series && <Bone width={34} height={16} />}</div>
+        {series && <Bone height={6} radius={999} />}
+      </div>
+    </div>
+  );
+}
+
+function EditSkeleton({ series }: { series: boolean }) {
+  return (
+    <section className="tracking-panel" aria-hidden="true">
+      {series && (
+        <div className="tracking-stepper-row">
+          {[0, 1].map(key => (
+            <div className="tracking-stepper" key={key}><Bone width={52} height={12} /><Bone height={42} radius={12} /></div>
+          ))}
+        </div>
+      )}
+      <div className="tracking-primary-row"><Bone height={42} radius={999} /></div>
+      <div className="tracking-rating">
+        <Bone width={120} height={18} />
+        <Bone height={36} radius={10} />
+      </div>
+    </section>
+  );
+}
+
+function WorkspaceSkeleton({ series }: { series: boolean }) {
+  return (
+    <div className="tracking-workspace" role="status" aria-label="Loading tracking">
+      <Bone height={62} radius={16} />
+      <section className="tracking-entry" aria-hidden="true">
+        <div className="tracking-entry-heading">
+          <Bone width={30} height={30} radius={8} />
+          <div className="tracking-entry-account tracking-skeleton-lines"><Bone width={70} height={15} /><Bone width={90} height={12} /></div>
+        </div>
+        <MatchSkeleton series={series} />
+      </section>
+      <EditSkeleton series={series} />
+    </div>
+  );
+}
+
 function IconButton({ label, onClick, disabled, danger, children }: {
   label: string; onClick: () => void; disabled?: boolean; danger?: boolean; children: React.ReactNode;
 }) {
@@ -387,7 +438,9 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
                 )}
               </div>
             </header>
-            {query.isPending && <p className="tracking-note" role="status">Looking up the title…</p>}
+            {query.isPending && (
+              <div role="status" aria-label="Looking up the title"><MatchSkeleton series={series} /></div>
+            )}
             {query.isError && <p className="tracking-error" role="alert">{query.error.message}</p>}
             {query.data?.progressError && <p className="tracking-error" role="alert">{query.data.progressError}</p>}
             {match ? (
@@ -440,6 +493,7 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
           </section>
         );
       })}
+      {!ready && entries.some(entry => entry.query.isPending) && <EditSkeleton series={series} />}
       {ready && (
         <section className="tracking-panel tracking-edit">
           {series && activeTrakt && (
@@ -561,7 +615,7 @@ function TrackingPicker({ title, preferredService, onSetup, onBusy }: {
     return () => { active = false; };
   }, [hasAnimeAccount, refetchMapping, title.imdbId, title.tmdbId]);
 
-  if (accounts.isPending) return <p role="status">Loading tracking accounts…</p>;
+  if (accounts.isPending) return <WorkspaceSkeleton series={title.kind === "series"} />;
   if (accounts.isError) return (
     <>
       <p className="tracking-error" role="alert">{accounts.error.message}</p>

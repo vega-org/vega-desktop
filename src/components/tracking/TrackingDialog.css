@@ -747,3 +747,28 @@
     padding: 8px 10px;
   }
 }
+
+/* Loading placeholders keep the dialog close to its final height. */
+.tracking-skeleton {
+  display: block;
+  max-width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--skeleton-base) 0%, var(--skeleton-highlight) 50%, var(--skeleton-base) 100%);
+  background-size: 220% 100%;
+  animation: themed-shimmer 1.4s ease-in-out infinite;
+}
+
+.tracking-skeleton-lines {
+  display: grid;
+  gap: 6px;
+}
+
+.tracking-match-result.tracking-skeleton-lines {
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tracking-skeleton {
+    animation: none;
+  }
+}
