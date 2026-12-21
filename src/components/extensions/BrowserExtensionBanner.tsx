@@ -8,6 +8,25 @@ import {
 import { BROWSER_EXTENSION_STORE_URL } from "./BrowserExtensionPrompt";
 import "./BrowserExtensionBanner.css";
 
+const DISMISS_STORAGE_KEY = "vega_extension_banner_dismissed";
+
+function readDismissed(): boolean {
+  try {
+    return localStorage.getItem(DISMISS_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function persistDismissed(value: boolean): void {
+  try {
+    if (value) localStorage.setItem(DISMISS_STORAGE_KEY, "true");
+    else localStorage.removeItem(DISMISS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors (e.g. restricted browsing contexts).
+  }
+}
+
 function isWebExtensionMissing(): boolean {
   return (
     !isTauriRuntime() &&
@@ -16,9 +35,19 @@ function isWebExtensionMissing(): boolean {
   );
 }
 
-export function BrowserExtensionBanner() {
+interface BrowserExtensionBannerProps {
+  variant?: "top" | "inline";
+  dismissible?: boolean;
+}
+
+export function BrowserExtensionBanner({
+  variant = "top",
+  dismissible = true,
+}: BrowserExtensionBannerProps = {}) {
   const [missing, setMissing] = useState(isWebExtensionMissing);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(() =>
+    dismissible ? readDismissed() : false,
+  );
 
   useEffect(() => {
     if (isTauriRuntime() || import.meta.env.VITE_TV_HOST) return;
@@ -28,6 +57,7 @@ export function BrowserExtensionBanner() {
       const nextMissing = isWebExtensionMissing();
       setMissing(nextMissing);
       if (!nextMissing) {
+        persistDismissed(false);
         setDismissed(false);
       }
     };
@@ -42,12 +72,15 @@ export function BrowserExtensionBanner() {
     };
   }, []);
 
-  if (!missing || dismissed) {
+  if (!missing || (dismissible && dismissed)) {
     return null;
   }
 
   return (
-    <div className="browser-extension-banner" role="status">
+    <div
+      className={`browser-extension-banner${variant === "inline" ? " browser-extension-banner--inline" : ""}`}
+      role="status"
+    >
       <div className="browser-extension-banner-content">
         <LuTriangleAlert
           size={16}
@@ -72,14 +105,19 @@ export function BrowserExtensionBanner() {
         >
           Install extension
         </button>
-        <button
-          type="button"
-          className="browser-extension-banner-dismiss"
-          aria-label="Dismiss extension warning"
-          onClick={() => setDismissed(true)}
-        >
-          <LuX size={15} aria-hidden="true" />
-        </button>
+        {dismissible && (
+          <button
+            type="button"
+            className="browser-extension-banner-dismiss"
+            aria-label="Dismiss extension warning"
+            onClick={() => {
+              persistDismissed(true);
+              setDismissed(true);
+            }}
+          >
+            <LuX size={15} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );

@@ -23,6 +23,7 @@ export const Layout: React.FC = () => {
   }, [location.pathname, location.search]);
   const isHomePage = location.pathname === "/";
   const isFeedPage = location.pathname === "/feed";
+  const isExtensionsPage = location.pathname === "/extensions";
   const isContentPage =
     location.pathname.startsWith("/content/") ||
     location.pathname.startsWith("/watchlist/content/") ||
@@ -86,7 +87,7 @@ export const Layout: React.FC = () => {
               onDoubleClick={() => void toggleWindowMaximize().catch(() => {})}
             />
           )}
-          <BrowserExtensionBanner />
+          {!isExtensionsPage && <BrowserExtensionBanner />}
           <Topbar />
           <main
             ref={contentRef}

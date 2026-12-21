@@ -18,6 +18,7 @@ import {
 import { ProviderSettingsDialog } from "../components/settings/ProviderSettingsDialog";
 import { SourcePickerDialog } from "../components/extensions/SourcePickerDialog";
 import { AddSourceDialog } from "../components/extensions/AddSourceDialog";
+import { BrowserExtensionBanner } from "../components/extensions/BrowserExtensionBanner";
 import {BrowserExtensionPrompt, browserExtensionRequired, useBrowserExtensionRequired} from '../components/extensions/BrowserExtensionPrompt';
 import { ConfirmActionDialog } from "../components/extensions/ConfirmActionDialog";
 import { FocusableButton } from "../components/layout/FocusableButton";
@@ -677,6 +678,8 @@ export const ExtensionsPage: React.FC = () => {
           <RefreshCw size={20} className={refreshing ? "spin" : ""} />
         </FocusableButton>
       </header>
+
+      <BrowserExtensionBanner variant="inline" dismissible={false} />
 
       {error && (
         <div className="extensions-error" role="alert">

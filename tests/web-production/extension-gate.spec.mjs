@@ -125,8 +125,23 @@ test('shows a yellow top warning banner when the extension is not installed', as
   await expect(popup).toHaveURL(store);
   await popup.close();
 
-  await page.goto('/feed');
+  await page.goto('/extensions');
+  await expect(banner).toHaveCount(1);
+  await expect(banner.getByRole('button', {name: 'Dismiss extension warning', exact: true})).toHaveCount(0);
+
+  await page.goto('/');
   await expect(banner).toBeVisible();
+  await banner.getByRole('button', {name: 'Dismiss extension warning', exact: true}).click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(banner).toHaveCount(0);
+
+  await page.goto('/feed');
+  await expect(banner).toHaveCount(0);
+
+  await page.goto('/extensions');
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole('button', {name: 'Dismiss extension warning', exact: true})).toHaveCount(0);
 
   await page.evaluate(installTestBrowserExtension);
   await expect(banner).toHaveCount(0);
@@ -137,7 +152,4 @@ test('shows a yellow top warning banner when the extension is not installed', as
     window.dispatchEvent(new Event('vega-platform-host-change'));
   });
   await expect(banner).toBeVisible();
-
-  await banner.getByRole('button', {name: 'Dismiss extension warning', exact: true}).click();
-  await expect(banner).toHaveCount(0);
 });
