@@ -1,5 +1,76 @@
 import type { ProviderSource } from "../storage/extensionStorage";
 
+const PROVIDER_CAPABILITIES = ["catalog", "stream", "search"] as const;
+export type ProviderCapability = (typeof PROVIDER_CAPABILITIES)[number];
+type CapabilityDeclaration = { capabilities?: readonly ProviderCapability[] };
+
+export function parseProviderCapabilities(value: unknown): ProviderCapability[] | undefined {
+  if (!Array.isArray(value)) return;
+  const values = new Set(
+    value.filter((entry): entry is string => typeof entry === "string")
+      .map(entry => entry.trim().toLowerCase()),
+  );
+  const capabilities = PROVIDER_CAPABILITIES.filter(capability => values.has(capability));
+  return capabilities.length ? capabilities : undefined;
+}
+
+export function hasProviderCapability(
+  provider: CapabilityDeclaration | null | undefined,
+  capability: ProviderCapability,
+): boolean {
+  const capabilities = provider?.capabilities;
+  return !capabilities?.length || capabilities.includes(capability);
+}
+
+export function canBrowseProviderOnHome(provider: CapabilityDeclaration): boolean {
+  return hasProviderCapability(provider, "catalog") && hasProviderCapability(provider, "stream");
+}
+
+export function isCatalogOnlyProvider(
+  provider: CapabilityDeclaration | null | undefined,
+): boolean {
+  return hasProviderCapability(provider, "catalog") && !hasProviderCapability(provider, "stream");
+}
+
+export function requiredProviderModules(capabilities?: readonly ProviderCapability[]) {
+  if (!capabilities?.length) return ["posts", "meta", "stream", "catalog"] as const;
+  if (capabilities.includes("stream")) {
+    return capabilities.includes("catalog")
+      ? ["posts", "meta", "stream", "catalog"] as const
+      : ["posts", "meta", "stream"] as const;
+  }
+  return capabilities.includes("catalog") ? ["catalog"] as const : ["posts"] as const;
+}
+
+export interface LinkIdentity {
+  titleField: string;
+  titlePrefix: string;
+  episodeField?: string;
+  episodePrefix?: string;
+  seriesSeparator?: string;
+}
+
+export function parseLinkIdentity(value: unknown): LinkIdentity | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const raw = value as Record<string, unknown>;
+  const validField = (field: unknown): field is string =>
+    typeof field === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field);
+  const validPrefix = (prefix: unknown): prefix is string =>
+    typeof prefix === "string" && prefix.length > 0 && prefix.length <= 64;
+  const { titleField, titlePrefix, episodeField, episodePrefix, seriesSeparator } = raw;
+  if (!validField(titleField) || !validPrefix(titlePrefix)) return;
+  if (!validField(episodeField) || !validPrefix(episodePrefix)) return { titleField, titlePrefix };
+  return {
+    titleField,
+    titlePrefix,
+    episodeField,
+    episodePrefix,
+    seriesSeparator: typeof seriesSeparator === "string" && seriesSeparator.length === 1
+      ? seriesSeparator
+      : undefined,
+  };
+}
+
 /** Returns a trimmed non-empty source name, or undefined when absent. */
 export const normalizeSourceName = (name: unknown): string | undefined => {
   if (typeof name !== "string") {

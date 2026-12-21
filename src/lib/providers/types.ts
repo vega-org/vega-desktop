@@ -10,7 +10,26 @@ export interface ProvidersList {
   flag: string;
 }
 
-export interface Post {
+export interface PostExternalIds {
+  tmdb?: number;
+  imdb?: string;
+  anilist?: number;
+  mal?: number;
+}
+
+export interface ProviderDetails {
+  title?: string;
+  background?: string;
+  poster?: string;
+  logo?: string;
+  description?: string;
+  genres?: string[];
+  rating?: number;
+  year?: number;
+  ids?: PostExternalIds;
+}
+
+export interface Post extends ProviderDetails {
   title: string;
   link: string;
   image: string;
@@ -19,6 +38,9 @@ export interface Post {
   borderRadius?: number;
   tag?: string;
   cornerTag?: string;
+  id?: string;
+  type?: "movie" | "series";
+  isAnime?: boolean;
 }
 
 export declare enum TextTrackType {
@@ -81,6 +103,8 @@ export interface Info {
   runtime?: string;
   imdbId?: string;
   tmdbId?: number | string;
+  ids?: PostExternalIds;
+  isAnime?: boolean;
   type: string;
   quickDownload?: boolean;
   populateMeta?: boolean;
@@ -93,6 +117,8 @@ export interface Info {
 }
 // getEpisodeLinks
 export interface EpisodeLink {
+  seasonNumber?: number;
+  episodeNumber?: number;
   id?: string;
   title: string;
   link: string;
@@ -104,11 +130,14 @@ export interface EpisodeLink {
 }
 
 export interface Link {
+  seasonNumber?: number;
   title: string;
   quality?: string;
   episodesLink?: string;
   quickDownload?: boolean;
   directLinks?: {
+    seasonNumber?: number;
+    episodeNumber?: number;
     title: string;
     link: string;
     type?: "movie" | "series";
@@ -119,10 +148,35 @@ export interface Link {
   }[];
 }
 
-// catalog
+export interface CatalogFilterOption {
+  label: string;
+  value: string;
+}
+
+export interface CatalogFilterConfig {
+  contentType?: boolean | ("all" | "movie" | "series")[];
+  genre?: CatalogFilterOption[];
+  year?: boolean;
+  season?: boolean;
+  language?: CatalogFilterOption[];
+  timePeriod?: ("day" | "week" | "month" | "year" | "all")[];
+  sortBy?: CatalogFilterOption[];
+}
+
+export interface CatalogCustomFilter {
+  key: string;
+  label: string;
+  type: "select" | "toggle";
+  options?: CatalogFilterOption[];
+  default?: string | boolean;
+}
+
 export interface Catalog {
   title: string;
   filter: string;
+  hero?: boolean;
+  filters?: CatalogFilterConfig;
+  customFilters?: CatalogCustomFilter[];
 }
 
 export type CatalogList =
@@ -152,16 +206,25 @@ export interface ProviderType {
   GetHomePosts: ({
     filter,
     page,
+    filters,
     providerValue,
     signal,
     providerContext,
   }: {
     filter: string;
     page: number;
+    filters?: Record<string, unknown>;
     providerValue: string;
     signal: AbortSignal;
     providerContext: ProviderContext;
   }) => Promise<Post[]>;
+  GetDetails?: (params: {
+    id?: string;
+    link?: string;
+    providerValue: string;
+    signal?: AbortSignal;
+    providerContext: ProviderContext;
+  }) => Promise<ProviderDetails | undefined>;
   GetEpisodeLinks?: ({
     url,
     providerContext,

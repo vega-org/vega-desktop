@@ -17,17 +17,21 @@ const shared=moduleUrl(`export class LibmediaEngine {
  async selectAudioTrack(id){this.calls.push(['audio',id]);}async selectSubtitleTrack(id){this.calls.push(['subtitle',id]);}
  async setSubtitleEnabled(value){this.calls.push(['subtitles',value]);}
  getSubtitleTracks(){return this.subtitleTracks;}
+ getExternalSubtitleIds(){return this.externalIds||[];}
+ async unload(){this.unloads=(this.unloads||0)+1;}
  getDiagnostics(){return {};}
- async loadExternalSubtitle(sub){this.calls.push(['external',sub.source.name,sub.lang]);this.subtitleTracks=[{id:70,type:'subtitle',label:'English',language:sub.lang,selected:true}];return 70;}
+ async loadExternalSubtitle(sub){this.calls.push(['external',sub.source.name,sub.lang]);this.subtitleTracks=[{id:70,type:'subtitle',label:'English',language:sub.lang,selected:true}];this.externalIds=[...(this.externalIds||[]),{source:sub.source,id:70}];return 70;}
  async destroy(){this.destroyed=true;}
 }`);
 const styles=moduleUrl(`export const config={fontFamily:'Arial',fontSize:40,fontWeight:400,outlineSize:2,bottomPadding:35,textColor:'#FFFFFF',outlineColor:'#000000',shadowColor:'#000000',shadowSize:2,shadowStyle:'drop'};export function getSubtitleStyleConfig(){return config;}`);
 const subEncodingSource=await readFile(new URL('../src/lib/player/subtitleEncoding.ts',import.meta.url),'utf8');
 const subEncodingUrl=moduleUrl(ts.transpileModule(subEncodingSource,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText);
+const subHeadersSource=await readFile(new URL('../src/lib/player/subtitleHeaders.ts',import.meta.url),'utf8');
+const subHeadersUrl=moduleUrl(ts.transpileModule(subHeadersSource,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText);
 const settingsStubUrl=moduleUrl(`export const settingsStorage={getSubtitleEncoding(){return 'auto';}};`);
 const input=await readFile(new URL('../src/lib/player/LibmediaPlayerAdapter.ts',import.meta.url),'utf8');
 const js=ts.transpileModule(input,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText
- .replaceAll("'../../platform/mediaDelivery'",JSON.stringify(mediaUrl)).replaceAll("'../../platform/network'",JSON.stringify(networkUrl)).replaceAll("'../../platform/host'",JSON.stringify(hostUrl)).replaceAll("'@vega/libmedia-engine'",JSON.stringify(shared)).replaceAll("'./subUtils'",JSON.stringify(styles)).replaceAll("'./subtitleEncoding'",JSON.stringify(subEncodingUrl)).replaceAll("'../storage/SettingsStorage'",JSON.stringify(settingsStubUrl)).replace("import './libmedia-subtitles.css';",'');
+ .replaceAll("'../../platform/mediaDelivery'",JSON.stringify(mediaUrl)).replaceAll("'../../platform/network'",JSON.stringify(networkUrl)).replaceAll("'../../platform/host'",JSON.stringify(hostUrl)).replaceAll("'@vega/libmedia-engine'",JSON.stringify(shared)).replaceAll("'./subUtils'",JSON.stringify(styles)).replaceAll("'./subtitleEncoding'",JSON.stringify(subEncodingUrl)).replaceAll("'./subtitleHeaders'",JSON.stringify(subHeadersUrl)).replaceAll("'../storage/SettingsStorage'",JSON.stringify(settingsStubUrl)).replace("import './libmedia-subtitles.css';",'');
 const {LibmediaPlayerAdapter}=await import(moduleUrl(js));
 const {LibmediaEngine}=await import(shared);
 globalThis.document={createElement:()=>({style:{setProperty(key,value){this[key]=value;}},remove(){this.removed=true;}})};
@@ -72,7 +76,7 @@ test('native networking feeds original MKV bytes, rewritten HLS playlists and lo
   await adapter.load('https://example.invalid/master.m3u8',{streamType:'hls'});
   assert.equal(new URL(LibmediaEngine.latest.source.source).pathname,'/playlist.m3u8');
   await adapter.load('C:\\Videos\\movie.mkv');
-  url=new URL(LibmediaEngine.latest.source.source);assert.equal(url.pathname,'/file');assert.equal(url.searchParams.get('path'),'C:\\Videos\\movie.mkv');
+  url=new URL(LibmediaEngine.latest.source.source);assert.equal(url.pathname,'/local/test-token/movie.mkv');
   await adapter.load('local://saved-token');assert.equal(new URL(LibmediaEngine.latest.source.source).pathname,'/local/saved-token/media');
  }finally{adapter.destroy();delete window.__TAURI_INTERNALS__;}
 });
@@ -169,4 +173,98 @@ test('non-fatal track switch errors reject selectTrack without polluting state.e
   engine.events.onError(fatal);
   assert.equal(adapter.state.error,'Video decoder crashed');
  }finally{adapter.destroy();}
+});
+
+test('adapter lowercases/sniffs subtitle formats, strips cross-origin headers, deduplicates added files, and handles auto track selection',async()=>{
+ const original=globalThis.fetch;
+ const seenHeaders=[];
+ globalThis.fetch=async(input,init)=>{
+  const url=input instanceof Request?input.url:String(input);
+  const headers=input instanceof Request?input.headers:new Headers(init?.headers);
+  seenHeaders.push([url,headers.get('authorization')]);
+  if(url.includes('noext'))return new Response('[Script Info]\nTitle: Test\n');
+  return new Response('1\n00:00:01,000 --> 00:00:02,000\nHi');
+ };
+ const adapter=new LibmediaPlayerAdapter(anchor());
+ try{
+  await adapter.load('https://cdn.example/movie.mkv',{
+   headers:{Authorization:'Bearer secret'},
+   subtitles:[{url:'https://third-party.example/sub.SRT',language:'en'}],
+   subtitleIndex:0,
+  });
+  const engine=LibmediaEngine.latest;
+  assert.equal(adapter.state.supportsAudioDelay,false);
+  assert.equal(seenHeaders.length,1);
+  assert.equal(seenHeaders[0][1],null);
+  assert.equal(engine.calls.find(c=>Array.isArray(c)&&c[0]==='external')[1],'subtitle.srt');
+  await adapter.addSubtitleFile('https://cdn.example/noext');
+  assert.equal(seenHeaders[1][1],'Bearer secret');
+  assert.equal(engine.calls.filter(c=>Array.isArray(c)&&c[0]==='external').at(-1)[1],'subtitle.ass');
+  const countBefore=engine.calls.filter(c=>Array.isArray(c)&&c[0]==='external').length;
+  await adapter.addSubtitleFile('https://cdn.example/noext');
+  assert.equal(engine.calls.filter(c=>Array.isArray(c)&&c[0]==='external').length,countBefore);
+  await adapter.selectTrack('vid','auto');
+  await adapter.selectTrack('sid','auto');
+  assert.equal(adapter.state.error,null);
+ }finally{globalThis.fetch=original;adapter.destroy();}
+});
+
+const deliveryMock=moduleUrl(`
+ const log=()=>globalThis.__vegaDeliveryLog;
+ export async function prepareMediaSource(source){
+  const key=String(source.source);
+  const refs=globalThis.__vegaDeliveryRefs;refs.set(key,(refs.get(key)||0)+1);
+  log().push(['prepare',key]);
+  return {...source,source:'delivered:'+key};
+ }
+ export async function releaseMediaSource(source){
+  if(!source)return;
+  const key=String(source.source).replace(/^delivered:/,'');
+  const refs=globalThis.__vegaDeliveryRefs;const left=(refs.get(key)||0)-1;refs.set(key,left);
+  log().push(['release',key]);if(left<=0)log().push(['delete',key]);
+ }
+`);
+const {LibmediaPlayerAdapter:OrderedAdapter}=await import(moduleUrl(js.replaceAll(JSON.stringify(mediaUrl),JSON.stringify(deliveryMock))));
+test('previous delivery is released only after the new source is prepared and loaded; the same torrent is never deleted',async()=>{
+ const log=globalThis.__vegaDeliveryLog=[];globalThis.__vegaDeliveryRefs=new Map();
+ const adapter=new OrderedAdapter(anchor());const engine=LibmediaEngine.latest;
+ const load=engine.load.bind(engine);engine.load=async source=>{log.push(['load',source.source]);return load(source);};
+ try{
+  await adapter.load('https://example.invalid/a.mkv');
+  await adapter.load('https://example.invalid/b.mkv');
+  assert.deepEqual(log,[['prepare','https://example.invalid/a.mkv'],['load','delivered:https://example.invalid/a.mkv'],['prepare','https://example.invalid/b.mkv'],['load','delivered:https://example.invalid/b.mkv'],['release','https://example.invalid/a.mkv'],['delete','https://example.invalid/a.mkv']]);
+  log.length=0;
+  const magnet='magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
+  await adapter.load(magnet);await adapter.load(magnet);
+  assert.equal(log.some(([kind,key])=>kind==='delete'&&key===magnet),false);
+  assert.equal(globalThis.__vegaDeliveryRefs.get(magnet),1);
+ }finally{adapter.destroy();await new Promise(resolve=>setTimeout(resolve,0));delete globalThis.__vegaDeliveryLog;delete globalThis.__vegaDeliveryRefs;}
+});
+
+test('loaded subtitle IDs follow the engine after a reload, concurrent adds load once, and failed selection keeps the ID',async()=>{
+ const original=globalThis.fetch;let reads=0;
+ globalThis.fetch=async()=>{reads++;await new Promise(resolve=>setTimeout(resolve,5));return new Response('1\n00:00:01,000 --> 00:00:02,000\nHi');};
+ const adapter=new LibmediaPlayerAdapter(anchor());
+ try{
+  await adapter.load('https://example.invalid/movie.mkv');
+  const engine=LibmediaEngine.latest;engine.externalIds=[];
+  await Promise.all([adapter.addSubtitleFile('https://example.invalid/a.srt'),adapter.addSubtitleFile('https://example.invalid/a.srt')]);
+  assert.equal(reads,1);
+  assert.equal(engine.calls.filter(call=>Array.isArray(call)&&call[0]==='external').length,1);
+  // MSE-fallback reload re-adds the same File under a new stream ID.
+  const file=engine.externalIds[0].source;
+  engine.externalIds=[{source:file,id:120}];
+  engine.events.onStateChange({subtitleTracks:[{id:120,type:'subtitle',label:'English',selected:true}]});
+  assert.equal(adapter.state.subtitleTracks.find(track=>track.id===120).external,true);
+  engine.calls=[];
+  await adapter.addSubtitleFile('https://example.invalid/a.srt');
+  assert.deepEqual(engine.calls,[['subtitle',120]]);
+  // The stream is added but libmedia rejects the selection.
+  engine.loadExternalSubtitle=async sub=>{engine.externalIds.push({source:sub.source,id:121});throw new Error('selection failed');};
+  await assert.rejects(adapter.addSubtitleFile('https://example.invalid/b.srt'),/selection failed/);
+  engine.calls=[];
+  await adapter.addSubtitleFile('https://example.invalid/b.srt');
+  assert.deepEqual(engine.calls,[['subtitle',121]]);
+  assert.equal(reads,2);
+ }finally{globalThis.fetch=original;adapter.destroy();}
 });

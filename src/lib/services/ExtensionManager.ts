@@ -1,6 +1,6 @@
 import {ProviderVersionMismatchError, validateProviderModuleVersion, validateProviderModuleSet} from './providerVersion';
 import { isLocalFileSourceUrl, readLocalBundledManifest, readLocalBundledModules } from './localProviderBundle';
-import { parseManifestPayload } from '../providers/providerSources';
+import { parseManifestPayload, parseLinkIdentity, parseProviderCapabilities, requiredProviderModules, type ProviderCapability } from '../providers/providerSources';
 import axios from "axios";
 import { platformAxiosAdapter } from "../../platform/network";
 import {
@@ -200,6 +200,8 @@ export class ExtensionManager {
           display_name: item.display_name,
           disabled: item.disabled || false,
           adult: item.adult === true,
+          capabilities: parseProviderCapabilities(item.capabilities),
+          linkIdentity: parseLinkIdentity(item.linkIdentity),
           source: { author: activeSource.author, url: activeSource.url },
           version: item.version,
           icon: item.icon || "",
@@ -207,7 +209,9 @@ export class ExtensionManager {
           installed: false,
           hasSettings: item.hasSettings || false,
           ...(item.path ? { path: item.path } : {}),
-          ...(item.integrity === undefined ? {} : {integrity:parseProviderIntegrity(item.integrity)}),
+          ...(item.integrity === undefined ? {} : {
+            integrity: parseProviderIntegrity(item.integrity, requiredProviderModules(parseProviderCapabilities(item.capabilities))),
+          }),
         }));
 
       if (!this.testMode) {
@@ -251,6 +255,7 @@ export class ExtensionManager {
     path?: string,
     integrity?: ProviderIntegrity,
     cacheResult = true,
+    capabilities?: readonly ProviderCapability[],
   ): Promise<ProviderModule> {
     if (this.testMode) {
       return this.downloadTestProviderModule(providerValue);
@@ -264,9 +269,12 @@ export class ExtensionManager {
       throw new Error("Local provider modules are missing. Re-import the JSON file.");
     }
     try {
-      const requiredFiles = ["posts", "meta", "stream", "catalog"];
-      const optionalFiles = ["episodes", "settings"];
-      const allFiles = [...requiredFiles, ...optionalFiles];
+      const requiredFiles: readonly string[] = requiredProviderModules(capabilities);
+      const optionalFiles = ["posts", "episodes", "settings"].filter(file => !requiredFiles.includes(file));
+      const allFiles = [...new Set([
+        ...requiredFiles,
+        ...(integrity ? Object.keys(integrity) : optionalFiles),
+      ])];
       const filesUrl = getProviderFilesUrl(sourceUrl, providerValue, path);
       validateSourceTransport(filesUrl);
 
@@ -446,6 +454,8 @@ export class ExtensionManager {
         provider.version,
         provider.path,
         provider.integrity,
+        true,
+        provider.capabilities,
       );
 
       // Mark as installed
@@ -486,6 +496,7 @@ export class ExtensionManager {
         provider.path,
         provider.integrity,
         false,
+        provider.capabilities,
       );
 
       // Uninstall or source removal during the download takes precedence.

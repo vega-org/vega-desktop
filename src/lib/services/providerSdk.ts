@@ -365,6 +365,10 @@ const executeProvider = async (
   if (!exportName) {
     const resolvedExports: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(moduleExports)) {
+      if (typeof value === "function" && (key === "getPosts" ||
+          key === "getSearchPosts" || key === "getDetails")) {
+        continue;
+      }
       if (typeof value === "function") {
         try {
           resolvedExports[key] = await value({

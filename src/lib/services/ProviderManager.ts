@@ -1,6 +1,6 @@
 import axios from "axios";
 import { providerFetch, platformAxiosAdapter } from "../../platform/network";
-import { Catalog, EpisodeLink, Info, Post, SettingsField, Stream } from "../providers/types";
+import { Catalog, EpisodeLink, Info, Post, ProviderDetails, SettingsField, Stream } from "../providers/types";
 import { getBaseUrl } from "../providers/getBaseUrl";
 import { openWebView } from "../../platform/waf";
 import { extensionManager } from "./ExtensionManager";
@@ -318,9 +318,12 @@ export class ProviderManager {
   }
   getCatalog = async ({
     providerValue,
+    signal,
   }: {
     providerValue: string;
+    signal?: AbortSignal;
   }): Promise<Catalog[]> => {
+    signal?.throwIfAborted();
     // Use extensionManager which now handles test mode automatically
     const catalogRecord = extensionManager.getProviderModules(providerValue);
     const catalogModule = providerCode(
@@ -333,15 +336,65 @@ export class ProviderManager {
     try {
       const moduleExports = await this.executeModule<{
         catalog?: Catalog[] | (() => Promise<Catalog[]> | Catalog[]);
-      }>(catalogModule, providerValue);
+      }>(catalogModule, providerValue, undefined, undefined, signal);
       let catalog = moduleExports.catalog;
       if (typeof catalog === "function") {
         catalog = await (catalog as any)();
       }
       return Array.isArray(catalog) ? catalog : [];
     } catch (error) {
+      signal?.throwIfAborted();
       console.error("Error loading catalog:", error);
       console.error("Module content:", catalogModule);
+      throw new Error(
+        getErrorMessage(
+          error,
+          `Invalid catalog module for provider: ${providerValue}`,
+        ),
+      );
+    }
+  };
+  getCatalogAndGenres = async ({
+    providerValue,
+    signal,
+  }: {
+    providerValue: string;
+    signal?: AbortSignal;
+  }): Promise<{ catalog: Catalog[]; genres: Catalog[] }> => {
+    signal?.throwIfAborted();
+    const catalogRecord =
+      extensionManager.getProviderModules(providerValue) ??
+      (await extensionManager.getProviderModulesAsync(providerValue));
+    signal?.throwIfAborted();
+    const catalogModule = providerCode(
+      catalogRecord,
+      catalogRecord?.modules.catalog,
+    );
+    if (!catalogModule) {
+      return { catalog: [], genres: [] };
+    }
+    try {
+      const moduleExports = await this.executeModule<{
+        catalog?: Catalog[] | (() => Promise<Catalog[]> | Catalog[]);
+        genres?: Catalog[] | (() => Promise<Catalog[]> | Catalog[]);
+      }>(catalogModule, providerValue, undefined, undefined, signal);
+      signal?.throwIfAborted();
+      let catalog = moduleExports.catalog;
+      if (typeof catalog === "function") {
+        catalog = await (catalog as any)();
+      }
+      signal?.throwIfAborted();
+      let genres = moduleExports.genres;
+      if (typeof genres === "function") {
+        genres = await (genres as any)();
+      }
+      return {
+        catalog: Array.isArray(catalog) ? catalog : [],
+        genres: Array.isArray(genres) ? genres : [],
+      };
+    } catch (error) {
+      signal?.throwIfAborted();
+      console.error("Error loading catalog and genres:", error);
       throw new Error(
         getErrorMessage(
           error,
@@ -387,18 +440,25 @@ export class ProviderManager {
   getPosts = async ({
     filter,
     page,
+    filters,
     providerValue,
     signal,
   }: {
     filter: string;
     page: number;
+    filters?: Record<string, unknown>;
     providerValue: string;
     signal: AbortSignal;
   }): Promise<Post[]> => {
+    signal.throwIfAborted();
     // Use extensionManager which now handles test mode automatically
     const getPostsModuleRecord =
       await extensionManager.getProviderModulesAsync(providerValue);
-    const getPostsModule = providerCode(getPostsModuleRecord, getPostsModuleRecord?.modules.posts);
+    signal.throwIfAborted();
+    const getPostsModule = providerCode(
+      getPostsModuleRecord,
+      getPostsModuleRecord?.modules.posts ?? getPostsModuleRecord?.modules.catalog,
+    );
     if (!getPostsModule) {
       throw new Error(`No posts module found for provider: ${providerValue}`);
     }
@@ -407,10 +467,16 @@ export class ProviderManager {
         getPostsModule,
         providerValue,
         "getPosts",
-        { filter, page, providerValue },
+        {
+          filter,
+          page,
+          providerValue,
+          ...(filters && Object.keys(filters).length > 0 ? { filters } : {}),
+        },
         signal,
       );
     } catch (error) {
+      signal.throwIfAborted();
       console.error("Error in posts function:", error);
       throw new Error(
         getErrorMessage(
@@ -418,6 +484,44 @@ export class ProviderManager {
           `Failed to get posts from provider: ${providerValue}`,
         ),
       );
+    }
+  };
+  getDetails = async ({
+    id,
+    link,
+    providerValue,
+    signal,
+  }: {
+    id?: string;
+    link?: string;
+    providerValue: string;
+    signal?: AbortSignal;
+  }): Promise<ProviderDetails | undefined> => {
+    signal?.throwIfAborted();
+    const record = await extensionManager.getProviderModulesAsync(providerValue);
+    signal?.throwIfAborted();
+    if (!record) return;
+
+    for (const code of new Set([record.modules.catalog, record.modules.posts])) {
+      const module = providerCode(record, code);
+      if (!module) continue;
+      try {
+        const details = await this.executeModule<ProviderDetails | null>(
+          module,
+          providerValue,
+          "getDetails",
+          { id, link, providerValue },
+          signal,
+        );
+        return details && typeof details === "object" && !Array.isArray(details)
+          ? details
+          : undefined;
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (getErrorMessage(error, "") !== "Provider module does not export getDetails") {
+          throw error;
+        }
+      }
     }
   };
   getSearchPosts = async ({
@@ -434,7 +538,10 @@ export class ProviderManager {
     // Use extensionManager which now handles test mode automatically
     const getPostsModuleRecord =
       await extensionManager.getProviderModulesAsync(providerValue);
-    const getPostsModule = providerCode(getPostsModuleRecord, getPostsModuleRecord?.modules.posts);
+    const getPostsModule = providerCode(
+      getPostsModuleRecord,
+      getPostsModuleRecord?.modules.posts ?? getPostsModuleRecord?.modules.catalog,
+    );
     if (!getPostsModule) {
       throw new Error(`No posts module found for provider: ${providerValue}`);
     }
@@ -462,13 +569,17 @@ export class ProviderManager {
   getMetaData = async ({
     link,
     provider,
+    signal,
   }: {
     link: string;
     provider: string;
+    signal?: AbortSignal;
   }): Promise<Info> => {
+    signal?.throwIfAborted();
     // Use extensionManager which now handles test mode automatically
     const getMetaDataModuleRecord =
       await extensionManager.getProviderModulesAsync(provider);
+    signal?.throwIfAborted();
     const getMetaDataModule = providerCode(getMetaDataModuleRecord, getMetaDataModuleRecord?.modules.meta);
     if (!getMetaDataModule) {
       throw new Error(`No meta data module found for provider: ${provider}`);
@@ -479,8 +590,12 @@ export class ProviderManager {
         provider,
         "getMeta",
         { link, provider },
+        signal,
       );
     } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw error;
+      }
       console.error("Error in meta data function:", error);
       throw new Error(
         getErrorMessage(
@@ -583,13 +698,17 @@ export class ProviderManager {
   getEpisodes = async ({
     url,
     providerValue,
+    signal,
   }: {
     url: string;
     providerValue: string;
+    signal?: AbortSignal;
   }): Promise<EpisodeLink[]> => {
+    signal?.throwIfAborted();
     // Use extensionManager which now handles test mode automatically
     const getEpisodeLinksModuleRecord =
       await extensionManager.getProviderModulesAsync(providerValue);
+    signal?.throwIfAborted();
     const getEpisodeLinksModule = providerCode(getEpisodeLinksModuleRecord, getEpisodeLinksModuleRecord?.modules.episodes);
     if (!getEpisodeLinksModule) {
       throw new Error(
@@ -602,8 +721,12 @@ export class ProviderManager {
         providerValue,
         "getEpisodes",
         { url },
+        signal,
       );
     } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw error;
+      }
       console.error("Error in episodes function:", error);
       const errorMessage = getErrorMessage(
         error,

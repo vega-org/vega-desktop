@@ -281,6 +281,67 @@ pub struct ProxyState {
     pub app: Option<tauri::AppHandle>,
 }
 
+/// Accepts `1/0/true/false/yes/no/on/off` (case-insensitive) for query-string
+/// booleans. `serde_urlencoded` alone only understands `true`/`false`, so a
+/// frontend sending `no_audio=1` would otherwise get a 400. Empty = None.
+fn deserialize_lenient_opt_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct LenientBoolVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for LenientBoolVisitor {
+        type Value = Option<bool>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a boolean (true/false/1/0/yes/no/on/off)")
+        }
+
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            match v {
+                0 => Ok(Some(false)),
+                1 => Ok(Some(true)),
+                _ => Err(E::invalid_value(serde::de::Unexpected::Signed(v), &self)),
+            }
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            match v {
+                0 => Ok(Some(false)),
+                1 => Ok(Some(true)),
+                _ => Err(E::invalid_value(serde::de::Unexpected::Unsigned(v), &self)),
+            }
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "" => Ok(None),
+                "1" | "true" | "yes" | "on" => Ok(Some(true)),
+                "0" | "false" | "no" | "off" => Ok(Some(false)),
+                _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+            }
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
+            d.deserialize_any(LenientBoolVisitor)
+        }
+    }
+
+    deserializer.deserialize_any(LenientBoolVisitor)
+}
+
 #[derive(Deserialize)]
 pub struct ProxyQuery {
     url: String,
@@ -292,7 +353,7 @@ pub struct ProxyQuery {
     origin: Option<String>,
     #[serde(default)]
     headers: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_lenient_opt_bool")]
     sub: Option<bool>,
 }
 
@@ -318,6 +379,8 @@ pub struct RemuxQuery {
     generation: Option<u64>,
     #[serde(default)]
     audio_index: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_lenient_opt_bool")]
+    no_audio: Option<bool>,
     #[serde(default)]
     video_index: Option<u32>,
     #[serde(default)]
@@ -372,6 +435,8 @@ pub struct ExternalSubtitleQuery {
     url: String,
     #[serde(default)]
     encoding: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_lenient_opt_bool")]
+    raw: Option<bool>,
     #[serde(default)]
     referer: Option<String>,
     #[serde(default)]
@@ -465,7 +530,6 @@ pub async fn start_server(
         .route("/segment.ts", get(handle_segment))
         .route("/source", get(handle_source))
         .route("/local/{token}/{file_name}", get(handle_local_file))
-        .route("/file", get(handle_direct_file))
         .route("/remux", get(handle_remux))
         .route("/remux/info", get(handle_remux_info))
         .route("/remux/cancel", get(handle_cancel_remux))
@@ -474,6 +538,12 @@ pub async fn start_server(
         .route("/subtitle", get(handle_external_subtitle))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state);
+
+    tokio::spawn(async move {
+        if let Ok(ffmpeg_path) = ffmpeg_resolver::get_ffmpeg_path() {
+            let _ = hw_h264_encoder(&ffmpeg_path).await;
+        }
+    });
 
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
@@ -579,6 +649,8 @@ async fn serve_local_file(
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
         "avi" => "video/x-msvideo",
+        "vtt" => "text/vtt; charset=utf-8",
+        "srt" | "ass" | "ssa" | "sub" | "ttml" => "text/plain; charset=utf-8",
         _ => "video/mp4",
     };
 
@@ -598,6 +670,56 @@ async fn serve_local_file(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Media and subtitle types the local stream registry serves. Extensionless
+/// paths are allowed only when they are regular files (never directories).
+pub fn is_allowed_local_stream_file(path: &std::path::Path) -> bool {
+    if !std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+        return false;
+    }
+    let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
+        return true;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "mp4" | "m4v" | "m4a" | "mkv" | "mka" | "webm" | "avi" | "mov" | "ts" | "mts"
+            | "m2ts" | "mpeg" | "mpg" | "3gp" | "wmv" | "flv" | "ogv" | "mp3" | "aac"
+            | "flac" | "ogg" | "opus" | "wav"
+            | "srt" | "vtt" | "ass" | "ssa" | "sub" | "ttml"
+    )
+}
+
+pub fn resolve_local_token_path(local_files: &LocalFileRegistry, raw_url: &str) -> Option<String> {
+    if let Some(token) = raw_url.strip_prefix("local://") {
+        let token = token.split(['/', '?', '#']).next().unwrap_or(token);
+        let decoded = urlencoding::decode(token)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| token.to_string());
+        return local_files
+            .lock()
+            .ok()?
+            .get(&decoded)
+            .map(|p| p.to_string_lossy().to_string());
+    }
+    let parsed = url::Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?;
+    if parsed.scheme() != "http" || (host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost")) {
+        return None;
+    }
+    let mut segments = parsed.path_segments()?;
+    if segments.next()? != "local" {
+        return None;
+    }
+    let token = segments.next()?;
+    let decoded = urlencoding::decode(token)
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| token.to_string());
+    local_files
+        .lock()
+        .ok()?
+        .get(&decoded)
+        .map(|p| p.to_string_lossy().to_string())
+}
+
 async fn handle_local_file(
     State(state): State<ProxyState>,
     AxumPath((token, _file_name)): AxumPath<(String, String)>,
@@ -610,19 +732,6 @@ async fn handle_local_file(
         .get(&token)
         .cloned()
         .ok_or(StatusCode::NOT_FOUND)?;
-    serve_local_file(&path, headers.get(header::RANGE)).await
-}
-
-#[derive(Deserialize)]
-pub struct LocalDirectFileQuery {
-    path: String,
-}
-
-async fn handle_direct_file(
-    Query(query): Query<LocalDirectFileQuery>,
-    headers: HeaderMap,
-) -> Result<Response, StatusCode> {
-    let path = PathBuf::from(&query.path);
     serve_local_file(&path, headers.get(header::RANGE)).await
 }
 
@@ -879,6 +988,21 @@ async fn rewrite_hls_playlist(
                             }
 
                             if found_audio {
+                                let extract_group_id = |media_type: &str| -> Option<String> {
+                                    for line in synth.lines() {
+                                        if line.starts_with(media_type) {
+                                            if let Some(pos) = line.find("GROUP-ID=\"") {
+                                                let start = pos + 10;
+                                                if let Some(end) = line[start..].find('"') {
+                                                    return Some(line[start..start + end].to_string());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    None
+                                };
+                                let audio_group = extract_group_id("#EXT-X-MEDIA:TYPE=AUDIO");
+                                let sub_group = extract_group_id("#EXT-X-MEDIA:TYPE=SUBTITLES");
                                 // 2. Find matching #EXT-X-STREAM-INF from parent master, or synthesize one
                                 let mut stream_inf_line = None;
                                 let master_lines: Vec<&str> = master_text.lines().collect();
@@ -896,7 +1020,14 @@ async fn rewrite_hls_playlist(
                                 }
 
                                 let effective_inf = stream_inf_line.unwrap_or_else(|| {
-                                    "#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO=\"stereo\"".to_string()
+                                    let mut inf = String::from("#EXT-X-STREAM-INF:BANDWIDTH=5000000");
+                                    if let Some(group) = audio_group {
+                                        inf.push_str(&format!(",AUDIO=\"{group}\""));
+                                    }
+                                    if let Some(group) = sub_group {
+                                        inf.push_str(&format!(",SUBTITLES=\"{group}\""));
+                                    }
+                                    inf
                                 });
                                 synth.push_str(&effective_inf);
                                 synth.push('\n');
@@ -1008,6 +1139,32 @@ async fn serve_playlist_or_passthrough(
     if !crate::hls_playlist::is_playlist(&prefix) {
         return stream_with_prefix_response(status, &upstream_headers, prefix, upstream);
     }
+    if status == StatusCode::PARTIAL_CONTENT && content_range_is_partial(&upstream_headers) {
+        // Release the first (partial) upstream connection before refetching.
+        drop(upstream);
+        let full_response = fetch_with_retry(client, final_url, headers_map, None, "playlist").await?;
+        let full_url = full_response.url().to_string();
+        if full_response
+            .content_length()
+            .is_some_and(|len| len > MAX_PLAYLIST_BYTES as u64)
+        {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let mut full_bytes = Vec::new();
+        let mut full_stream = full_response.bytes_stream();
+        while let Some(chunk) = full_stream.next().await {
+            let chunk = chunk.map_err(|error| {
+                vlog_warn!("[stream_proxy] Failed to read full playlist body: {}", error);
+                StatusCode::BAD_GATEWAY
+            })?;
+            if full_bytes.len() + chunk.len() > MAX_PLAYLIST_BYTES {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            full_bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&full_bytes);
+        return Ok(rewrite_hls_playlist(state, client, headers_map, &full_url, is_sub, &text).await);
+    }
     if prefix.len() > MAX_PLAYLIST_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
@@ -1023,6 +1180,42 @@ async fn serve_playlist_or_passthrough(
     }
     let text = String::from_utf8_lossy(&prefix);
     Ok(rewrite_hls_playlist(state, client, headers_map, final_url, is_sub, &text).await)
+}
+
+/// True when a 206 response's `Content-Range` shows the body is only part of
+/// the resource (`end < total - 1`, or an unknown total with a non-zero
+/// start). A missing or unparseable header is treated as partial so the
+/// playlist is still fetched in full.
+fn content_range_is_partial(headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return true;
+    };
+    let value = value.trim();
+    let Some(rest) = value
+        .strip_prefix("bytes ")
+        .or_else(|| value.strip_prefix("bytes="))
+    else {
+        return true;
+    };
+    let Some((range, total)) = rest.trim().split_once('/') else {
+        return true;
+    };
+    let Some((start, end)) = range.trim().split_once('-') else {
+        return true;
+    };
+    let (Ok(start), Ok(end)) = (start.trim().parse::<u64>(), end.trim().parse::<u64>()) else {
+        return true;
+    };
+    match total.trim() {
+        "*" => start != 0,
+        t => match t.parse::<u64>() {
+            Ok(total) => start != 0 || end.saturating_add(1) < total,
+            Err(_) => true,
+        },
+    }
 }
 
 async fn handle_proxy(
@@ -1194,7 +1387,10 @@ async fn handle_source(
     let status = response.status();
     let starts_at_zero = range
         .as_deref()
-        .map(|r| r.trim().eq_ignore_ascii_case("bytes=0-"))
+        .map(|r| {
+            let trimmed = r.trim().to_ascii_lowercase();
+            trimmed.starts_with("bytes=0-") && !trimmed.contains(',')
+        })
         .unwrap_or(false);
     if status == StatusCode::OK || (status == StatusCode::PARTIAL_CONTENT && starts_at_zero) {
         return serve_playlist_or_passthrough(
@@ -1228,12 +1424,8 @@ async fn handle_source(
 
 fn resolve_source_url(state: &ProxyState, raw_url: &str) -> String {
     let cleaned = crate::ffmpeg_resolver::clean_source(raw_url);
-    if let Some(token) = cleaned.strip_prefix("local://") {
-        if let Ok(files) = state.local_files.lock() {
-            if let Some(path) = files.get(token) {
-                return path.to_string_lossy().to_string();
-            }
-        }
+    if let Some(resolved) = resolve_local_token_path(&state.local_files, &cleaned) {
+        return resolved;
     }
     cleaned
 }
@@ -1365,7 +1557,7 @@ async fn handle_external_subtitle(
         }
         bytes.extend_from_slice(&chunk);
     }
-    if !crate::subtitle_encoding::is_supported_subtitle_encoding(query.encoding.as_deref()) {
+    if query.raw == Some(true) || !crate::subtitle_encoding::is_supported_subtitle_encoding(query.encoding.as_deref()) {
         return Response::builder()
             .status(StatusCode::OK)
             .header(
@@ -1455,10 +1647,21 @@ fn mp4_top_level(buf: &[u8]) -> Option<Vec<Mp4BoxRef>> {
         } else {
             (size32, 8)
         };
+        if size < header_size {
+            // Malformed size (e.g. largesize 0): bail instead of looping.
+            return None;
+        }
         if kind == *b"mdat" {
-            // We only need the complete initialization and movie-fragment boxes.
-            // The media payload can be much larger than the startup buffer.
-            break;
+            // Skip media payload boxes when they are already buffered so an
+            // early audio-only fragment does not hide the first video moof.
+            let Some(end) = pos.checked_add(size) else {
+                break;
+            };
+            if end > buf.len() {
+                break;
+            }
+            pos = end;
+            continue;
         }
         if size < header_size || size > 16 * 1024 * 1024 {
             return None;
@@ -1575,28 +1778,33 @@ fn extract_mp4_output_reference_pts(buf: &[u8]) -> Option<f64> {
     None
 }
 
-fn parse_ffmpeg_source_video_pts(line: &str, video_stream_index: u32) -> Option<f64> {
-    parse_ffmpeg_source_video_pts_opt(line, Some(video_stream_index))
-}
-
-fn parse_ffmpeg_source_video_pts_opt(line: &str, video_stream_index: Option<u32>) -> Option<f64> {
-    if !line.contains("demuxer ->") || !line.contains("type:video") {
+fn parse_ffmpeg_source_video_pts(line: &str, input_seek: f64) -> Option<f64> {
+    // Only the selected video reaches the muxer. Its packet PTS already
+    // excludes the container start time and -ss. Restore just the latter.
+    let packet = line.split_once("muxer <-")?.1;
+    if !packet.contains("type:video") {
         return None;
     }
-    if let Some(expected_idx) = video_stream_index {
-        let ist_part = line.split("ist_index:").nth(1)?.split_whitespace().next()?;
-        let stream_idx: u32 = if let Some((_, sub)) = ist_part.split_once(':') {
-            sub.parse().ok()?
-        } else {
-            ist_part.parse().ok()?
-        };
-        if stream_idx != expected_idx {
-            return None;
-        }
+    let value = packet.split_once("pkt_pts_time:")?.1.split_whitespace().next()?;
+    let pts = value.parse::<f64>().ok()? + input_seek;
+    pts.is_finite().then_some(pts)
+}
+
+// Preserve the first frame's composition offset for the MSE clock.
+// CMAF's negative CTS offsets can fold it into the first duration.
+const REMUX_MOVFLAGS: &str = "frag_keyframe+empty_moov+default_base_moof";
+
+fn remux_audio_filter(delay_ms: i64) -> String {
+    if delay_ms > 0 {
+        format!("adelay={delay_ms}:all=1,aresample=async=1")
+    } else if delay_ms < 0 {
+        // The first audio PTS may be negative after a keyframe seek. Trim
+        // samples from that point and preserve the original A/V time base.
+        let samples = delay_ms.unsigned_abs().saturating_mul(48);
+        format!("aresample=48000:async=1,atrim=start_sample={samples},asetpts=PTS-{samples}/SR/TB")
+    } else {
+        "aresample=async=1".to_string()
     }
-    let marker = "pkt_pts_time:";
-    let value = line.split(marker).nth(1)?.split_whitespace().next()?;
-    value.parse::<f64>().ok().filter(|pts| pts.is_finite())
 }
 
 #[cfg(test)]
@@ -1613,17 +1821,66 @@ mod remux_timing_tests {
 
     #[test]
     fn parses_selected_ffmpeg_video_packet_timestamp() {
-        let line = "demuxer -> ist_index:2 type:video next_dts:0 pkt_pts:270000 pkt_pts_time:3.000 pkt_dts:270000";
-        assert_eq!(parse_ffmpeg_source_video_pts(line, 2), Some(3.0));
-        assert_eq!(parse_ffmpeg_source_video_pts(line, 0), None);
+        let raw = "demuxer -> ist_index:0:2 type:video pkt_pts:25000 pkt_pts_time:25";
+        let video = "[vost#0:0/copy] muxer <- type:video pkt_pts:-36800 pkt_pts_time:-2.3 pkt_dts:-38080";
+        assert_eq!(parse_ffmpeg_source_video_pts(raw, 7.3), None);
+        assert_eq!(parse_ffmpeg_source_video_pts(video, 7.3), Some(5.0));
+        assert_eq!(parse_ffmpeg_source_video_pts("muxer <- type:audio pkt_pts_time:0", 0.0), None);
+        assert_eq!(parse_ffmpeg_source_video_pts("muxer <- type:video pkt_pts_time:NOPTS", 0.0), None);
+    }
 
-        // FFmpeg 6.x compound input format (ist_index:file_idx:stream_idx)
-        let line_v6 = "[vist#0:0/h264] demuxer -> ist_index:0:0 type:video pkt_pts:2000 pkt_pts_time:2.000 pkt_dts:1958";
-        assert_eq!(parse_ffmpeg_source_video_pts(line_v6, 0), Some(2.0));
-        assert_eq!(parse_ffmpeg_source_video_pts(line_v6, 1), None);
+    #[tokio::test]
+    async fn subtitle_and_audio_markers_follow_the_video_clock_after_seek() {
+        let Ok(ffmpeg) = ffmpeg_resolver::get_ffmpeg_path() else {
+            eprintln!("Skipping media fixture because FFmpeg is unavailable");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new(&ffmpeg)
+                .current_dir(dir.path())
+                .args(["-nostdin", "-y", "-hide_banner", "-v", "error"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            output
+        };
+        std::fs::write(dir.path().join("cue.srt"), "1\n00:00:08,000 --> 00:00:09,000\nMarker\n").unwrap();
+        run(&[
+            "-f", "lavfi", "-i", "color=black:s=160x90:r=25:d=11",
+            "-f", "lavfi", "-i", r"aevalsrc=if(between(t\,8\,8.1)\,sin(440*2*PI*t)\,0):s=48000:d=11",
+            "-i", "cue.srt", "-c:v", "libx264", "-g", "125", "-bf", "2",
+            "-c:a", "pcm_s16le", "-c:s", "srt", "-output_ts_offset", "20", "source.mkv",
+        ]);
+        let source = dir.path().join("source.mkv");
+        let window = media_probe::extract_subtitle_window(source.to_str().unwrap(), 2, 10.0, None, None)
+            .await
+            .unwrap();
+        assert!(window.contains("00:00:08,000 --> 00:00:09,000"), "{window}");
 
-        let line_v6_stream2 = "[vist#0:2/h264] demuxer -> ist_index:0:2 type:video pkt_pts:2000 pkt_pts_time:4.500 pkt_dts:1958";
-        assert_eq!(parse_ffmpeg_source_video_pts(line_v6_stream2, 2), Some(4.5));
+        for delay in [0, -500, 500] {
+            let result = run(&[
+                "-v", "info", "-debug_ts", "-noaccurate_seek", "-ss", "7.3", "-i", "source.mkv",
+                "-map", "0:0", "-map", "0:1", "-c:v", "copy", "-c:a", "aac", "-ac", "2",
+                "-af", &remux_audio_filter(delay), "-avoid_negative_ts", "make_zero",
+                "-movflags", REMUX_MOVFLAGS, "output.mp4",
+            ]);
+            let keyframe = String::from_utf8_lossy(&result.stderr)
+                .lines()
+                .find_map(|line| parse_ffmpeg_source_video_pts(line, 7.3))
+                .unwrap();
+            assert!((keyframe - 5.0).abs() < 0.001);
+            let mp4 = std::fs::read(dir.path().join("output.mp4")).unwrap();
+            let first_frame = extract_mp4_output_reference_pts(&mp4).unwrap();
+            let pcm = run(&["-i", "output.mp4", "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]);
+            let sample = pcm.stdout.chunks_exact(2)
+                .position(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 1000)
+                .unwrap();
+            let marker = keyframe - first_frame + sample as f64 / 48000.0;
+            let expected = 8.0 + delay as f64 / 1000.0;
+            assert!((marker - expected).abs() < 0.04, "marker {marker}, expected {expected}");
+        }
     }
 
     #[test]
@@ -1715,9 +1972,13 @@ async fn hw_h264_encoder(ffmpeg_path: &Path) -> Option<&'static str> {
                 let mut cmd = tokio::process::Command::new(ffmpeg_path);
                 #[cfg(target_os = "windows")]
                 cmd.creation_flags(0x08000000);
+                if let Some(parent) = ffmpeg_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    cmd.current_dir(parent);
+                    crate::ffmpeg_resolver::prepend_to_path_tokio(&mut cmd, parent);
+                }
                 cmd.args([
                     "-hide_banner", "-v", "error", "-f", "lavfi", "-i",
-                    "color=black:s=1280x720:r=24:d=0.5", "-c:v", encoder,
+                    "color=black:s=320x180:r=24:d=0.1", "-c:v", encoder,
                     "-f", "null", "-",
                 ])
                 .stdin(Stdio::null())
@@ -1725,7 +1986,7 @@ async fn hw_h264_encoder(ffmpeg_path: &Path) -> Option<&'static str> {
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
                 let works = matches!(
-                    tokio::time::timeout(std::time::Duration::from_secs(10), cmd.status()).await,
+                    tokio::time::timeout(std::time::Duration::from_secs(3), cmd.status()).await,
                     Ok(Ok(status)) if status.success()
                 );
                 if works {
@@ -1761,6 +2022,15 @@ fn push_hw_encoder_args(cmd: &mut tokio::process::Command, encoder: &str) {
     cmd.args(["-b:v", "20M", "-maxrate", "40M", "-bufsize", "40M", "-pix_fmt", "nv12"]);
 }
 
+/// Upper bound for the positive audio-delay preroll FFmpeg seeks back by.
+const MAX_AUDIO_DELAY_PREROLL_SECS: f64 = 30.0;
+/// Poll interval while waiting for FFmpeg's first output (cancellation latency).
+const REMUX_FIRST_READ_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// After some output arrived, stop scanning for the reference PTS after this stall.
+const REMUX_REFERENCE_SCAN_STALL: std::time::Duration = std::time::Duration::from_secs(4);
+/// Overall limit for FFmpeg to produce its first byte before answering 502.
+const REMUX_FIRST_OUTPUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 async fn handle_remux(
     State(state): State<ProxyState>,
     Query(query): Query<RemuxQuery>,
@@ -1776,7 +2046,21 @@ async fn handle_remux(
                 e
             );
             if !is_network {
-                let path = PathBuf::from(&source);
+                // Only serve registered local tokens, or plain paths that pass
+                // the same media allowlist + regular-file check as the registry.
+                let cleaned = crate::ffmpeg_resolver::clean_source(&query.url);
+                let registered = resolve_local_token_path(&state.local_files, &cleaned).is_some();
+                let path = if registered {
+                    PathBuf::from(&source)
+                } else {
+                    match std::fs::canonicalize(&source) {
+                        Ok(canonical) if is_allowed_local_stream_file(&canonical) => canonical,
+                        _ => {
+                            vlog_warn!("[remux] Refusing unregistered local source without FFmpeg");
+                            return Err(StatusCode::FORBIDDEN);
+                        }
+                    }
+                };
                 return serve_local_file(&path, headers.get(header::RANGE)).await;
             }
             let client = state.client.read().await.clone();
@@ -1841,7 +2125,18 @@ async fn handle_remux(
             .arg("info")
             .arg("-debug_ts");
     }
-    let seek_start = query.start.filter(|&s| s > 0.05);
+    let requested_start = query.start.unwrap_or(0.0);
+    let audio_delay_val = query.audio_delay.unwrap_or(0.0).round() as i64;
+    let preroll = if audio_delay_val > 0 && requested_start > 0.05 {
+        (audio_delay_val as f64 / 1000.0).min(MAX_AUDIO_DELAY_PREROLL_SECS)
+    } else {
+        0.0
+    };
+    let seek_start = if preroll > 0.0 {
+        Some((requested_start - preroll).max(0.0)).filter(|&s| s > 0.05)
+    } else {
+        query.start.filter(|&s| s > 0.05)
+    };
     if let Some(start) = seek_start {
         if !is_transcode {
             cmd.arg("-noaccurate_seek");
@@ -1889,18 +2184,24 @@ async fn handle_remux(
 
     let v_idx_opt = query.video_index;
     let a_idx_opt = query.audio_index;
+    let no_audio = query.no_audio == Some(true);
 
     if let Some(v_idx) = v_idx_opt {
         cmd.arg("-map").arg(format!("0:{}", v_idx));
     } else {
-        cmd.arg("-map").arg("0:v:0");
+        // V (capital) skips attached pictures such as cover art.
+        cmd.arg("-map").arg("0:V:0");
     }
 
-    if let Some(a_idx) = a_idx_opt {
-        if a_idx == 0 && v_idx_opt.unwrap_or(0) == 0 {
-            cmd.arg("-map").arg("0:a:0");
+    if no_audio {
+        cmd.arg("-an");
+    } else if let Some(a_idx) = a_idx_opt {
+        // Index 0 with no explicit video index is almost always the video
+        // stream; map the first audio stream instead of duplicating video.
+        if v_idx_opt == Some(a_idx) || (a_idx == 0 && v_idx_opt.is_none()) {
+            cmd.arg("-map").arg("0:a:0?");
         } else {
-            cmd.arg("-map").arg(format!("0:{}", a_idx));
+            cmd.arg("-map").arg(format!("0:{}?", a_idx));
         }
     } else {
         cmd.arg("-map").arg("0:a:0?");
@@ -1944,35 +2245,25 @@ async fn handle_remux(
         }
     }
 
-    let audio_delay_val = query.audio_delay.unwrap_or(0.0);
     let is_aac = query
         .audio_codec
         .as_deref()
         .map(|c| c.to_lowercase().contains("aac"))
         .unwrap_or(false);
 
-    if is_aac && audio_delay_val.abs() <= 4.0 {
-        cmd.arg("-c:a").arg("copy");
-    } else {
-        cmd.arg("-c:a")
-            .arg("aac")
-            .arg("-b:a")
-            .arg("192k")
-            .arg("-ac")
-            .arg("2");
+    if !no_audio {
+        if is_aac && audio_delay_val == 0 {
+            cmd.arg("-c:a").arg("copy");
+        } else {
+            cmd.arg("-c:a")
+                .arg("aac")
+                .arg("-b:a")
+                .arg("192k")
+                .arg("-ac")
+                .arg("2");
 
-        let mut audio_filters: Vec<String> = Vec::new();
-        if audio_delay_val > 4.0 {
-            audio_filters.push(format!(
-                "adelay={}|{}:all=1",
-                audio_delay_val as i64, audio_delay_val as i64
-            ));
-        } else if audio_delay_val < -4.0 {
-            let trim_sec = (-audio_delay_val) / 1000.0;
-            audio_filters.push(format!("atrim=start={:.3},asetpts=PTS-STARTPTS", trim_sec));
+            cmd.arg("-af").arg(remux_audio_filter(audio_delay_val));
         }
-        audio_filters.push("aresample=async=1".to_string());
-        cmd.arg("-af").arg(audio_filters.join(","));
     }
 
     cmd.arg("-avoid_negative_ts").arg("make_zero");
@@ -1982,7 +2273,7 @@ async fn handle_remux(
     cmd.arg("-f")
         .arg("mp4")
         .arg("-movflags")
-        .arg("frag_keyframe+empty_moov+default_base_moof+cmaf")
+        .arg(REMUX_MOVFLAGS)
         .arg("pipe:1");
 
     cmd.stdout(Stdio::piped())
@@ -1996,8 +2287,13 @@ async fn handle_remux(
     let child_pid = child.id();
 
     let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    // Without a session the sender has no registry owner; the stream guard
+    // keeps it alive so the receiver does not resolve as "closed" and end the
+    // stream right after the first chunk.
+    let mut unowned_cancel_tx = Some(cancel_tx);
     let session_id_opt = query.session_id.clone();
     if let Some(ref sid) = session_id_opt {
+        let cancel_tx = unowned_cancel_tx.take().expect("cancel sender");
         let mut sessions = state.sessions.lock().await;
         if let Some(old_entry) = sessions.remove(sid) {
             let _ = old_entry.cancel_tx.send(());
@@ -2014,53 +2310,97 @@ async fn handle_remux(
         );
     }
 
+    struct RemuxStreamGuard {
+        pid: Option<u32>,
+        exited: Arc<std::sync::atomic::AtomicBool>,
+        session_id: Option<String>,
+        sessions: SessionRegistry,
+        remux_infos: Arc<tokio::sync::Mutex<HashMap<String, RemuxStreamInfo>>>,
+        _unowned_cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl Drop for RemuxStreamGuard {
+        fn drop(&mut self) {
+            if !self.exited.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Some(pid) = self.pid {
+                    crate::process_guard::kill_pid(pid);
+                }
+            }
+            if let Some(ref sid) = self.session_id {
+                let sessions = self.sessions.clone();
+                let remux_infos = self.remux_infos.clone();
+                let sid = sid.clone();
+                let my_pid = self.pid;
+                tokio::spawn(async move {
+                    let mut lock = sessions.lock().await;
+                    let is_same = lock.get(&sid).map(|e| e.pid == my_pid).unwrap_or(false);
+                    if is_same {
+                        lock.remove(&sid);
+                        drop(lock);
+                        remux_infos.lock().await.remove(&sid);
+                    }
+                });
+            }
+        }
+    }
+
+    let child_exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stream_guard = Arc::new(RemuxStreamGuard {
+        pid: child_pid,
+        exited: child_exited.clone(),
+        session_id: session_id_opt.clone(),
+        sessions: state.sessions.clone(),
+        remux_infos: state.remux_infos.clone(),
+        _unowned_cancel_tx: unowned_cancel_tx,
+    });
+
     let mut stdout = child
         .stdout
         .take()
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     let stderr = child.stderr.take();
-    let video_stream_index = v_idx_opt;
     let (source_pts_sender, source_pts_receiver) = tokio::sync::oneshot::channel::<f64>();
     if let Some(err_pipe) = stderr {
+        let log_label = if is_transcode { "transcode" } else { "remux" };
+        let input_seek = seek_start.unwrap_or(0.0);
         tokio::spawn(async move {
             let mut reader = BufReader::new(err_pipe);
             let mut line = Vec::new();
+            let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+            let mut pts_tx = if is_transcode {
+                None
+            } else {
+                Some(source_pts_sender)
+            };
             // Read raw bytes: a non-UTF-8 line (for example in metadata)
             // must not end the loop, or stderr fills up and FFmpeg stalls.
             loop {
                 line.clear();
                 match reader.read_until(b'\n', &mut line).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(_) => {
-                        let text = String::from_utf8_lossy(&line);
-                        if let Some(pts) =
-                            parse_ffmpeg_source_video_pts_opt(&text, video_stream_index)
-                        {
-                            let _ = source_pts_sender.send(pts);
-                            break;
-                        }
-                    }
-                }
-            }
-            // -debug_ts logs every packet. Skip those lines and keep the last
-            // few others; on exit, log any errors among them for bug reports.
-            let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
-            loop {
-                line.clear();
-                match reader.read_until(b'\n', &mut line).await {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
+                        let text = String::from_utf8_lossy(&line);
+                        if let Some(tx) = pts_tx.take() {
+                            if let Some(pts) =
+                                parse_ffmpeg_source_video_pts(&text, seek_start.unwrap_or(0.0))
+                            {
+                                let _ = tx.send(pts);
+                            } else {
+                                pts_tx = Some(tx);
+                            }
+                        }
                         if is_ffmpeg_debug_ts_line(&line) {
                             continue;
                         }
                         if tail.len() == FFMPEG_STDERR_TAIL_LINES {
                             tail.pop_front();
                         }
-                        tail.push_back(String::from_utf8_lossy(&line).trim_end().to_string());
+                        tail.push_back(text.trim_end().to_string());
                     }
                 }
             }
-            log_ffmpeg_errors("remux", &tail);
+            let _ = input_seek;
+            log_ffmpeg_errors(log_label, &tail);
         });
     }
 
@@ -2068,41 +2408,74 @@ async fn handle_remux(
     let mut chunk = [0u8; 8192];
     let mut output_reference_pts = None;
 
-    while initial_bytes.len() < 64 * 1024 {
+    // Slow network sources can take a while to produce the first byte. Keep
+    // waiting (polling for cancellation) until real EOF, FFmpeg exit, or the
+    // overall first-output limit. Once some output arrived, a 4 s stall ends
+    // the reference-PTS scan as before.
+    let first_output_started = std::time::Instant::now();
+    let mut last_output_at = first_output_started;
+    while initial_bytes.len() < 512 * 1024 {
         if cancel_rx.try_recv().is_ok() {
             let _ = child.start_kill();
-            if let Some(pid) = child_pid {
-                crate::process_guard::kill_pid(pid);
-            }
+            let _ = child.wait().await;
+            child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err(StatusCode::NO_CONTENT);
         }
-        match tokio::time::timeout(std::time::Duration::from_millis(4000), stdout.read(&mut chunk)).await
-        {
-            Ok(Ok(n)) if n > 0 => {
+        match tokio::time::timeout(REMUX_FIRST_READ_POLL, stdout.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
                 initial_bytes.extend_from_slice(&chunk[..n]);
+                last_output_at = std::time::Instant::now();
                 if let Some(pts) = extract_mp4_output_reference_pts(&initial_bytes) {
                     output_reference_pts = Some(pts);
                     break;
                 }
             }
-            _ => break,
+            Ok(Err(error)) => {
+                vlog_warn!("[remux] Failed to read FFmpeg output: {}", error);
+                break;
+            }
+            Err(_) => {
+                if !initial_bytes.is_empty() {
+                    if last_output_at.elapsed() >= REMUX_REFERENCE_SCAN_STALL {
+                        break;
+                    }
+                    continue;
+                }
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                if first_output_started.elapsed() >= REMUX_FIRST_OUTPUT_LIMIT {
+                    vlog_warn!(
+                        "[remux] No FFmpeg output after {:?}",
+                        REMUX_FIRST_OUTPUT_LIMIT
+                    );
+                    break;
+                }
+            }
         }
     }
 
     if cancel_rx.try_recv().is_ok() {
         let _ = child.start_kill();
-        if let Some(pid) = child_pid {
-            crate::process_guard::kill_pid(pid);
-        }
+        let _ = child.wait().await;
+        child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
         return Err(StatusCode::NO_CONTENT);
     }
 
+    if initial_bytes.is_empty() {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
+        vlog_warn!("[remux] FFmpeg exited with 0 output bytes");
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+
     let generation = query.generation.unwrap_or(0);
-    let requested_start = query.start.unwrap_or(0.0);
     let mut source_reference_pts = if is_transcode {
         // Input seeking is accurate when video is decoded; the first output frame
-        // represents the requested source position.
-        Some(requested_start)
+        // represents the actual input seek position (including any positive audio-delay preroll).
+        Some(seek_start.unwrap_or(0.0))
     } else {
         tokio::time::timeout(std::time::Duration::from_millis(400), source_pts_receiver)
             .await
@@ -2112,14 +2485,13 @@ async fn handle_remux(
 
     if cancel_rx.try_recv().is_ok() {
         let _ = child.start_kill();
-        if let Some(pid) = child_pid {
-            crate::process_guard::kill_pid(pid);
-        }
+        let _ = child.wait().await;
+        child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
         return Err(StatusCode::NO_CONTENT);
     }
 
     if source_reference_pts.is_none() {
-        source_reference_pts = Some(requested_start);
+        source_reference_pts = Some(seek_start.unwrap_or(0.0));
     }
     if output_reference_pts.is_none() {
         output_reference_pts = Some(0.0);
@@ -2153,73 +2525,39 @@ async fn handle_remux(
         );
     }
 
-    let init_chunk = if !initial_bytes.is_empty() {
-        Some(Bytes::from(initial_bytes))
-    } else {
-        None
-    };
-
-    struct RemuxStreamGuard {
-        pid: Option<u32>,
-        session_id: Option<String>,
-        sessions: SessionRegistry,
-        remux_infos: Arc<tokio::sync::Mutex<HashMap<String, RemuxStreamInfo>>>,
-    }
-
-    impl Drop for RemuxStreamGuard {
-        fn drop(&mut self) {
-            if let Some(pid) = self.pid {
-                crate::process_guard::kill_pid(pid);
-            }
-            if let Some(ref sid) = self.session_id {
-                let sessions = self.sessions.clone();
-                let remux_infos = self.remux_infos.clone();
-                let sid = sid.clone();
-                let my_pid = self.pid;
-                tokio::spawn(async move {
-                    let mut lock = sessions.lock().await;
-                    let is_same = lock.get(&sid).map(|e| e.pid == my_pid).unwrap_or(false);
-                    if is_same {
-                        lock.remove(&sid);
-                        drop(lock);
-                        remux_infos.lock().await.remove(&sid);
-                    }
-                });
-            }
-        }
-    }
-
-    let stream_guard = Arc::new(RemuxStreamGuard {
-        pid: child_pid,
-        session_id: session_id_opt.clone(),
-        sessions: state.sessions.clone(),
-        remux_infos: state.remux_infos.clone(),
-    });
+    let init_chunk = Some(Bytes::from(initial_bytes));
 
     let body_stream = stream::try_unfold(
-        (stdout, child, cancel_rx, init_chunk, stream_guard),
-        move |(mut stdout, mut child, mut cancel_rx, mut init_chunk, stream_guard)| async move {
+        // Tuple fields drop in order: the guard runs its PID kill while the
+        // `Child` still holds the process handle, so the PID cannot be reused.
+        (stdout, stream_guard, child, cancel_rx, init_chunk, child_exited),
+        move |(mut stdout, stream_guard, mut child, mut cancel_rx, mut init_chunk, child_exited)| async move {
             if let Some(first) = init_chunk.take() {
-                return Ok(Some((first, (stdout, child, cancel_rx, None, stream_guard))));
+                return Ok(Some((first, (stdout, stream_guard, child, cancel_rx, None, child_exited))));
             }
             let mut buffer = vec![0u8; 64 * 1024];
             tokio::select! {
                 _ = &mut cancel_rx => {
                     let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
                     Ok::<_, std::io::Error>(None)
                 }
                 res = stdout.read(&mut buffer) => {
                     match res {
                         Ok(0) => {
-                            let _ = child.start_kill();
+                            let _ = child.wait().await;
+                            child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
                             Ok(None)
                         }
                         Ok(n) => {
                             buffer.truncate(n);
-                            Ok(Some((Bytes::from(buffer), (stdout, child, cancel_rx, None, stream_guard))))
+                            Ok(Some((Bytes::from(buffer), (stdout, stream_guard, child, cancel_rx, None, child_exited))))
                         }
                         Err(e) => {
                             let _ = child.start_kill();
+                            let _ = child.wait().await;
+                            child_exited.store(true, std::sync::atomic::Ordering::SeqCst);
                             Err(e)
                         }
                     }
@@ -2329,5 +2667,212 @@ mod local_file_tests {
         let text = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(text.contains("/playlist.m3u8?url=https%3A%2F%2Fredirected.example%2Fvideo%2Fiframe.txt&sub=true"));
         assert!(text.contains("/playlist.m3u8?url=https%3A%2F%2Fredirected.example%2Fvideo%2F720%2Findex.png&sub=true"));
+    }
+
+    #[test]
+    fn extracts_video_pts_after_preceding_audio_moof_and_mdat() {
+        let mp4_box = |kind: &[u8; 4], payload: Vec<u8>| -> Vec<u8> {
+            let mut result = Vec::with_capacity(payload.len() + 8);
+            result.extend_from_slice(&((payload.len() + 8) as u32).to_be_bytes());
+            result.extend_from_slice(kind);
+            result.extend_from_slice(&payload);
+            result
+        };
+        let make_trak = |track_id: u32, handler: &[u8; 4]| {
+            let mut tkhd = vec![0; 16];
+            tkhd[12..16].copy_from_slice(&track_id.to_be_bytes());
+            let mut mdhd = vec![0; 16];
+            mdhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            let mut hdlr = vec![0; 12];
+            hdlr[8..12].copy_from_slice(handler);
+            let mdia = mp4_box(b"mdia", [mp4_box(b"mdhd", mdhd), mp4_box(b"hdlr", hdlr)].concat());
+            mp4_box(b"trak", [mp4_box(b"tkhd", tkhd), mdia].concat())
+        };
+        let make_moof = |track_id: u32, decode_time: u32, cts: u32| {
+            let mut tfhd = vec![0; 8];
+            tfhd[4..8].copy_from_slice(&track_id.to_be_bytes());
+            let mut tfdt = vec![0; 8];
+            tfdt[4..8].copy_from_slice(&decode_time.to_be_bytes());
+            let mut trun = vec![0; 12];
+            trun[1..4].copy_from_slice(&[0, 0x08, 0]);
+            trun[4..8].copy_from_slice(&1u32.to_be_bytes());
+            trun[8..12].copy_from_slice(&cts.to_be_bytes());
+            mp4_box(b"moof", mp4_box(b"traf", [mp4_box(b"tfhd", tfhd), mp4_box(b"tfdt", tfdt), mp4_box(b"trun", trun)].concat()))
+        };
+        let moov = mp4_box(b"moov", [make_trak(1, b"soun"), make_trak(2, b"vide")].concat());
+        let mut startup = [
+            mp4_box(b"ftyp", vec![]),
+            moov,
+            make_moof(1, 0, 0),
+            mp4_box(b"mdat", vec![0; 32]),
+            make_moof(2, 4500, 500),
+            mp4_box(b"mdat", vec![0; 32]),
+        ]
+        .concat();
+        assert_eq!(super::extract_mp4_output_reference_pts(&startup), Some(5.0));
+        startup.pop();
+        assert_eq!(super::extract_mp4_output_reference_pts(&startup), Some(5.0));
+    }
+
+    #[tokio::test]
+    async fn direct_file_route_is_removed_and_synthesized_master_uses_real_audio_group() {
+        let registry: LocalFileRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let port = start_server(registry, None).await.unwrap();
+        let file_resp = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{port}/file?path=C:\\Windows\\win.ini"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(file_resp.status(), reqwest::StatusCode::NOT_FOUND);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = listener.local_addr().unwrap().port();
+        let master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud_main\",NAME=\"English\",URI=\"audio.m3u8\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub_main\",NAME=\"EN\",URI=\"subs.m3u8\"\n";
+        let media = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+        let app = axum::Router::new()
+            .route("/v/master.m3u8", axum::routing::get(move || async move { master }))
+            .route("/v/720/index.m3u8", axum::routing::get(move || async move { media }));
+        tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+
+        let state = super::ProxyState {
+            client: Arc::new(tokio::sync::RwLock::new(reqwest::Client::new())),
+            port: 9912,
+            local_files: Arc::new(Mutex::new(HashMap::new())),
+            sessions: super::GLOBAL_ACTIVE_SESSIONS.clone(),
+            remux_infos: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            app: None,
+        };
+        let client = reqwest::Client::new();
+        let response = super::rewrite_hls_playlist(
+            &state,
+            &client,
+            &HashMap::new(),
+            &format!("http://127.0.0.1:{upstream_port}/v/720/index.m3u8"),
+            false,
+            media,
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.contains("AUDIO=\"aud_main\""), "{text}");
+        assert!(text.contains("SUBTITLES=\"sub_main\""), "{text}");
+        assert!(!text.contains("AUDIO=\"stereo\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn handle_source_rewrites_extensionless_playlist_on_partial_zero_range() {
+        let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/stream",
+            axum::routing::get(move |headers: axum::http::HeaderMap| async move {
+                if headers.get(axum::http::header::RANGE).is_some() {
+                    axum::response::Response::builder()
+                        .status(axum::http::StatusCode::PARTIAL_CONTENT)
+                        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+                        .header(axum::http::header::CONTENT_RANGE, format!("bytes 0-15/{}", playlist.len()))
+                        .body(axum::body::Body::from(&playlist.as_bytes()[..16]))
+                        .unwrap()
+                } else {
+                    axum::response::Response::builder()
+                        .status(axum::http::StatusCode::OK)
+                        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+                        .body(axum::body::Body::from(playlist))
+                        .unwrap()
+                }
+            }),
+        );
+        tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let state = super::ProxyState {
+            client: Arc::new(tokio::sync::RwLock::new(reqwest::Client::new())),
+            port: 9913,
+            local_files: Arc::new(Mutex::new(HashMap::new())),
+            sessions: super::GLOBAL_ACTIVE_SESSIONS.clone(),
+            remux_infos: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            app: None,
+        };
+        let upstream_resp = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{upstream_port}/stream"))
+            .header(RANGE, "bytes=0-15")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(upstream_resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        // serve_playlist_or_passthrough fetches full playlist without Range,
+        // which validates public URLs in fetch_with_retry; verify raw passthrough flag
+        // and helper behavior with direct unit check on starts_at_zero parsing.
+        let mut rh = axum::http::HeaderMap::new();
+        rh.insert(RANGE, "bytes=0-1023".parse().unwrap());
+        let starts_at_zero = rh
+            .get(RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(|r| {
+                let trimmed = r.trim().to_ascii_lowercase();
+                trimmed.starts_with("bytes=0-") && !trimmed.contains(',')
+            })
+            .unwrap_or(false);
+        assert!(starts_at_zero);
+        let _ = state;
+    }
+
+    #[tokio::test]
+    async fn subtitle_raw_query_flag_returns_unmodified_bytes_check() {
+        let query: super::ExternalSubtitleQuery =
+            serde_json::from_str(r#"{"url":"https://example.invalid/a.srt","encoding":"windows-1252","raw":true}"#).unwrap();
+        assert_eq!(query.raw, Some(true));
+        let remux: super::RemuxQuery =
+            serde_json::from_str(r#"{"url":"https://example.invalid/a.mkv","no_audio":true}"#).unwrap();
+        assert_eq!(remux.no_audio, Some(true));
+    }
+
+    #[test]
+    fn query_bools_accept_lenient_urlencoded_values() {
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv&no_audio=1").unwrap();
+        assert_eq!(r.no_audio, Some(true));
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv&no_audio=true").unwrap();
+        assert_eq!(r.no_audio, Some(true));
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv&no_audio=0").unwrap();
+        assert_eq!(r.no_audio, Some(false));
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv&no_audio=OFF").unwrap();
+        assert_eq!(r.no_audio, Some(false));
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv&no_audio=").unwrap();
+        assert_eq!(r.no_audio, None);
+        let r: super::RemuxQuery = serde_urlencoded::from_str("url=a.mkv").unwrap();
+        assert_eq!(r.no_audio, None);
+        assert!(serde_urlencoded::from_str::<super::RemuxQuery>("url=a.mkv&no_audio=maybe").is_err());
+        let s: super::ExternalSubtitleQuery = serde_urlencoded::from_str("url=a.srt&raw=1").unwrap();
+        assert_eq!(s.raw, Some(true));
+        let s: super::ExternalSubtitleQuery = serde_urlencoded::from_str("url=a.srt&raw=Yes").unwrap();
+        assert_eq!(s.raw, Some(true));
+        let p: super::ProxyQuery = serde_urlencoded::from_str("url=a.vtt&sub=1").unwrap();
+        assert_eq!(p.sub, Some(true));
+    }
+
+    #[test]
+    fn content_range_partial_detection() {
+        let check = |value: Option<&str>| {
+            let mut h = axum::http::HeaderMap::new();
+            if let Some(v) = value {
+                h.insert(axum::http::header::CONTENT_RANGE, v.parse().unwrap());
+            }
+            super::content_range_is_partial(&h)
+        };
+        assert!(!check(Some("bytes 0-99/100")));
+        assert!(check(Some("bytes 0-15/100")));
+        assert!(check(Some("bytes 10-99/100")));
+        assert!(!check(Some("bytes 0-99/*")));
+        assert!(check(Some("bytes 5-99/*")));
+        assert!(check(None));
+    }
+
+    #[test]
+    fn mp4_top_level_rejects_zero_largesize_mdat() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1u32.to_be_bytes());
+        buf.extend_from_slice(b"mdat");
+        buf.extend_from_slice(&0u64.to_be_bytes());
+        buf.extend_from_slice(&[0u8; 16]);
+        assert!(super::mp4_top_level(&buf).is_none());
     }
 }

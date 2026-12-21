@@ -1,70 +1,153 @@
-import useLocalContentStore from '../lib/zustand/localContentStore';
-import {isTauriRuntime} from '../platform/host';
-import {localLibraryItem} from '../lib/localContent/library';
-import {LocalContentDialog} from '../components/library/LocalContentDialog';
-import {LuFolderOpen} from 'react-icons/lu';
 import React, { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   LuArrowDownAZ as SortAZ,
   LuArrowUpZA as SortZA,
+  LuChevronDown,
   LuClock as SortRecent,
+  LuFolderOpen,
   LuLibrary as LibraryGlyph,
+  LuListPlus,
   LuPencil as Pencil,
   LuPlus as Plus,
+  LuRefreshCw,
+  LuSearch,
+  LuSquareCheck,
+  LuStar,
+  LuTrash2,
+  LuX,
 } from "react-icons/lu";
 import { useNavigate } from "react-router-dom";
-import { PostCardItem, type Post } from "../components/home/PostCardItem";
+import { ConfirmActionDialog } from "../components/extensions/ConfirmActionDialog";
+import type { Post } from "../components/home/PostCardItem";
 import { FocusableButton } from "../components/layout/FocusableButton";
-import { LibraryIcon } from "../components/library/LibraryIcon";
+import { ExternalLibraryView } from "../components/library/ExternalLibraryView";
+import { ImportExternalListDialog } from "../components/library/ImportExternalListDialog";
 import { LibraryCollectionDialog } from "../components/library/LibraryCollectionDialog";
+import { LibraryLocalView, type LibraryChipItem } from "../components/library/LibraryLocalView";
+import { LibrarySourcePickerDialog } from "../components/library/LibrarySourcePickerDialog";
+import { LocalContentDialog } from "../components/library/LocalContentDialog";
+import { TrackerLogo } from "../components/tracking/TrackerLogo";
+import {
+  librarySourceKey,
+  type ImportedListConfig,
+  type LibrarySourceSelection,
+} from "../lib/library/externalListTypes";
+import {
+  getLibrarySearchQuery,
+  setLibrarySearchQuery,
+} from "../lib/library/libraryViewState";
+import { matchesLibraryQuery, splitLibrarySearchQuery } from "../lib/library/search";
+import type { ExternalLibrarySort } from "../lib/library/useExternalListView";
+import { forgetLocalImports } from "../lib/localContent/forget";
+import { localLibraryItem } from "../lib/localContent/library";
+import { mainStorage } from "../lib/storage";
 import {
   getItemCollectionIds,
   type LibraryCollection,
 } from "../lib/storage/WatchListStorage";
-import { mainStorage } from "../lib/storage";
-import useWatchListStore from "../lib/zustand/watchListStore";
 import { syncFromSharedFolder } from "../lib/sync/syncService";
+import { serviceName, trackingConnections } from "../lib/tracking/manualTracking";
+import {
+  subscribeTrackerAccounts,
+  supportsTrackerAccounts,
+} from "../lib/tracking/trackerAccounts";
+import useExternalListStore from "../lib/zustand/externalListStore";
+import useLocalContentStore from "../lib/zustand/localContentStore";
+import useWatchListStore from "../lib/zustand/watchListStore";
+import { isTauriRuntime } from "../platform/host";
 import "../components/home/ContentSlider.css";
 import "./LibraryPage.css";
 
-/** Chip id for every saved title, across categories. */
 const ALL_FILTER = "__all__";
-/** Last selected chip, kept on this device only (not synced). */
+const LOCAL_IMPORTS = "__local_imports__";
 const SELECTED_FILTER_KEY = "library-selected-filter";
 const SORT_ORDER_KEY = "library-sort-order";
 const NEW_CATEGORY_KEY = "LIBRARY_NEW_CATEGORY";
 
-type LibrarySortOrder = "recent" | "az" | "za";
-const NEXT_SORT: Record<LibrarySortOrder, LibrarySortOrder> = {
-  recent: "az",
-  az: "za",
-  za: "recent",
-};
-const SORT_LABELS: Record<LibrarySortOrder, string> = {
+const LOCAL_SORTS: readonly ExternalLibrarySort[] = ["recent", "title-asc", "title-desc"];
+const EXTERNAL_SORTS: readonly ExternalLibrarySort[] = [
+  "recent",
+  "title-asc",
+  "title-desc",
+  "rating-desc",
+];
+const SORT_LABELS: Record<ExternalLibrarySort, string> = {
   recent: "Recent",
-  az: "A–Z",
-  za: "Z–A",
+  "title-asc": "A–Z",
+  "title-desc": "Z–A",
+  "rating-desc": "Rating",
 };
 
+const titleCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function readSavedSort(): ExternalLibrarySort {
+  const saved = mainStorage.getString(SORT_ORDER_KEY);
+  if (saved === "az" || saved === "title-asc") return "title-asc";
+  if (saved === "za" || saved === "title-desc") return "title-desc";
+  if (saved === "rating-desc") return "rating-desc";
+  return "recent";
+}
+
 type EditorState = { open: false } | { open: true; collection?: LibraryCollection };
+type ForgetState = { open: false } | { open: true; links: Set<string>; label: string };
 
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
   const remoteWatchList = useWatchListStore((state) => state.watchList);
-  const localTitles = useLocalContentStore(state => state.titles);
-  const watchList = useMemo(() => [...remoteWatchList, ...localTitles.filter(title => title.inLibrary !== false).map(localLibraryItem)], [remoteWatchList, localTitles]);
-  const [importOpen, setImportOpen] = useState(false);
+  const localTitles = useLocalContentStore((state) => state.titles);
   const collections = useWatchListStore((state) => state.collections);
   const removeItem = useWatchListStore((state) => state.removeItem);
   const removeFromCollection = useWatchListStore((state) => state.removeFromCollection);
+
+  const activeSource = useExternalListStore((state) => state.activeSource);
+  const importedLists = useExternalListStore((state) => state.importedLists);
+  const setActiveSource = useExternalListStore((state) => state.setActiveSource);
+  const removeImportedList = useExternalListStore((state) => state.removeImportedList);
+
+  const [accountRev, setAccountRev] = useState(0);
+  useEffect(() => subscribeTrackerAccounts(() => setAccountRev((value) => value + 1)), []);
+
+  const canUseAccounts = supportsTrackerAccounts();
+  const accountsQuery = useQuery({
+    queryKey: ["library-tracker-connections", accountRev],
+    queryFn: trackingConnections,
+    networkMode: "always",
+    enabled: canUseAccounts,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const connections = accountsQuery.data ?? {};
+
+  const watchList = useMemo(
+    () => [
+      ...remoteWatchList,
+      ...localTitles.filter((title) => title.inLibrary !== false).map(localLibraryItem),
+    ],
+    [remoteWatchList, localTitles],
+  );
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
+  const [externalImportOpen, setExternalImportOpen] = useState(false);
+  const [removeListTarget, setRemoveListTarget] = useState<ImportedListConfig | null>(null);
+  const [forgetDialog, setForgetDialog] = useState<ForgetState>({ open: false });
+  const [externalCount, setExternalCount] = useState(0);
+  const [searchQuery, setSearchQuery] = useState(() => getLibrarySearchQuery());
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedLinks, setSelectedLinks] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState(
     () => mainStorage.getString(SELECTED_FILTER_KEY) || ALL_FILTER,
   );
-  const [sortOrder, setSortOrder] = useState<LibrarySortOrder>(() => {
-    const saved = mainStorage.getString(SORT_ORDER_KEY);
-    return saved === "az" || saved === "za" ? saved : "recent";
-  });
+  const [sortOrder, setSortOrder] = useState<ExternalLibrarySort>(readSavedSort);
   const [editor, setEditor] = useState<EditorState>({ open: false });
+
+  useEffect(() => {
+    setLibrarySearchQuery(searchQuery);
+  }, [searchQuery]);
 
   useEffect(() => {
     syncFromSharedFolder().catch((err) =>
@@ -72,18 +155,40 @@ export const LibraryPage: React.FC = () => {
     );
   }, []);
 
-  // A deleted category (here or synced from another device) falls back to All.
-  const activeCollection =
-    filter === ALL_FILTER ? undefined : collections.find((c) => c.id === filter);
   useEffect(() => {
-    if (filter !== ALL_FILTER && !activeCollection) setFilter(ALL_FILTER);
-  }, [filter, activeCollection]);
+    if (
+      activeSource.type === "connected" &&
+      accountsQuery.isFetched &&
+      !connections[activeSource.service]
+    ) {
+      setActiveSource({ type: "local" });
+    } else if (
+      activeSource.type === "imported" &&
+      !importedLists.some((item) => item.id === activeSource.id)
+    ) {
+      setActiveSource({ type: "local" });
+    }
+  }, [activeSource, accountsQuery.isFetched, connections, importedLists, setActiveSource]);
+
+  const hasLocalImports = localTitles.length > 0;
+  const isLocalImports = filter === LOCAL_IMPORTS && hasLocalImports;
+  const activeCollection =
+    filter === ALL_FILTER || isLocalImports
+      ? undefined
+      : collections.find((collection) => collection.id === filter);
+
+  useEffect(() => {
+    if (filter !== ALL_FILTER && !isLocalImports && !activeCollection) {
+      setFilter(ALL_FILTER);
+    }
+  }, [filter, isLocalImports, activeCollection]);
+
   useEffect(() => {
     mainStorage.setString(SELECTED_FILTER_KEY, filter);
   }, [filter]);
 
   const existingIds = useMemo(
-    () => new Set(collections.map((c) => c.id)),
+    () => new Set(collections.map((collection) => collection.id)),
     [collections],
   );
   const counts = useMemo(() => {
@@ -95,187 +200,354 @@ export const LibraryPage: React.FC = () => {
     }
     return result;
   }, [watchList, existingIds]);
-  // Newest first, or alphabetical when sorted A-Z / Z-A.
+
+  const activeLocalSort: ExternalLibrarySort =
+    sortOrder === "rating-desc" ? "recent" : sortOrder;
+  const searchTokens = useMemo(() => splitLibrarySearchQuery(searchQuery), [searchQuery]);
+
   const visibleItems = useMemo(() => {
-    const items = activeCollection
-      ? watchList.filter((item) =>
-          getItemCollectionIds(item, existingIds).includes(activeCollection.id),
-        )
-      : watchList;
-    if (sortOrder === "az") {
-      return [...items].sort((a, b) =>
-        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
-      );
-    }
-    if (sortOrder === "za") {
-      return [...items].sort((a, b) =>
-        b.title.localeCompare(a.title, undefined, { sensitivity: "base" }),
-      );
-    }
-    return [...items].reverse();
-  }, [watchList, activeCollection, existingIds, sortOrder]);
+    const base = isLocalImports
+      ? localTitles.map(localLibraryItem)
+      : activeCollection
+        ? watchList.filter((item) =>
+            getItemCollectionIds(item, existingIds).includes(activeCollection.id),
+          )
+        : watchList;
+    const matched =
+      searchTokens.length > 0
+        ? base.filter((item) => matchesLibraryQuery(item.title, searchTokens))
+        : base;
+    const reversed = [...matched].reverse();
+    if (activeLocalSort === "recent") return reversed;
+    const direction = activeLocalSort === "title-asc" ? 1 : -1;
+    return reversed.sort((a, b) => direction * titleCollator.compare(a.title, b.title));
+  }, [watchList, localTitles, isLocalImports, activeCollection, existingIds, searchTokens, activeLocalSort]);
+
+  const exitSelection = () => {
+    setSelectionMode(false);
+    setSelectedLinks(new Set());
+  };
+
+  const selectSource = (source: LibrarySourceSelection) => {
+    exitSelection();
+    setActiveSource(source);
+  };
 
   const cycleSortOrder = () => {
-    const next = NEXT_SORT[sortOrder];
+    const options = activeSource.type === "local" ? LOCAL_SORTS : EXTERNAL_SORTS;
+    const current = activeSource.type === "local" ? activeLocalSort : sortOrder;
+    const next = options[(options.indexOf(current) + 1) % options.length];
     setSortOrder(next);
     mainStorage.setString(SORT_ORDER_KEY, next);
   };
 
   const openItem = (post: Post) => {
+    if (selectionMode) {
+      setSelectedLinks((prev) => {
+        const next = new Set(prev);
+        if (next.has(post.link)) next.delete(post.link);
+        else next.add(post.link);
+        return next;
+      });
+      return;
+    }
     const params = new URLSearchParams();
     if (post.providerValue) params.set("provider", post.providerValue);
     if (post.image) params.set("poster", post.image);
     const query = params.toString();
-    navigate(
-      `/watchlist/content/${encodeURIComponent(post.link)}${query ? `?${query}` : ""}`,
-    );
+    navigate(`/watchlist/content/${encodeURIComponent(post.link)}${query ? `?${query}` : ""}`);
   };
 
   const removePost = (post: Post) => {
-    if (activeCollection) removeFromCollection([post.link], activeCollection.id);
+    if (isLocalImports) setForgetDialog({ open: true, links: new Set([post.link]), label: post.title });
+    else if (activeCollection) removeFromCollection([post.link], activeCollection.id);
     else removeItem(post.link);
   };
 
-  const editableCollection = activeCollection;
+  const removeSelected = () => {
+    if (selectedLinks.size === 0) return;
+    if (isLocalImports) {
+      const count = selectedLinks.size;
+      setForgetDialog({
+        open: true,
+        links: new Set(selectedLinks),
+        label: `${count} ${count === 1 ? "title" : "titles"}`,
+      });
+    } else if (activeCollection) {
+      removeFromCollection([...selectedLinks], activeCollection.id);
+      exitSelection();
+    } else {
+      selectedLinks.forEach((link) => removeItem(link));
+      exitSelection();
+    }
+  };
 
-  const chips = [
-    { id: ALL_FILTER, name: "All", icon: "list", color: undefined, count: watchList.length },
-    ...collections.map((c) => ({
-      id: c.id,
-      name: c.name,
-      icon: c.icon,
-      color: c.color,
-      count: counts[c.id] || 0,
+  const activeImported =
+    activeSource.type === "imported"
+      ? importedLists.find((item) => item.id === activeSource.id)
+      : undefined;
+  const activeService =
+    activeSource.type === "connected" ? activeSource.service : activeImported?.service;
+  const sourceTitle =
+    activeSource.type === "local"
+      ? activeCollection?.name || (isLocalImports ? "Local" : "Library")
+      : activeSource.type === "connected"
+        ? serviceName(activeSource.service)
+        : activeImported?.name || "Library";
+  const sourceSubtitle =
+    activeSource.type === "local"
+      ? `${visibleItems.length} ${isLocalImports ? "imported" : "saved"} ${visibleItems.length === 1 ? "title" : "titles"}`
+      : activeSource.type === "connected" && connections[activeSource.service]?.name
+        ? `@${connections[activeSource.service]!.name}`
+        : activeImported?.subtitle || `${externalCount} titles`;
+
+  const displaySort = activeSource.type === "local" ? activeLocalSort : sortOrder;
+  const chips: LibraryChipItem[] = [
+    { id: ALL_FILTER, name: "All", icon: "list", count: watchList.length, isCategory: false },
+    ...(hasLocalImports
+      ? [{ id: LOCAL_IMPORTS, name: "Local", icon: "folder", count: localTitles.length, isCategory: false }]
+      : []),
+    ...collections.map((collection) => ({
+      id: collection.id,
+      name: collection.name,
+      icon: collection.icon,
+      color: collection.color,
+      count: counts[collection.id] || 0,
+      isCategory: true,
     })),
   ];
+
+  const handleRefreshExternal = () => {
+    if (activeSource.type === "local") return;
+    const key = librarySourceKey(activeSource);
+    void queryClient.refetchQueries({ queryKey: ["external-list", key] });
+    void queryClient.refetchQueries({ queryKey: ["external-list-tab", key] });
+  };
 
   return (
     <main className="library-page">
       <header className="page-header library-header">
         <div className="page-header-copy">
-          <h1 className="page-title">{activeCollection ? activeCollection.name : "Library"}</h1>
-          <p className="page-subtitle">
-            {visibleItems.length} saved {visibleItems.length === 1 ? "title" : "titles"}
-          </p>
+          <FocusableButton
+            focusKey="LIBRARY_SOURCE_SWITCH"
+            className="library-source-trigger"
+            onClick={() => setSourcePickerOpen(true)}
+            aria-label={`Library source: ${sourceTitle}. Switch source`}
+          >
+            {activeService ? <TrackerLogo id={activeService} size={24} /> : <LibraryGlyph size={22} />}
+            <h1 className="page-title">{sourceTitle}</h1>
+            <LuChevronDown size={20} />
+          </FocusableButton>
+          <p className="page-subtitle">{sourceSubtitle}</p>
         </div>
+
         <div className="page-header-actions library-header-actions">
+          <div className="library-search-field">
+            <LuSearch size={15} aria-hidden="true" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={activeSource.type === "local" ? "Search library…" : `Search ${sourceTitle}…`}
+              aria-label="Search library"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="library-search-clear"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery("")}
+              >
+                <LuX size={14} />
+              </button>
+            )}
+          </div>
+
           <FocusableButton
             focusKey="LIBRARY_SORT"
             className="library-action-button"
             onClick={cycleSortOrder}
-            title={`Sort order: ${SORT_LABELS[sortOrder]}`}
-            aria-label={`Sort library (${SORT_LABELS[sortOrder]})`}
+            title={`Sort order: ${SORT_LABELS[displaySort]}`}
+            aria-label={`Sort library (${SORT_LABELS[displaySort]})`}
           >
-            {sortOrder === "az" ? (
-              <SortAZ size={17} />
-            ) : sortOrder === "za" ? (
-              <SortZA size={17} />
-            ) : (
-              <SortRecent size={17} />
-            )}
-            <span>{SORT_LABELS[sortOrder]}</span>
+            {displaySort === "title-asc" ? <SortAZ size={17} />
+              : displaySort === "title-desc" ? <SortZA size={17} />
+                : displaySort === "rating-desc" ? <LuStar size={16} />
+                  : <SortRecent size={17} />}
+            <span>{SORT_LABELS[displaySort]}</span>
           </FocusableButton>
-          {isTauriRuntime() && <FocusableButton className="library-action-button" onClick={() => setImportOpen(true)}><LuFolderOpen size={18} /> Import folder</FocusableButton>}
-          {editableCollection && (
-            <FocusableButton
-              focusKey="LIBRARY_EDIT_CATEGORY"
-              className="library-action-button"
-              onClick={() => setEditor({ open: true, collection: editableCollection })}
-              aria-label={`Edit ${editableCollection.name}`}
-            >
-              <Pencil size={17} /> <span>Edit</span>
-            </FocusableButton>
+
+          {activeSource.type === "local" ? (
+            <>
+              {isTauriRuntime() && (
+                <FocusableButton className="library-action-button" onClick={() => setImportOpen(true)}>
+                  <LuFolderOpen size={17} /> <span>Import folder</span>
+                </FocusableButton>
+              )}
+              {visibleItems.length > 0 && (
+                <FocusableButton
+                  className="library-action-button"
+                  onClick={() => (selectionMode ? exitSelection() : setSelectionMode(true))}
+                >
+                  <LuSquareCheck size={17} /> <span>{selectionMode ? "Done" : "Select"}</span>
+                </FocusableButton>
+              )}
+              {activeCollection && (
+                <FocusableButton
+                  focusKey="LIBRARY_EDIT_CATEGORY"
+                  className="library-action-button"
+                  onClick={() => setEditor({ open: true, collection: activeCollection })}
+                  aria-label={`Edit ${activeCollection.name}`}
+                >
+                  <Pencil size={17} /> <span>Edit</span>
+                </FocusableButton>
+              )}
+              <FocusableButton
+                focusKey={NEW_CATEGORY_KEY}
+                className="library-action-button primary"
+                onClick={() => setEditor({ open: true })}
+                aria-label="New category"
+              >
+                <Plus size={18} /> <span>New category</span>
+              </FocusableButton>
+            </>
+          ) : (
+            <>
+              <FocusableButton className="library-action-button" onClick={handleRefreshExternal}>
+                <LuRefreshCw size={16} /> <span>Refresh</span>
+              </FocusableButton>
+              <FocusableButton
+                className="library-action-button primary"
+                onClick={() => setExternalImportOpen(true)}
+              >
+                <LuListPlus size={17} /> <span>Import list</span>
+              </FocusableButton>
+              {activeImported && (
+                <FocusableButton
+                  className="library-action-button danger"
+                  aria-label={`Remove ${activeImported.name}`}
+                  onClick={() => setRemoveListTarget(activeImported)}
+                >
+                  <LuTrash2 size={16} /> <span>Remove list</span>
+                </FocusableButton>
+              )}
+            </>
           )}
-          <FocusableButton
-            focusKey={NEW_CATEGORY_KEY}
-            className="library-action-button primary"
-            onClick={() => setEditor({ open: true })}
-            aria-label="New category"
-          >
-            <Plus size={18} /> <span>New category</span>
-          </FocusableButton>
         </div>
       </header>
 
-      <nav className="library-chips" aria-label="Library categories">
-        {chips.map((chip) => {
-          const selected = chip.id === filter;
-          const isCategory = chip.id !== ALL_FILTER;
-          return (
-            <FocusableButton
-              key={chip.id}
-              focusKey={`LIBRARY_CHIP_${chip.id}`}
-              role="tab"
-              aria-selected={selected}
-              className={`library-chip${selected ? " selected" : ""}`}
-              onClick={() => setFilter(chip.id)}
-              onContextMenu={(event) => {
-                if (!isCategory) return;
-                event.preventDefault();
-                setEditor({
-                  open: true,
-                  collection: collections.find((c) => c.id === chip.id),
-                });
-              }}
-              title={isCategory ? "Right-click to edit" : undefined}
-            >
-              <LibraryIcon icon={chip.icon} color={chip.color} size={17} />
-              <span className="library-chip-name">{chip.name}</span>
-              <span className="library-chip-count">{chip.count}</span>
-            </FocusableButton>
-          );
-        })}
-      </nav>
-
-      {visibleItems.length > 0 ? (
-        <section className="library-grid" aria-label="Saved titles">
-          {visibleItems.map((item) => (
-            <PostCardItem
-              key={`${filter}-${item.link}`}
-              post={{
-                title: item.title,
-                image: item.poster,
-                link: item.link,
-                providerValue: item.provider,
-              }}
-              onClick={openItem}
-              onRemove={removePost}
-              removeLabel={
-                activeCollection ? `Remove from ${activeCollection.name}` : "Remove from library"
-              }
-            />
-          ))}
-        </section>
+      {activeSource.type !== "local" ? (
+        <ExternalLibraryView
+          activeSource={activeSource}
+          searchQuery={searchQuery}
+          sort={sortOrder}
+          onCountChange={setExternalCount}
+          onOpenConnectAccounts={() => navigate("/settings/tracking")}
+        />
       ) : (
-        <section className="empty-view" aria-labelledby="library-empty-title">
-          <span className="empty-view-icon" aria-hidden="true">
-            {activeCollection ? (
-              <LibraryIcon icon={activeCollection.icon} color={activeCollection.color} size={40} />
-            ) : (
-              <LibraryGlyph size={40} />
-            )}
-          </span>
-          <h2 id="library-empty-title" className="empty-view-title">
-            {activeCollection ? `${activeCollection.name} is empty` : "Nothing saved yet"}
-          </h2>
-          <p className="empty-view-text">
-            Use Save on a movie or show to keep it here. Make categories to
-            keep your titles organized.
-          </p>
-        </section>
+        <LibraryLocalView
+          filter={filter}
+          chips={chips}
+          activeCollection={activeCollection}
+          isLocalImports={isLocalImports}
+          visibleItems={visibleItems}
+          searchQuery={searchQuery}
+          searchTokens={searchTokens}
+          selectionMode={selectionMode}
+          selectedLinks={selectedLinks}
+          onSelectFilter={(id) => { exitSelection(); setFilter(id); }}
+          onEditCollection={(target) => {
+            const match = collections.find((collection) => collection.id === target.id);
+            if (match) setEditor({ open: true, collection: match });
+          }}
+          onOpenItem={openItem}
+          onRemovePost={removePost}
+          onToggleSelectAll={() =>
+            setSelectedLinks(
+              selectedLinks.size === visibleItems.length
+                ? new Set()
+                : new Set(visibleItems.map((item) => item.link)),
+            )
+          }
+          onInvertSelection={() =>
+            setSelectedLinks(
+              new Set(
+                visibleItems
+                  .filter((item) => !selectedLinks.has(item.link))
+                  .map((item) => item.link),
+              ),
+            )
+          }
+          onRemoveSelected={removeSelected}
+          onExitSelection={exitSelection}
+        />
       )}
 
-      <LocalContentDialog open={importOpen} onOpenChange={setImportOpen} collectionId={activeCollection?.id} />
+      <LibrarySourcePickerDialog
+        open={sourcePickerOpen}
+        activeSource={activeSource}
+        localCount={watchList.length}
+        connections={connections}
+        showAccountOptions={canUseAccounts}
+        importedLists={importedLists}
+        onSelect={selectSource}
+        onOpenImport={() => setExternalImportOpen(true)}
+        onOpenConnectAccounts={() => navigate("/settings/tracking")}
+        onRemoveImported={(list) => { setSourcePickerOpen(false); setRemoveListTarget(list); }}
+        onClose={() => setSourcePickerOpen(false)}
+      />
+
+      <ImportExternalListDialog
+        open={externalImportOpen}
+        onClose={() => setExternalImportOpen(false)}
+        onImported={(created) => {
+          setExternalImportOpen(false);
+          selectSource({ type: "imported", id: created.id });
+        }}
+      />
+
+      <LocalContentDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        collectionId={activeCollection?.id}
+      />
+
       <LibraryCollectionDialog
         open={editor.open}
         collection={editor.open ? editor.collection : undefined}
-        onOpenChange={(open) => {
-          if (!open) setEditor({ open: false });
-        }}
-        onSaved={(collection) => {
-          if (!editor.open || !editor.collection) setFilter(collection.id);
-        }}
+        onOpenChange={(open) => { if (!open) setEditor({ open: false }); }}
+        onSaved={(collection) => { if (!editor.open || !editor.collection) setFilter(collection.id); }}
         restoreFocusKey={NEW_CATEGORY_KEY}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(removeListTarget)}
+        onOpenChange={(open) => { if (!open) setRemoveListTarget(null); }}
+        title={`Remove ${removeListTarget?.name || "list"}?`}
+        description="Remove this imported list from Library? The remote list stays untouched, and any linked titles keep their saved links if you re-import it later."
+        confirmLabel="Remove"
+        focusKeyPrefix="REMOVE_IMPORTED_LIST"
+        onConfirm={() => {
+          if (removeListTarget) removeImportedList(removeListTarget.id);
+          setRemoveListTarget(null);
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={forgetDialog.open}
+        onOpenChange={(open) => { if (!open) setForgetDialog({ open: false }); }}
+        title="Forget from Vega?"
+        description={
+          forgetDialog.open
+            ? `Remove ${forgetDialog.label} from Vega, including saved progress, metadata, and links? Your video files on disk and online lists will stay untouched.`
+            : ""
+        }
+        confirmLabel="Forget"
+        focusKeyPrefix="FORGET_LOCAL_IMPORTS"
+        onConfirm={() => {
+          if (forgetDialog.open) forgetLocalImports(forgetDialog.links, queryClient);
+          setForgetDialog({ open: false });
+          exitSelection();
+        }}
       />
     </main>
   );

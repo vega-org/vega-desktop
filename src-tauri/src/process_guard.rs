@@ -90,10 +90,16 @@ pub fn kill_pid(pid: u32) {
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = std::process::Command::new("kill")
-            .arg("-9")
-            .arg(pid.to_string())
-            .output();
-        vlog_warn!("[process_guard] Forcefully killed process PID {}", pid);
+        // kill(2) never blocks, so this is safe on async workers and runs
+        // before shutdown can outpace a detached helper thread.
+        let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+            return;
+        };
+        if raw_pid <= 0 {
+            return;
+        }
+        if unsafe { libc::kill(raw_pid, libc::SIGKILL) } == 0 {
+            vlog_warn!("[process_guard] Forcefully killed process PID {}", pid);
+        }
     }
 }

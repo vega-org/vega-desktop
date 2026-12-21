@@ -12,7 +12,7 @@ test('shared libmedia renders MKV with embedded language metadata, seeks and cle
  const temp=mkdtempSync(path.join(tmpdir(),'vega-libmedia-test-'));
  try{
   const sub=path.join(temp,'test.srt'),movie=path.join(temp,'test.mkv');
-  writeFileSync(sub,'1\n00:00:01,000 --> 00:00:11,000\n{\\an8}Shared libmedia subtitle check\n');
+  writeFileSync(sub,'1\n00:00:01,000 --> 00:00:11,000\n{\\an8}Shared libmedia <b>subtitle</b> check\n');
   const generated=spawnSync(ffmpeg,['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-i',sub,'-map','0:v','-map','1:a','-map','2:s','-t','12','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-c:s','srt','-metadata:s:a:0','language=eng','-metadata:s:s:0','language=eng',movie],{encoding:'utf8'});
   expect(generated.status,generated.stderr).toBe(0);
   await page.route('**/libmedia-test.mkv',route=>route.fulfill({contentType:'video/x-matroska',body:readFileSync(movie)}));
@@ -31,8 +31,11 @@ test('shared libmedia renders MKV with embedded language metadata, seeks and cle
   expect(await page.locator('canvas').count()).toBeGreaterThan(0);
   const glyph=page.locator('.libmedia-surface .ASS-dialogue [data-text]').first();
   await expect(glyph).toBeVisible();
-  await expect(glyph).toHaveText("Shared libmedia subtitle check");
-  await expect(page.locator(".libmedia-surface .ASS-dialogue").first()).toHaveCSS("--ass-align-v","0%");
+  await expect(page.locator('.libmedia-surface .ASS-dialogue').first()).toContainText('Shared libmedia subtitle check');
+  await expect(page.locator('.libmedia-surface .ASS-dialogue').first()).toHaveCSS('--ass-align-v','0%');
+  await expect(page.locator('.libmedia-surface .ASS-dialogue').first()).toHaveCSS('translate','none');
+  const boldWeight=await page.locator('.libmedia-surface .ASS-dialogue [data-text]',{hasText:'subtitle'}).first().evaluate(el=>getComputedStyle(el).fontWeight);
+  expect(Number(boldWeight)).toBeGreaterThanOrEqual(700);
   await page.evaluate(()=>window.adapter.pause());
   await page.evaluate(async()=>{
    const {settingsStorage}=await import('/src/lib/storage/SettingsStorage.ts');

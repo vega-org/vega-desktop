@@ -250,6 +250,36 @@
   color: #fff;
 }
 
+.post-menu-btn:hover {
+  background-color: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.post-card.selected .post-image-container {
+  outline: 2.5px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.post-select-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 12;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 999px;
+  color: var(--on-primary);
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.post-select-badge.checked {
+  border-color: var(--primary);
+  background-color: var(--primary);
+}
+
 .post-remove-btn.tv-focus {
   background-color: var(--error-container);
   color: var(--on-error-container);

@@ -120,7 +120,7 @@
     z-index: 110;
   }
   .web-app .sidebar .sidebar-brand { display: none; }
-  .web-app .sidebar .sidebar-nav { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0; }
+  .web-app .sidebar .sidebar-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0; }
   .web-app .sidebar .nav-group { display: contents; }
   .web-app .sidebar .sidebar-nav .nav-item {
     min-height: 56px;

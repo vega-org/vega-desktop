@@ -1,14 +1,14 @@
 import {useNavigate} from 'react-router-dom';
 import type {LocalTitle} from '../../lib/localContent/model';
 import {getLocalPlayerParams, getLocalResume} from '../../lib/localContent/playback';
-import {cacheStorage} from '../../lib/storage';
+import {readLocalProgress} from '../../lib/localContent/progress';
+import useLocalContentStore from '../../lib/zustand/localContentStore';
 import {ResumeButton} from './ResumeButton';
 
 export function LocalResumeButton({title}: {title: LocalTitle}) {
   const navigate = useNavigate();
-  const target = getLocalResume(title, uri => {
-    try { return JSON.parse(cacheStorage.getString(uri) || 'null') || undefined; } catch { return undefined; }
-  });
+  const progressRevision = useLocalContentStore(state => state.progressRevision);
+  const target = progressRevision >= 0 ? getLocalResume(title, readLocalProgress) : null;
   if (!target) return null;
   return <ResumeButton target={target} onPress={() => {
     const params = getLocalPlayerParams(title, target.episode.uri);

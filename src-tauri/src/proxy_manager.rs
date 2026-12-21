@@ -49,7 +49,39 @@ lazy_static! {
         }));
 }
 
+async fn reap_dead_proxy_locked() -> Option<ProxyType> {
+    let reaped_type = {
+        let mut state = GLOBAL_PROXY_STATE.write().await;
+        let exited = state
+            .child
+            .as_mut()
+            .and_then(|child| child.try_wait().ok().flatten());
+        let Some(status) = exited else {
+            return None;
+        };
+        let previous = state.active_type;
+        vlog_warn!(
+            "[proxy_manager] Active proxy {:?} exited unexpectedly ({})",
+            previous,
+            status
+        );
+        state.child = None;
+        state.pid = None;
+        if let Some(relay) = state.relay.take() {
+            relay.abort();
+        }
+        state.active_type = ProxyType::None;
+        state.port = None;
+        state.proxy_url = None;
+        previous
+    };
+    crate::doh_client::clear_client_cache().await;
+    crate::stream_server::update_stream_proxy(None).await;
+    Some(reaped_type)
+}
+
 pub async fn get_active_proxy_url() -> Option<String> {
+    let _ = reap_dead_proxy_locked().await;
     let state = GLOBAL_PROXY_STATE.read().await;
     state.proxy_url.clone()
 }
@@ -57,6 +89,7 @@ pub async fn get_active_proxy_url() -> Option<String> {
 /// The app-owned relay validates DNS and IP targets before forwarding.
 /// A generic HTTP proxy may resolve/connect independently of our resolver.
 pub async fn get_checked_provider_proxy_url() -> Result<Option<String>, String> {
+    let _ = reap_dead_proxy_locked().await;
     let state = GLOBAL_PROXY_STATE.read().await;
     if state.proxy_url.is_some() && state.relay.is_none() {
         return Err("Provider requests require destination-IP checks. This proxy cannot enforce them; disable it to continue.".into());
@@ -523,6 +556,7 @@ pub async fn resolve_or_download_proxy_binary(
 pub async fn stop_current_proxy_internal(state: &mut ActiveProxyState) {
     if let Some(mut child) = state.child.take() {
         let _ = child.kill().await;
+        let _ = child.wait().await;
     }
     if let Some(pid) = state.pid.take() {
         crate::process_guard::kill_pid(pid);
@@ -658,6 +692,15 @@ pub async fn stop_byedpi() -> Result<ProxyStatus, String> {
 
 #[tauri::command]
 pub async fn get_byedpi_status() -> ProxyStatus {
+    let reaped = reap_dead_proxy_locked().await;
+    if reaped == Some(ProxyType::ByeDpi) {
+        return ProxyStatus {
+            proxy_type: ProxyType::ByeDpi,
+            is_running: false,
+            port: None,
+            error: Some("ByeDPI stopped unexpectedly".to_string()),
+        };
+    }
     let state = GLOBAL_PROXY_STATE.read().await;
     if state.active_type == ProxyType::ByeDpi {
         ProxyStatus {
@@ -798,6 +841,15 @@ pub async fn stop_warp() -> Result<ProxyStatus, String> {
 
 #[tauri::command]
 pub async fn get_warp_status() -> ProxyStatus {
+    let reaped = reap_dead_proxy_locked().await;
+    if reaped == Some(ProxyType::Warp) {
+        return ProxyStatus {
+            proxy_type: ProxyType::Warp,
+            is_running: false,
+            port: None,
+            error: Some("WARP stopped unexpectedly".to_string()),
+        };
+    }
     let state = GLOBAL_PROXY_STATE.read().await;
     if state.active_type == ProxyType::Warp {
         ProxyStatus {
@@ -818,11 +870,12 @@ pub async fn get_warp_status() -> ProxyStatus {
 
 #[tauri::command]
 pub async fn get_active_proxy_status() -> ProxyStatus {
+    let reaped = reap_dead_proxy_locked().await;
     let state = GLOBAL_PROXY_STATE.read().await;
     ProxyStatus {
         proxy_type: state.active_type,
         is_running: state.port.is_some(),
         port: state.port,
-        error: None,
+        error: reaped.map(|kind| format!("{:?} stopped unexpectedly", kind)),
     }
 }

@@ -1,8 +1,10 @@
 import useMetadataOverrideStore, {metadataOverrideKey, applyMetadataOverride} from '../zustand/metadataOverrideStore';
+import type {ExternalListRouteContext} from '../library/externalListTypes';
 import useLocalContentStore from '../zustand/localContentStore';
 import {localContentId, localContentInfo} from '../localContent/library';
 import {scanEpisodes} from '../localContent/model';
 import {listLocalFolder} from '../localContent/files';
+import {mergeImportedIds} from '../importedIds';
 import {useEffect} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {providerManager} from '../services/ProviderManager';
@@ -123,7 +125,11 @@ export const useEnhancedMetadata = (
 };
 
 // Combined hook for both info and metadata
-export const useContentDetails = (link: string, providerValue: string) => {
+export const useContentDetails = (
+  link: string,
+  providerValue: string,
+  imported?: ExternalListRouteContext,
+) => {
   const localId = localContentId(link);
   const localTitle = useLocalContentStore(state => state.titles.find(title => title.id === localId));
   // First, get the basic content info
@@ -136,7 +142,44 @@ export const useContentDetails = (link: string, providerValue: string) => {
   } = useContentInfo(link, providerValue, !localId);
 
   const manualMetadata = useMetadataOverrideStore(state => state.overrides[metadataOverrideKey(providerValue, link)]);
-  const info = providerInfo ? applyMetadataOverride(providerInfo, manualMetadata) : undefined;
+  const source = !localId && !manualMetadata ? imported : undefined;
+  const candidateTmdb =
+    source?.tmdbId || (source?.service === 'tmdb' ? Number(source.remoteId) : undefined);
+  const sourceTmdbId =
+    candidateTmdb && Number.isSafeInteger(candidateTmdb) && candidateTmdb > 0
+      ? candidateTmdb
+      : undefined;
+  const rawSourceImdb = source?.imdbId?.trim().toLowerCase();
+  const sourceImdbId =
+    rawSourceImdb && /^tt\d+$/.test(rawSourceImdb) ? rawSourceImdb : undefined;
+  const baseInfo = providerInfo ? applyMetadataOverride(providerInfo, manualMetadata) : undefined;
+  const conflictingIds = Boolean(
+    (sourceTmdbId && baseInfo?.tmdbId && String(sourceTmdbId) !== String(baseInfo.tmdbId)) ||
+      (sourceImdbId && baseInfo?.imdbId && sourceImdbId !== baseInfo.imdbId.toLowerCase()),
+  );
+  const mergedRating = Number(source?.rating);
+  const mergedIds = source
+    ? mergeImportedIds(baseInfo?.ids, source, {imdb: sourceImdbId, tmdb: sourceTmdbId}, conflictingIds)
+    : undefined;
+  const info = baseInfo && source ? {
+    ...baseInfo,
+    title: source.title || baseInfo.title,
+    type: baseInfo.type || source.kind,
+    isAnime:
+      source.service === 'myanimelist' ||
+      source.service === 'anilist' ||
+      Boolean(source.anilistId || source.malId) ||
+      baseInfo.isAnime,
+    imdbId: sourceImdbId || (conflictingIds ? undefined : baseInfo.imdbId),
+    tmdbId: sourceTmdbId || (conflictingIds ? undefined : baseInfo.tmdbId),
+    ids: mergedIds,
+    poster: baseInfo.poster || source.poster,
+    image: baseInfo.image || source.poster || baseInfo.poster || '',
+    year: baseInfo.year || source.year,
+    rating:
+      baseInfo.rating ||
+      (Number.isFinite(mergedRating) && mergedRating > 0 ? mergedRating.toFixed(1) : undefined),
+  } : baseInfo;
   const imdbId = info?.imdbId || '';
   const contentType = info?.type || '';
   const shouldPopulateMeta = !manualMetadata && info?.populateMeta === true;
@@ -148,7 +191,11 @@ export const useContentDetails = (link: string, providerValue: string) => {
     isFetching: enhancedMetaFetching,
     refetch: refetchMeta,
   } = useEnhancedMetadata(imdbId, contentType, shouldPopulateMeta);
-  const meta = manualMetadata ? {...manualMetadata, name: manualMetadata.title, imdbRating: manualMetadata.rating, genre: manualMetadata.genres} : shouldPopulateMeta ? enhancedMeta : null;
+  const meta = manualMetadata
+    ? {...manualMetadata, name: manualMetadata.title, imdbRating: manualMetadata.rating, genre: manualMetadata.genres}
+    : shouldPopulateMeta
+      ? enhancedMeta
+      : null;
   const metaLoading = shouldPopulateMeta && enhancedMetaLoading;
   const metaFetching = shouldPopulateMeta && enhancedMetaFetching;
 
@@ -165,7 +212,9 @@ export const useContentDetails = (link: string, providerValue: string) => {
     refetch: async () => {
       if (!localTitle) return;
       const episodes = await scanEpisodes(localTitle.folderUri, listLocalFolder, undefined, !localTitle.rootFilesOnly);
-      useLocalContentStore.getState().saveTitles([{...localTitle, episodes}]);
+      // Keep edits made during scan and never recreate a forgotten title.
+      const latest = useLocalContentStore.getState().titles.find(title => title.id === localId);
+      if (latest) useLocalContentStore.getState().saveTitles([{...latest, episodes}]);
     },
   };
 

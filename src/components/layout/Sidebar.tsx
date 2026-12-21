@@ -11,6 +11,7 @@ import {
   FocusContext,
 } from "@noriginmedia/norigin-spatial-navigation-react";
 import { settingsStorage } from "../../lib/storage";
+import type { SidebarStyle } from "../../lib/storage/SettingsStorage";
 import "./Sidebar.css";
 
 type NavigationDestinationConfig = {
@@ -20,9 +21,10 @@ type NavigationDestinationConfig = {
   focusKey?: string;
 };
 
-type NavigationRoot = "/" | "/search" | "/watchlist" | "/downloads" | "/extensions" | "/settings";
+type NavigationRoot = "/" | "/feed" | "/search" | "/watchlist" | "/downloads" | "/extensions" | "/settings";
 
 const getNavigationRoot = (pathname: string): NavigationRoot => {
+  if (pathname.startsWith("/feed")) return "/feed";
   if (pathname.startsWith("/search")) return "/search";
   if (pathname.startsWith("/watchlist")) return "/watchlist";
   if (pathname.startsWith("/downloads")) return "/downloads";
@@ -33,6 +35,7 @@ const getNavigationRoot = (pathname: string): NavigationRoot => {
 
 const primaryDestinations: NavigationDestinationConfig[] = [
   { to: "/", label: "Home", icon: "home", focusKey: "SIDEBAR_HOME" },
+  { to: "/feed", label: "Feed", icon: "feed", focusKey: "SIDEBAR_FEED" },
   { to: "/search", label: "Search", icon: "search" },
   { to: "/watchlist", label: "Library", icon: "watchlist" },
   { to: "/downloads", label: "Downloads", icon: "download" },
@@ -76,8 +79,20 @@ const NavigationDestination = ({
   </FocusableNavLink>
 );
 
+/** Current sidebar style; updates when it is changed in Settings. */
+export const useSidebarStyle = (): SidebarStyle => {
+  const [style, setStyle] = React.useState<SidebarStyle>(() => settingsStorage.getSidebarStyle());
+  React.useEffect(() => {
+    const update = () => setStyle(settingsStorage.getSidebarStyle());
+    window.addEventListener("vega_sidebar_style_changed", update);
+    return () => window.removeEventListener("vega_sidebar_style_changed", update);
+  }, []);
+  return style;
+};
+
 export const Sidebar: React.FC = () => {
   const location = useLocation();
+  const glass = useSidebarStyle() === "glass";
   const tvMode = settingsStorage.isTvModeEnabled();
   const [collapsed, setCollapsed] = React.useState(() =>
     localStorage.getItem("vegaSidebarCollapsed") !== "false",
@@ -122,6 +137,36 @@ export const Sidebar: React.FC = () => {
     });
   };
 
+  const visiblePrimary = primaryDestinations.filter(
+    (destination) => destination.to !== "/downloads" || isTauriRuntime(),
+  );
+  const renderDestinations = (destinations: NavigationDestinationConfig[]) =>
+    destinations.map((destination) => (
+      <NavigationDestination
+        key={destination.to}
+        {...destination}
+        navigationTarget={getNavigationTarget(destination.to)}
+        navigationState={getNavigationState(destination.to)}
+        active={destination.to === currentRoot}
+      />
+    ));
+
+  if (glass) {
+    // Floating glass pill, vertically centered and only as tall as its tabs.
+    return (
+      <FocusContext.Provider value={focusKey}>
+        <aside className="sidebar sidebar-glass" ref={ref as any}>
+          <nav className="sidebar-nav" aria-label="Main navigation">
+            <div className="nav-group">{renderDestinations(visiblePrimary)}</div>
+            <div className="nav-group nav-group-utility">
+              {renderDestinations(utilityDestinations)}
+            </div>
+          </nav>
+        </aside>
+      </FocusContext.Provider>
+    );
+  }
+
   return (
     <FocusContext.Provider value={focusKey}>
       <aside className={`sidebar ${collapsed ? "collapsed" : ""}`} ref={ref as any}>
@@ -145,28 +190,10 @@ export const Sidebar: React.FC = () => {
         </div>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
-          <div className="nav-group">
-            {primaryDestinations.filter(destination => destination.to !== "/downloads" || isTauriRuntime()).map((destination) => (
-              <NavigationDestination
-                key={destination.to}
-                {...destination}
-                navigationTarget={getNavigationTarget(destination.to)}
-                navigationState={getNavigationState(destination.to)}
-                active={destination.to === currentRoot}
-              />
-            ))}
-          </div>
+          <div className="nav-group">{renderDestinations(visiblePrimary)}</div>
 
           <div className="nav-group nav-group-utility">
-            {utilityDestinations.map((destination) => (
-              <NavigationDestination
-                key={destination.to}
-                {...destination}
-                navigationTarget={getNavigationTarget(destination.to)}
-                navigationState={getNavigationState(destination.to)}
-                active={destination.to === currentRoot}
-              />
-            ))}
+            {renderDestinations(utilityDestinations)}
           </div>
         </nav>
       </aside>

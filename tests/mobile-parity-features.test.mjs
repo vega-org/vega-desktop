@@ -138,14 +138,20 @@ const { SETTINGS_SEARCH_ENTRIES, searchDesktopSettings, recordSettingsSearch, ge
 const { parseProviderBundleJson, importLocalProviderBundle } = await import(localBundleUrl);
 const { buildOfflinePlayerStateForDownload } = await import(offlineContinueWatchingUrl);
 
+const linkIdentityUrl = await compileModule("../src/lib/providers/linkIdentity.ts", {
+  "../storage/extensionStorage": extensionStorageUrl,
+  "./providerSources": providerSourcesUrl,
+});
 const watchHistoryStorageUrl = await compileModule("../src/lib/storage/WatchHistoryStorage.ts", {
   "./StorageService": storageFacadeUrl,
+  "../providers/linkIdentity": linkIdentityUrl,
 });
 const adultProviderMockUrl = moduleUrl(`export const shouldExcludeAdultHistory = () => false;`);
 const watchHistoryStoreUrl = await compileModule("../src/lib/zustand/watchHistrory.ts", {
   zustand: zustandUrl,
   "../storage": moduleUrl(`export * from ${JSON.stringify(watchHistoryStorageUrl)};`),
   "../providers/adultProvider": adultProviderMockUrl,
+  "../providers/linkIdentity": linkIdentityUrl,
 });
 const episodeProgressUrl = await compileModule("../src/lib/utils/episodeProgress.ts", {
   "../providers/adultProvider": adultProviderMockUrl,
@@ -160,6 +166,113 @@ const { isDescendingEpisodeOrder, toChronologicalEpisodes, episodesUpTo } = awai
 
 beforeEach(() => {
   store.clear();
+});
+
+test("catalog-only bundle imports with a catalog module and keeps its manifest metadata", () => {
+  const linkIdentity = { titleField: "showId", titlePrefix: "show:" };
+  const parsed = parseProviderBundleJson(JSON.stringify({
+    providers: [{
+      value: "catalog-fixture",
+      capabilities: ["CATALOG", "catalog", "unknown"],
+      linkIdentity,
+      modules: { catalog: "exports.catalog = [];" },
+    }],
+  }));
+  assert.deepEqual(parsed.providers[0].capabilities, ["catalog"]);
+  assert.deepEqual(parsed.providers[0].linkIdentity, linkIdentity);
+  assert.throws(() => parseProviderBundleJson(JSON.stringify({
+    providers: [{ value: "legacy-fixture", modules: { catalog: "exports.catalog = [];" } }],
+  })), /missing required modules/);
+});
+
+test("provider history follows stable episode IDs without merging seasons or sources", async () => {
+  const { extensionStorage } = await import(extensionStorageUrl);
+  const { watchHistoryStorage } = await import(watchHistoryStorageUrl);
+  const { findProviderHistory } = await import(linkIdentityUrl);
+  const provider = {
+    value: "history-fixture",
+    source: { author: "first" },
+    linkIdentity: {
+      titleField: "showId",
+      titlePrefix: "show:",
+      episodeField: "videoId",
+      episodePrefix: "video:",
+      seriesSeparator: ":",
+    },
+  };
+  extensionStorage.setInstalledProviders([provider]);
+  const oldLink = JSON.stringify({ videoId: "video:42:1", quality: "720p" });
+  const newLink = JSON.stringify({ videoId: "video:42:1", quality: "1080p" });
+  const oldItem = {
+    id: oldLink,
+    link: "show:42",
+    provider: provider.value,
+    title: "Example",
+    episode: { link: oldLink, title: "Episode 1", seasonNumber: 1, episodeNumber: 1 },
+    progress: 45,
+  };
+  const newItem = {
+    ...oldItem,
+    id: newLink,
+    link: JSON.stringify({ showId: 42 }),
+    episode: { ...oldItem.episode, link: newLink },
+  };
+  delete newItem.progress;
+  watchHistoryStorage.addToWatchHistory(oldItem);
+  watchHistoryStorage.addToWatchHistory(newItem);
+  const history = watchHistoryStorage.getWatchHistory();
+  assert.equal(history.length, 1);
+  assert.equal(history[0].id, newLink);
+  assert.equal(history[0].progress, 45);
+
+  assert.equal(findProviderHistory(history, {
+    ...newItem,
+    episode: { ...newItem.episode, seasonNumber: 2 },
+  }), undefined);
+  assert.equal(findProviderHistory(history, { ...newItem, provider: "other" }), undefined);
+  extensionStorage.setInstalledProviders([provider, { ...provider, source: { author: "second" } }]);
+  assert.equal(findProviderHistory(history, oldItem), undefined);
+});
+
+test("repeated episode IDs use distinct links and retain the right legacy progress", async () => {
+  const { resolveEpisodeIds } = await import(episodeIdentityUrl);
+  const { findProviderHistory } = await import(linkIdentityUrl);
+  const original = [
+    { id: "shared", link: "first" },
+    { id: "shared", link: "second" },
+    { id: "stable", link: "third" },
+  ];
+  const rows = resolveEpisodeIds(original);
+  assert.deepEqual(rows.map(row => row.id), ["first", "second", "stable"]);
+  assert.equal(original[1].id, "shared");
+  assert.equal(rows[2], original[2]);
+  const record = { provider: "example", link: "series", id: "shared", episode: original[1], progress: 17 };
+  const find = episode => findProviderHistory([record], { ...record, id: episode.id, episode });
+  assert.equal(find(rows[0]), undefined);
+  assert.equal(find(rows[1]), record);
+});
+
+test("legacy reused IDs keep progress isolated by provider, title and season", async () => {
+  const { default: history } = await import(watchHistoryStoreUrl);
+  const original = {
+    id: "ep1", provider: "legacy", link: "show-1", title: "Show", timestamp: 1,
+    episode: { link: "ep1", title: "Episode 1", seasonNumber: 1, episodeNumber: 1 },
+  };
+  const records = [
+    original, { ...original, provider: "other" }, { ...original, link: "show-2" },
+    { ...original, episode: { ...original.episode, seasonNumber: 2 } },
+  ];
+  records.forEach(item => history.getState().addItem(item));
+  history.getState().updatePlaybackInfo("ep1", { currentTime: 55, duration: 100 }, original);
+  const all = history.getState().history;
+  assert.equal(all.length, 4);
+  assert.equal(all[0].currentTime, 55);
+  assert.equal(all[0].provider, "legacy");
+  assert.equal(all[0].link, original.link);
+  assert.equal(all[0].episode.seasonNumber, 1);
+  assert.ok(all.slice(1).every(item => item.currentTime === 0));
+  history.getState().removeItem(original);
+  assert.deepEqual(history.getState().history.map(item => item.provider).sort(), ["legacy", "other"]);
 });
 
 test("mergeSyncManifests selects the newest progressClearedAt across devices", () => {

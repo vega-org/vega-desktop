@@ -8,20 +8,30 @@ import {createLocalPlayback} from '../localContent/playback';
 const KEY = "device-local-content-v1";
 interface LocalContentState {
   titles: LocalTitle[];
+  progressRevision: number;
+  bumpProgressRevision: () => void;
   savePlayback: (id: string, uri: string, position: number, duration: number) => void;
+  resetPlayback: (id: string) => void;
   clearPlayback: (id: string) => void;
   saveTitles: (titles: LocalTitle[]) => void;
+  removeTitle: (id: string) => void;
+  removeTitles: (ids: ReadonlySet<string>) => void;
   setCollections: (id: string, collections: string[]) => void;
   hideFromLibrary: (id: string) => void;
 }
 const useLocalContentStore = create<LocalContentState>()((set) => ({
   titles: mainStorage.getArray<LocalTitle>(KEY) || [],
+  progressRevision: 0,
+  bumpProgressRevision: () => set(state => ({ progressRevision: state.progressRevision + 1 })),
   savePlayback: (id, uri, position, duration) => set(state => ({
     titles: state.titles.map(title => {
       if (title.id !== id) return title;
       const playback = createLocalPlayback(title, uri, position, duration);
       return playback ? {...title, playback, continueWatchingHidden: false} : title;
     }),
+  })),
+  resetPlayback: id => set(state => ({
+    titles: state.titles.map(title => title.id === id ? {...title, playback: undefined} : title),
   })),
   clearPlayback: id => set(state => ({titles: state.titles.map(title => title.id === id ? {...title, playback: undefined, continueWatchingHidden: true} : title)})),
   saveTitles: (titles) =>
@@ -30,9 +40,23 @@ const useLocalContentStore = create<LocalContentState>()((set) => ({
         ...state.titles.filter(
           (old) => !titles.some((title) => title.id === old.id),
         ),
-        ...titles.map(title => ({...title, playback: title.playback ?? state.titles.find(item => item.id === title.id)?.playback, continueWatchingHidden: title.continueWatchingHidden ?? state.titles.find(item => item.id === title.id)?.continueWatchingHidden})),
+        ...titles.map(title => {
+          const previous = state.titles.find(item => item.id === title.id);
+          const playback = title.playback ?? previous?.playback;
+          return {
+            ...title,
+            playback: playback && title.episodes.some(ep => ep.uri === playback.episodeUri) ? playback : undefined,
+            continueWatchingHidden: title.continueWatchingHidden ?? previous?.continueWatchingHidden,
+          };
+        }),
       ],
     })),
+  removeTitle: id => set(state => ({
+    titles: state.titles.filter(title => title.id !== id),
+  })),
+  removeTitles: ids => set(state => ({
+    titles: state.titles.filter(title => !ids.has(title.id)),
+  })),
   setCollections: (id, collections) =>
     set((state) => ({
       titles: state.titles.map((title) =>
@@ -52,7 +76,9 @@ const useLocalContentStore = create<LocalContentState>()((set) => ({
       ),
     })),
 }));
-useLocalContentStore.subscribe((state) =>
-  mainStorage.setArray(KEY, state.titles),
-);
+useLocalContentStore.subscribe((state, prevState) => {
+  if (state.titles !== prevState.titles) {
+    mainStorage.setArray(KEY, state.titles);
+  }
+});
 export default useLocalContentStore;

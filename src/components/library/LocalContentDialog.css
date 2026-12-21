@@ -170,6 +170,30 @@
   font-size: 13px;
   margin: 0;
 }
+.local-warning-banner {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--error-container, var(--error)) 20%, transparent);
+  color: var(--on-surface);
+  font-size: 13px;
+}
+.local-warning-banner small {
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+.local-episode-item.missing {
+  opacity: 0.7;
+}
+.local-missing-label {
+  display: inline-block;
+  margin: 2px 0 0 12px;
+  color: var(--error);
+  font-size: 12px;
+  font-weight: 600;
+}
 @media (max-width: 560px) {
   .local-import-dialog .extensions-dialog-actions {
     flex-wrap: wrap;

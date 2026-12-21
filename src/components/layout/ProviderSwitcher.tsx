@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { LuBlocks as Blocks, LuChevronDown as ChevronDown, LuCheck as Check } from 'react-icons/lu';
 import useContentStore from '../../lib/zustand/contentStore';
 import { settingsStorage } from '../../lib/storage/SettingsStorage';
+import { canBrowseProviderOnHome } from '../../lib/providers/providerSources';
 import { FocusableButton } from './FocusableButton';
 import './ProviderSwitcher.css';
 
@@ -27,9 +28,9 @@ export const ProviderSwitcher: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const visibleProviders = hideAdult
-    ? installedProviders.filter(p => p.adult !== true)
-    : installedProviders;
+  const visibleProviders = installedProviders.filter(provider =>
+    (!hideAdult || provider.adult !== true) && canBrowseProviderOnHome(provider),
+  );
 
   if (!visibleProviders || visibleProviders.length === 0) {
     return null;

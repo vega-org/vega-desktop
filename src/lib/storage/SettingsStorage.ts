@@ -1,3 +1,4 @@
+export type SidebarStyle = "glass" | "classic";
 import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
 import {isTelevisionDevice} from "../../platform/deviceLayout";
@@ -35,6 +36,7 @@ export enum SettingsKeys {
   UI_SCALE = "uiScale",
   VERIFICATION_WINDOWS = "verificationWindows",
   INFO_PAGE_DYNAMIC_THEME = "infoPageDynamicTheme",
+  SIDEBAR_STYLE = "sidebarStyle",
   SHOW_CONTINUE_WATCHING = "showContinueWatching",
   HIDE_ADULT_PROVIDERS = "hideAdultProviders",
   HIDE_ADULT_FROM_CONTINUE_WATCHING = "hideAdultFromContinueWatching",
@@ -63,6 +65,8 @@ export enum SettingsKeys {
   AMBIENT_INTENSITY = "ambientIntensity",
   AMBIENT_SPREAD = "ambientSpread",
   AMBIENT_RESPONSE = "ambientResponseMs",
+  DISCORD_PRESENCE_ENABLED = "discordPresenceEnabled",
+  DISCORD_PRESENCE_DETAILS = "discordPresenceDetails",
 
   // Quality settings
   EXCLUDED_QUALITIES = "excludedQualities",
@@ -179,6 +183,17 @@ export class SettingsStorage {
     }
   }
 
+  /** Desktop navigation look. Glass (floating, vertically centered) is the default. */
+  getSidebarStyle(): SidebarStyle {
+    return mainStorage.getString(SettingsKeys.SIDEBAR_STYLE) === "classic" ? "classic" : "glass";
+  }
+
+  setSidebarStyle(style: SidebarStyle): void {
+    mainStorage.setString(SettingsKeys.SIDEBAR_STYLE, style);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega_sidebar_style_changed"));
+    }
+  }
   isInfoPageDynamicThemeEnabled(): boolean {
     return mainStorage.getBool(SettingsKeys.INFO_PAGE_DYNAMIC_THEME, true);
   }
@@ -233,6 +248,9 @@ export class SettingsStorage {
       SettingsKeys.TMDB_API_KEY_REVISION,
       this.getTmdbApiKeyRevision() + 1,
     );
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-tmdb-key-change"));
+    }
   }
 
   getDefaultVlcPath(): string {
@@ -851,6 +869,30 @@ export class SettingsStorage {
       Math.round(Math.max(16, Math.min(1000, value))),
     );
     this.notifyAmbientSettingsChanged();
+  }
+
+  private notifyDiscordSettingsChanged(): void {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-discord-settings-change"));
+    }
+  }
+
+  isDiscordPresenceEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.DISCORD_PRESENCE_ENABLED, false);
+  }
+
+  setDiscordPresenceEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.DISCORD_PRESENCE_ENABLED, enabled);
+    this.notifyDiscordSettingsChanged();
+  }
+
+  isDiscordPresenceDetailsEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.DISCORD_PRESENCE_DETAILS, false);
+  }
+
+  setDiscordPresenceDetailsEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.DISCORD_PRESENCE_DETAILS, enabled);
+    this.notifyDiscordSettingsChanged();
   }
 }
 

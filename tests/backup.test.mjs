@@ -109,6 +109,8 @@ const settingsStorageUrl = moduleUrl(`
     PLAYER_ENGINE: "playerEngine",
     TORRENT_ENABLED: "torrentEnabled",
     TORRENT_SEEDING_ENABLED: "torrentSeedingEnabled",
+    DISCORD_PRESENCE_ENABLED: "discordPresenceEnabled",
+    DISCORD_PRESENCE_DETAILS: "discordPresenceDetails",
   };
   export const settingsStorage = {
     getPrimaryColor: () => mainStorage.getString("primaryColor") || "#FFFFFF",
@@ -128,9 +130,16 @@ const extensionStorageUrl = moduleUrl(`
   };
 `);
 
+const linkIdentityUrl = await compileModule("../src/lib/providers/linkIdentity.ts", {
+  "../storage/extensionStorage": moduleUrl("export const extensionStorage = { getInstalledProviders: () => [] };"),
+  "./providerSources": await compileModule("../src/lib/providers/providerSources.ts"),
+});
 const watchHistoryStorageUrl = await compileModule(
   "../src/lib/storage/WatchHistoryStorage.ts",
-  { "./StorageService": storageFacadeUrl },
+  {
+    "./StorageService": storageFacadeUrl,
+    "../providers/linkIdentity": linkIdentityUrl,
+  },
 );
 
 const watchListStorageUrl = await compileModule(
@@ -174,7 +183,41 @@ const libraryBackupUrl = await compileModule("../src/lib/libraryBackup.ts", {
   "./zustand/watchListStore": watchListStoreUrl,
 });
 
+const feedStoreState = { reloads: 0 };
+const externalListStoreState = { reloads: 0 };
+globalThis.__vegaTestFeedStoreState = feedStoreState;
+globalThis.__vegaTestExternalListStoreState = externalListStoreState;
+
+const feedStoreUrl = moduleUrl(`
+  export default {
+    getState: () => ({
+      reloadFromStorage: () => { globalThis.__vegaTestFeedStoreState.reloads += 1; },
+    }),
+  };
+`);
+const externalListStoreUrl = moduleUrl(`
+  export default {
+    getState: () => ({
+      reloadFromStorage: () => { globalThis.__vegaTestExternalListStoreState.reloads += 1; },
+    }),
+  };
+`);
+
+const feedTypesUrl = await compileModule("../src/lib/feed/feedTypes.ts");
+const feedBackupUrl = await compileModule("../src/lib/feed/feedBackup.ts", {
+  "../storage/StorageService": storageFacadeUrl,
+  "../zustand/feedStore": feedStoreUrl,
+  "./feedTypes": feedTypesUrl,
+});
+const externalListTypesUrl = await compileModule("../src/lib/library/externalListTypes.ts");
+const externalListsBackupUrl = await compileModule("../src/lib/library/externalListsBackup.ts", {
+  "../storage/StorageService": storageFacadeUrl,
+  "../zustand/externalListStore": externalListStoreUrl,
+  "./externalListTypes": externalListTypesUrl,
+});
+
 const backupUrl = await compileModule("../src/lib/backup.ts", {
+  "./providers/linkIdentity": linkIdentityUrl,
   "./storage/StorageService": storageFacadeUrl,
   "./storage/SettingsStorage": settingsStorageUrl,
   "./storage/ProvidersStorage": providersStorageUrl,
@@ -184,6 +227,8 @@ const backupUrl = await compileModule("../src/lib/backup.ts", {
   "./zustand/themeStore": themeStoreUrl,
   "./zustand/watchHistrory": watchHistoryStoreUrl,
   "./libraryBackup": libraryBackupUrl,
+  "./feed/feedBackup": feedBackupUrl,
+  "./library/externalListsBackup": externalListsBackupUrl,
 });
 
 const { mainStorage, cacheStorage } = await import(storageUrl);
@@ -561,6 +606,22 @@ test("Desktop -> Mobile export passes mobile validation and filters device-local
   });
 });
 
+test("history round-trip preserves episode numbers and titles shared by different providers", () => {
+  for (const provider of ["first", "second"]) {
+    watchHistoryStorage.addToWatchHistory({
+      provider, id: "watch", link: "show", title: "Show", duration: 100, progress: 20,
+      episode: { link: "watch", title: "Pilot", seasonNumber: 1, episodeNumber: 1 },
+    });
+  }
+  const backup = createBackup({ history: true });
+  assert.equal(backup.history.length, 2);
+  restoreBackup(backup, { modes: { history: "replace" } });
+  restoreBackup(backup, { modes: { history: "merge" } });
+  const restored = watchHistoryStorage.getWatchHistory();
+  assert.deepEqual(restored.map(row => row.provider).sort(), ["first", "second"]);
+  assert.ok(restored.every(row => row.episode.seasonNumber === 1 && row.episode.episodeNumber === 1));
+});
+
 test("merges history by keeping newer entries and progress by keeping higher watched ratio", () => {
   watchHistoryStorage.addToWatchHistory({
     id: "ep-a",
@@ -859,6 +920,36 @@ test("supports merge and replace modes across library, history, progress, and pr
   assert.equal(contentState.provider.value, "other");
 });
 
+test("provider merge keeps local configuration and modules when a backup conflicts", () => {
+  const localModule = { value: "vega", sourceAuthor: "vega", modules: { posts: "local" }, cachedAt: 1 };
+  mainStorage.setArray("installedProviders", [sampleProvider]);
+  mainStorage.setArray("providerSources", [sampleProvider.source]);
+  mainStorage.setArray("providerModules", [localModule]);
+  const source = { ...sampleProvider.source, url: "https://other.example" };
+  const backup = { app: "vega", version: 2, providers: {
+    installed: [{ ...sampleProvider, source, disabled: true }],
+    sources: [source], modules: [{ ...localModule, modules: { posts: "remote" }, cachedAt: 2 }],
+    disabled: ["vega"],
+  } };
+  restoreBackup(backup, { modes: { providers: "merge" } });
+  assert.deepEqual(mainStorage.getArray("installedProviders"), [sampleProvider]);
+  assert.deepEqual(mainStorage.getArray("providerSources"), [sampleProvider.source]);
+  assert.deepEqual(mainStorage.getArray("providerModules"), [localModule]);
+  assert.deepEqual(mainStorage.getArray("disabledProviders"), []);
+});
+
+test("malformed provider sections cannot replace installed data or partially restore settings", () => {
+  mainStorage.setArray("installedProviders", [sampleProvider]);
+  for (const invalid of [{ installed: [{}] }, { sources: [null] }, { modules: [{ value: "x", modules: [] }] }]) {
+    const backup = { app: "vega", version: 2, settings: { hapticFeedback: true },
+      providers: { installed: [], sources: [], modules: [], ...invalid } };
+    assert.throws(() => parseBackup(JSON.stringify(backup)), /invalid provider/i);
+    assert.throws(() => restoreBackup(backup, { modes: { providers: "replace" } }), /invalid provider/i);
+    assert.deepEqual(mainStorage.getArray("installedProviders"), [sampleProvider]);
+    assert.equal(mainStorage.contains("hapticFeedback"), false);
+  }
+});
+
 test("provider merge keys by sourceAuthor:value, deduplicates sources, and replace clears stale disabled/selected", () => {
   const providerA = {
     ...sampleProvider,
@@ -1080,4 +1171,212 @@ test("torrent settings round-trip in backup", () => {
   restoreBackup(parsed);
   assert.equal(mainStorage.getBool("torrentEnabled", false), true);
   assert.equal(mainStorage.getBool("torrentSeedingEnabled", true), false);
+});
+
+test("Mobile 6 backup restores Feed, flags followedShows as unsupported, and never installs providers", () => {
+  const mobileBackup = {
+    app: "vega",
+    version: 2,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    feed: {
+      catalogs: [
+        {
+          id: "tmdb-trending",
+          name: "Trending",
+          service: "tmdb",
+          source: { kind: "tmdb-preset", preset: "trending" },
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        {
+          id: "prov-row",
+          name: "Missing Provider Row",
+          service: "provider",
+          source: {
+            kind: "provider-catalog",
+            providerValue: "uninstalled-prov",
+            providerName: "Uninstalled",
+            filter: "latest",
+            categoryType: "catalog",
+          },
+          createdAt: 3,
+          updatedAt: 4,
+        },
+      ],
+      defaultsSeeded: true,
+      settings: { showHero: true, showSearch: true },
+    },
+    followedShows: [{ id: "show-1" }],
+  };
+
+  const parsed = parseBackup(JSON.stringify(mobileBackup));
+  const inspection = inspectBackupImport(parsed);
+  assert.deepEqual(inspection.unsupportedSections, [
+    {
+      key: "followedShows",
+      title: "Followed shows",
+      reason: "Not supported on Vega Desktop — will be skipped",
+    },
+  ]);
+
+  restoreBackup(parsed, { modes: { feed: "replace" } });
+  const storedFeed = mainStorage.getObject("feed-config-v1");
+  assert.equal(storedFeed.catalogs.length, 2);
+  assert.equal(storedFeed.showHero, true);
+  assert.equal(storedFeed.showSearch, true);
+  // Restoring a provider-catalog row must never install or seed a provider or source.
+  assert.equal(mainStorage.getArray("installedProviders"), undefined);
+  assert.equal(mainStorage.getArray("providerSources"), undefined);
+  assert.ok(feedStoreState.reloads > 0);
+
+  // Duplicate merge import is idempotent.
+  restoreBackup(parsed, { modes: { feed: "merge" } });
+  assert.equal(mainStorage.getObject("feed-config-v1").catalogs.length, 2);
+});
+
+test("external lists backup filters local links, rejects malformed payloads atomically, and merges idempotently", () => {
+  mainStorage.setArray("library-imported-lists", [
+    {
+      id: "imp-1",
+      service: "anilist",
+      name: "Alice Anime",
+      target: { type: "anilist-user", username: "alice" },
+      createdAt: 100,
+    },
+  ]);
+  mainStorage.setObject("library-external-attachments", {
+    "anilist:1": {
+      provider: "demo-prov",
+      link: "https://demo.example/1",
+      title: "Show 1",
+      attachedAt: 200,
+    },
+    "anilist:local": {
+      provider: "local",
+      link: "local:disk-1",
+      title: "Local Show",
+      attachedAt: 300,
+    },
+  });
+
+  const exported = createBackup({ externalLists: true });
+  assert.equal(exported.externalLists.importedLists.length, 1);
+  assert.deepEqual(Object.keys(exported.externalLists.attachments), ["anilist:1"]);
+
+  // Malformed externalLists fails atomically before modifying state.
+  assert.throws(() =>
+    restoreBackup({
+      app: "vega",
+      version: 2,
+      createdAt: "",
+      settings: { discordPresenceEnabled: true },
+      externalLists: { importedLists: [{ bad: true }] },
+    }),
+  );
+  assert.equal(mainStorage.contains("discordPresenceEnabled"), false);
+
+  // Duplicate merge keeps one copy and preserves local link and zero providers.
+  restoreBackup(exported, { modes: { externalLists: "merge" } });
+  assert.equal(mainStorage.getArray("library-imported-lists").length, 1);
+  assert.equal(Boolean(mainStorage.getObject("library-external-attachments")["anilist:local"]), true);
+  assert.equal(mainStorage.getArray("installedProviders"), undefined);
+  assert.ok(externalListStoreState.reloads > 0);
+});
+
+test("restore excludes device-local progress and preserves local links even on key collisions", () => {
+  const paths = ["file:///movies/one.mkv", "C:\\Movies\\two.mkv", "/mnt/three.mkv", "\\\\nas\\share\\four.mkv"];
+  const local = { position: 1, duration: 1 };
+  for (const path of paths) cacheStorage.setObject(path, local);
+  const link = { provider: "local", link: "local:disk-1", title: "Video", attachedAt: 1 };
+  mainStorage.setObject("library-external-attachments", { video: link });
+  const backup = createBackup({ progress: true, externalLists: true });
+  assert.deepEqual(backup.progress, {});
+  backup.externalLists.attachments.video = { ...link, provider: "remote", link: "remote", attachedAt: 2 };
+  for (const path of paths) backup.progress[path] = { position: 8, duration: 8 };
+  const section = inspectBackupImport(backup).sections.find(item => item.key === "progress");
+  assert.equal(section.existingCount, 0);
+  assert.equal(section.backupCount, 0);
+  for (const mode of ["merge", "replace"]) {
+    restoreBackup(backup, { modes: { progress: mode, externalLists: mode } });
+    for (const path of paths) assert.deepEqual(cacheStorage.getObject(path), local);
+    assert.deepEqual(mainStorage.getObject("library-external-attachments").video, link);
+  }
+});
+
+test("malformed Feed filters and mismatched personal services fail before restore changes data", () => {
+  const row = { id: "personal", service: "trakt", name: "My list", createdAt: 1, updatedAt: 1,
+    source: { kind: "trakt-personal", tabId: "watchlist" } };
+  for (const catalogs of [[{ ...row, filters: { genre: 42 } }], [{ ...row, service: "anilist" }],
+    [{ ...row, source: { kind: "trakt-public-list" } }], [row, row]]) {
+    assert.throws(() => restoreBackup({ feed: { catalogs }, externalLists: { importedLists: [] } }), /invalid feed/i);
+    assert.equal(mainStorage.contains("library-imported-lists"), false);
+    assert.equal(mainStorage.contains("feed-config-v1"), false);
+  }
+});
+
+test("Feed rows follow merged list targets even with ID collisions or repeat imports", () => {
+  const alice = { id: "local", service: "anilist", name: "Alice", createdAt: 1,
+    target: { type: "anilist-user", username: "Alice" } };
+  mainStorage.setArray("library-imported-lists", [alice]);
+  const importedLists = [
+    { ...alice, id: "other" },
+    { ...alice, name: "Bob", target: { type: "anilist-user", username: "bob" } },
+  ];
+  const catalogs = importedLists.map(list => ({
+    id: list.name, service: "library", name: list.name, createdAt: 1, updatedAt: 1,
+    source: { kind: "library-imported", importedListId: list.id },
+  }));
+  const backup = { app: "vega", version: 2, createdAt: "", externalLists: { importedLists }, feed: { catalogs } };
+  for (const mode of ["merge", "replace"]) {
+    restoreBackup(backup, { modes: { externalLists: "merge", feed: mode } });
+    const lists = mainStorage.getArray("library-imported-lists");
+    const rows = mainStorage.getObject("feed-config-v1").catalogs;
+    assert.equal(lists.length, 2);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(lists.find(list => list.id === row.source.importedListId)?.name, row.name);
+    }
+  }
+  assert.equal(catalogs[0].source.importedListId, "other");
+});
+
+test("backup exports eligible preferences while excluding credentials, queues, matches, and caches", () => {
+  mainStorage.setBool("discordPresenceEnabled", true);
+  mainStorage.setBool("discordPresenceDetails", false);
+  mainStorage.setBool("tracking:anime-only:anilist", false);
+  mainStorage.setBool("tracking:mapping-enabled", true);
+  mainStorage.setBool("tracking:auto-update-toast-v1", true);
+
+  // Device-local / account-scoped keys that must never appear in exported settings.
+  mainStorage.setObject("tracking:pending-v1:[\"trakt\",\"alice\"]", [{ action: "watched" }]);
+  mainStorage.setObject("tracking:match-v1:[\"trakt\",\"alice\",\"series\",\"s\"]", { id: "1" });
+  mainStorage.setBool("tracking:auto-enabled-v1:[\"trakt\",\"alice\"]", true);
+  mainStorage.setString("tracking:combine-anime", "[\"mal\",\"ani\"]");
+
+  const exported = createBackup({ settings: true });
+  assert.equal(exported.settings.discordPresenceEnabled, true);
+  assert.equal(exported.settings.discordPresenceDetails, false);
+  assert.equal(exported.settings["tracking:anime-only:anilist"], false);
+  assert.equal(exported.settings["tracking:mapping-enabled"], true);
+  assert.equal(exported.settings["tracking:auto-update-toast-v1"], true);
+
+  const raw = JSON.stringify(exported);
+  assert.equal(raw.includes("tracking:pending-v1"), false);
+  assert.equal(raw.includes("tracking:match-v1"), false);
+  assert.equal(raw.includes("tracking:auto-enabled-v1"), false);
+  assert.equal(raw.includes("tracking:combine-anime"), false);
+});
+
+test("syncService allowlist never exports credentials, tracking queues, or external caches", async () => {
+  const source = await readFile(new URL("../src/lib/sync/syncService.ts", import.meta.url), "utf8");
+  for (const forbidden of [
+    "tracking:pending-v1",
+    "tracking:match-v1",
+    "read_tracker_credential",
+    "tracker_credentials",
+    "library-external-attachments",
+    "feed-config-v1",
+  ]) {
+    assert.equal(source.includes(forbidden), false, `syncService must not include ${forbidden}`);
+  }
 });

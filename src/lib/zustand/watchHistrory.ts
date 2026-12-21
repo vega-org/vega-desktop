@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { WatchHistoryItem, watchHistoryStorage } from "../storage";
 import { shouldExcludeAdultHistory } from "../providers/adultProvider";
+import { findProviderHistory } from "../providers/linkIdentity";
 
 export interface History {
   history: WatchHistoryItem[];
@@ -8,6 +9,7 @@ export interface History {
   updatePlaybackInfo: (
     link: string,
     playbackInfo: Partial<WatchHistoryItem>,
+    context?: Pick<WatchHistoryItem, "link" | "provider" | "seasonTitle" | "episode">,
   ) => void;
   clearHistory: () => void;
   updateItemWithInfo: (link: string, infoData: any) => void;
@@ -30,9 +32,10 @@ const useWatchHistoryStore = create<History>((set) => ({
       if (shouldExcludeAdultHistory(item.provider)) {
         return;
       }
-      const existing = watchHistoryStorage
-        .getWatchHistory()
-        .find((historyItem) => historyItem.id === (item.id || item.link));
+      const existing = findProviderHistory(watchHistoryStorage.getWatchHistory(), {
+        ...item,
+        id: item.id || item.link,
+      });
       const storageItem: WatchHistoryItem = {
         id: item.id || item.link || item.title,
         title: item.title,
@@ -67,12 +70,12 @@ const useWatchHistoryStore = create<History>((set) => ({
     }
   },
 
-  updatePlaybackInfo: (link, playbackInfo) => {
+  updatePlaybackInfo: (link, playbackInfo, context) => {
     try {
       const history = watchHistoryStorage.getWatchHistory();
-      const existingItem = history.find(
-        (item) => item.id === link || item.link === link,
-      );
+      const existingItem = context
+        ? findProviderHistory(history, { ...context, id: link })
+        : history.find(item => item.id === link || item.link === link);
 
       if (existingItem) {
         if (shouldExcludeAdultHistory(existingItem.provider)) {
@@ -99,7 +102,7 @@ const useWatchHistoryStore = create<History>((set) => ({
   },
 
   removeItem: (item) => {
-    watchHistoryStorage.removeFromWatchHistory(item.link);
+    watchHistoryStorage.removeFromWatchHistory(item.link, item);
     set({
       history: convertStorageToZustand(watchHistoryStorage.getWatchHistory()),
     });

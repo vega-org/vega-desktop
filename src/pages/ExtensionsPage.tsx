@@ -24,7 +24,7 @@ import { FocusableButton } from "../components/layout/FocusableButton";
 import { extensionManager } from "../lib/services/ExtensionManager";
 import { updateProvidersService } from "../lib/services/UpdateProviders";
 import { deprecatedProviderKeys } from "../lib/providers/deprecatedProviders";
-import { getProviderSourceDisplayName } from "../lib/providers/providerSources";
+import { canBrowseProviderOnHome, getProviderSourceDisplayName } from "../lib/providers/providerSources";
 import {
   deleteLocalProviderBundle,
   isLocalFileSourceUrl,
@@ -440,7 +440,7 @@ export const ExtensionsPage: React.FC = () => {
         const installedMatch = nextInstalled.find((item) =>
           isSameProvider(item, result.autoInstalledProvider),
         );
-        if (installedMatch) {
+        if (installedMatch && canBrowseProviderOnHome(installedMatch)) {
           setProvider(installedMatch);
         }
       }
@@ -503,7 +503,7 @@ export const ExtensionsPage: React.FC = () => {
         const installedProvider = nextInstalled.find((item) =>
           isSameProvider(item, provider),
         );
-        if (installedProvider) setProvider(installedProvider);
+        if (installedProvider && canBrowseProviderOnHome(installedProvider)) setProvider(installedProvider);
       }
       if (tvMode) {
         let attempts = 0;
@@ -778,19 +778,20 @@ export const ExtensionsPage: React.FC = () => {
               );
               const active =
                 installed && isSameProvider(activeProvider, provider);
+              const selectable = installed && !active && canBrowseProviderOnHome(provider);
               const busy = operationKey === key;
 
               return (
                 <article
-                  className={`provider-card ${active ? "active" : ""} ${installed && !active ? "selectable" : ""}`}
+                  className={`provider-card ${active ? "active" : ""} ${selectable ? "selectable" : ""}`}
                   key={key}
                   onClick={
-                    installed && !active
+                    selectable
                       ? () => setProvider(provider)
                       : undefined
                   }
                 >
-                  {installed && !active ? (
+                  {selectable ? (
                     <FocusableButton
                       className="provider-select-target"
                       onClick={(event) => {

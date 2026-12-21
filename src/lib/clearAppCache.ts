@@ -2,6 +2,9 @@ import { cacheStorage } from "./storage";
 import { client, queryClient } from "./client";
 import { clearHeroCache } from "./hooks/useHomePageData";
 import { clearRowScrollLeft, clearSearchViewState } from "./searchCache";
+import { clearLibraryViewState } from "./library/libraryViewState";
+import { clearFeedHeroCache } from "./feed/feedHeroApi";
+import { clearFeedViewState } from "./feed/feedViewState";
 
 function isDurableWatchProgress(raw: string | undefined): boolean {
   if (!raw) return false;
@@ -32,4 +35,7 @@ export const clearAppCache = async (): Promise<void> => {
   clearHeroCache();
   clearSearchViewState();
   clearRowScrollLeft();
+  clearLibraryViewState();
+  clearFeedHeroCache();
+  clearFeedViewState();
 };

@@ -82,7 +82,7 @@ export async function pumpMseStream({
   reader: ReadableStreamDefaultReader<Uint8Array>;
   buffer: SourceBuffer;
   mediaSource: MediaSource;
-  video: Pick<HTMLVideoElement, "currentTime">;
+  video: Pick<HTMLVideoElement, "currentTime"> & Partial<Pick<HTMLVideoElement, "paused">>;
   signal: AbortSignal;
   limits: MseBufferLimits;
 }): Promise<void> {
@@ -103,6 +103,24 @@ export async function pumpMseStream({
     return Math.max(
       0,
       end() - Math.max(video.currentTime, buffer.buffered.start(0)),
+    );
+  };
+  // Bytes of a fragment whose end is not yet known (buffered end has not
+  // advanced). They must be appended to complete the fragment, so they never
+  // count against the byte budget: holding them back would deadlock.
+  const incompleteBytes = () => {
+    let total = 0;
+    for (const entry of retained) if (!Number.isFinite(entry.end)) total += entry.bytes;
+    return total;
+  };
+  // Wait for playback before reading more? Never while playback is starving,
+  // or nothing could advance the playhead and free the budget.
+  const overBudget = () => {
+    const bufferedAhead = ahead();
+    if (bufferedAhead < 0.5) return false;
+    return (
+      bufferedAhead >= limits.aheadSeconds ||
+      aheadBytes - incompleteBytes() >= limits.maxBytes
     );
   };
   const prune = async () => {
@@ -126,16 +144,7 @@ export async function pumpMseStream({
       // could stall before reaching the normal back-buffer eviction boundary.
       // Pausing stops reads once either budget is filled. TCP backpressure
       // then slows the local proxy and FFmpeg instead of filling JS memory.
-      if (
-        aheadBytes >= limits.maxBytes &&
-        ahead() < 0.1 &&
-        retained.some((entry) => !Number.isFinite(entry.end))
-      ) {
-        throw new Error(
-          "Media fragment exceeds the custom player's buffering limit",
-        );
-      }
-      if (ahead() >= limits.aheadSeconds || aheadBytes >= limits.maxBytes) {
+      if (overBudget()) {
         await wait(signal, limits.pollMs || 200);
         continue;
       }
@@ -154,12 +163,17 @@ export async function pumpMseStream({
         );
         const previousEnd = end();
         let appended = false;
+        let stalledQuotaRetries = 0;
+        let pausedQuotaWaits = 0;
+        let lastQuotaTime = video.currentTime;
         while (!appended) {
           if (signal.aborted) throw aborted();
           if (mediaSource.readyState !== "open")
             throw new Error("Media buffer closed");
           await prune();
-          if (ahead() >= limits.aheadSeconds || aheadBytes >= limits.maxBytes) {
+          // Only wait between fragments: the rest of a read must be appended
+          // before the fragment can complete and the playhead can use it.
+          if (!retained.some((entry) => !Number.isFinite(entry.end)) && overBudget()) {
             await wait(signal, limits.pollMs || 200);
             continue;
           }
@@ -174,8 +188,41 @@ export async function pumpMseStream({
               error.name !== "QuotaExceededError"
             )
               throw error;
-            // Retain only this one chunk while playback frees browser capacity.
+            const beforeRemove = removedThrough;
             await prune();
+            if (removedThrough === beforeRemove && buffer.buffered.length && !buffer.updating) {
+              const emergencyCutoff = Math.max(0, video.currentTime - 1);
+              if (emergencyCutoff > buffer.buffered.start(0) + 0.5) {
+                try {
+                  await update(buffer, signal, () =>
+                    buffer.remove(buffer.buffered.start(0), emergencyCutoff),
+                  );
+                  removedThrough = Math.max(removedThrough, emergencyCutoff);
+                } catch {}
+              }
+            }
+            const freed = removedThrough > beforeRemove;
+            // A seek moves the playhead either way; both make room to retry.
+            const moved = Math.abs(video.currentTime - lastQuotaTime) > 0.05;
+            if (freed || moved) {
+              stalledQuotaRetries = 0;
+              pausedQuotaWaits = 0;
+              lastQuotaTime = video.currentTime;
+            } else if (video.paused) {
+              // Paused with a full buffer is normal: wait for play or a seek
+              // (abort still ends the wait), backing off up to 1s per poll.
+              stalledQuotaRetries = 0;
+              pausedQuotaWaits += 1;
+              const poll = limits.pollMs || 200;
+              await wait(signal, Math.min(1000, poll * Math.min(pausedQuotaWaits, 5)));
+              continue;
+            } else {
+              stalledQuotaRetries += 1;
+              const maxRetries = ahead() < 0.5 ? 10 : 40;
+              if (stalledQuotaRetries >= maxRetries) {
+                throw new Error("Media buffer quota exceeded");
+              }
+            }
             await wait(signal, limits.pollMs || 200);
           }
         }

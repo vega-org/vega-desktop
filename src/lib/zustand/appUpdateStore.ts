@@ -20,6 +20,7 @@ export interface AppUpdateInfo {
   releaseNotes: string;
   releaseUrl: string;
   canAutoDownload: boolean;
+  mandatory?: boolean;
   restoreFocusKey?: string;
 }
 
@@ -31,6 +32,7 @@ interface AppUpdateState {
   releaseNotes: string;
   releaseUrl: string;
   canAutoDownload: boolean;
+  mandatory: boolean;
   progress: AppUpdateProgress;
   errorMessage: string | null;
   restoreFocusKey?: string;
@@ -58,6 +60,7 @@ const initialState = {
   releaseNotes: '',
   releaseUrl: '',
   canAutoDownload: true,
+  mandatory: false,
   progress: initialProgress,
   errorMessage: null as string | null,
   restoreFocusKey: undefined as string | undefined,
@@ -74,6 +77,7 @@ export const useAppUpdateStore = create<AppUpdateState>((set) => ({
       releaseNotes: info.releaseNotes,
       releaseUrl: info.releaseUrl,
       canAutoDownload: info.canAutoDownload,
+      mandatory: Boolean(info.mandatory),
       progress: initialProgress,
       errorMessage: null,
       restoreFocusKey: info.restoreFocusKey,

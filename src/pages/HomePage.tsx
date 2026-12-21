@@ -12,12 +12,15 @@ import { LuRefreshCw as RefreshCw } from "react-icons/lu";
 import useWatchHistoryStore from "../lib/zustand/watchHistrory";
 import { settingsStorage } from "../lib/storage";
 import { shouldExcludeAdultHistory } from "../lib/providers/adultProvider";
+import { canBrowseProviderOnHome, hasProviderCapability } from "../lib/providers/providerSources";
 import { isWatched } from "../lib/player/upNext";
 import { resolveHistoryOfflinePlayback } from "../lib/player/offlineContinueWatching";
 import { useDownloadStore } from "../lib/zustand/downloadStore";
 import { FocusableButton } from "../components/layout/FocusableButton";
+import { LocalContentDialog } from "../components/library/LocalContentDialog";
 import { PostCardItem, parseAspectRatio } from "../components/home/PostCardItem";
 import { Spinner } from "../components/ui/spinner";
+import { isTauriRuntime } from "../platform/host";
 import "./HomePage.css";
 import "../pages/SearchPage.css";
 import useLocalContentStore from '../lib/zustand/localContentStore';
@@ -42,14 +45,15 @@ export const HomePage: React.FC = () => {
     isRefetching,
   } = useHomePageData({
     provider,
-    enabled: !!(installedProviders?.length && provider?.value && !query),
+    enabled: !!(installedProviders?.length && provider?.value && !query && canBrowseProviderOnHome(provider)),
   });
 
   const {
     data: searchResults,
     isLoading: isSearchLoading,
     error: searchError,
-  } = useSearch(query, provider?.value, !!query);
+  } = useSearch(query, provider?.value, !!query &&
+    hasProviderCapability(provider, "search") && hasProviderCapability(provider, "stream"));
 
   const history = useWatchHistoryStore((state) => state.history);
   const localTitles = useLocalContentStore(state => state.titles);
@@ -63,6 +67,7 @@ export const HomePage: React.FC = () => {
   const [showContinueWatching] = React.useState(() =>
     settingsStorage.showContinueWatching(),
   );
+  const [localImportOpen, setLocalImportOpen] = React.useState(false);
 
   // Heroes are kept per provider, so a refetch does not pick new ones.
   const heroPosts = useMemo(
@@ -171,7 +176,7 @@ export const HomePage: React.FC = () => {
     navigate(`/content/${encodeURIComponent(post.link)}${queryString ? `?${queryString}` : ""}`);
   }, [history, navigate]);
 
-  if (!installedProviders || installedProviders.length === 0) {
+  if (!installedProviders.some(canBrowseProviderOnHome)) {
     return (
       <div className="home-page" style={{paddingTop: 80}}>
         {showContinueWatching && continueWatchingPosts.length > 0 && <ContentSlider title="Continue Watching" posts={continueWatchingPosts} onPostClick={handleContinueWatchingClick} onRemove={removeHistoryPost} />}
@@ -180,7 +185,38 @@ export const HomePage: React.FC = () => {
         <p className="body-lg text-muted">
           Add a provider source in Extensions, then install a provider to get started.
         </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginTop: 18 }}>
+          <FocusableButton
+            className="theme-toggle-btn active"
+            focusKey="HOME_EMPTY_FEED"
+            onClick={() => navigate("/feed")}
+          >
+            Open Feed
+          </FocusableButton>
+          <FocusableButton
+            className="theme-toggle-btn"
+            focusKey="HOME_EMPTY_EXTENSIONS"
+            onClick={() => navigate("/extensions")}
+          >
+            Open Extensions
+          </FocusableButton>
+          {isTauriRuntime() && (
+            <FocusableButton
+              className="theme-toggle-btn"
+              focusKey="HOME_EMPTY_IMPORT_LOCAL"
+              onClick={() => setLocalImportOpen(true)}
+            >
+              Import local media
+            </FocusableButton>
+          )}
+        </div>
       </div>
+      {isTauriRuntime() && (
+        <LocalContentDialog
+          open={localImportOpen}
+          onOpenChange={setLocalImportOpen}
+        />
+      )}
       </div>
     );
   }

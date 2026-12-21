@@ -7,6 +7,10 @@ import type {
   PlayerControlLabels,
   PlayerControlStyle,
 } from "../../lib/player/controlStyle";
+import {
+  CONTROL_OPACITY_MAX,
+  CONTROL_OPACITY_MIN,
+} from "../../lib/player/controlStyle";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   LuFolderOpen as FolderOpen,
@@ -474,6 +478,52 @@ export const PlayerControlsSettings: React.FC = () => {
               </div>
             </>
           )}
+
+          <div className="settings-divider" />
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Controls Opacity</h3>
+              <p className="body-md text-muted">
+                Adjust transparency of player buttons and timeline
+              </p>
+            </div>
+            <div className="slider-control">
+              <FocusableSlider
+                min={Math.round(CONTROL_OPACITY_MIN * 100)}
+                max={Math.round(CONTROL_OPACITY_MAX * 100)}
+                step={5}
+                value={Math.round(controlStyle.controlOpacity * 100)}
+                aria-label="Controls opacity"
+                onChange={(event: { target: { value: string | number } }) =>
+                  updateControlStyle({ controlOpacity: Number(event.target.value) / 100 })
+                }
+              />
+              <span className="slider-value">{Math.round(controlStyle.controlOpacity * 100)}%</span>
+            </div>
+          </div>
+
+          <div className="settings-divider" />
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Controls Backdrop Opacity</h3>
+              <p className="body-md text-muted">
+                Add a darker backdrop behind the top and bottom control bars
+              </p>
+            </div>
+            <div className="slider-control">
+              <FocusableSlider
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(controlStyle.backgroundOpacity * 100)}
+                aria-label="Controls backdrop opacity"
+                onChange={(event: { target: { value: string | number } }) =>
+                  updateControlStyle({ backgroundOpacity: Number(event.target.value) / 100 })
+                }
+              />
+              <span className="slider-value">{Math.round(controlStyle.backgroundOpacity * 100)}%</span>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -580,6 +630,52 @@ export const PlayerControlsSettings: React.FC = () => {
               </div>
             </>
           )}
+
+          <div className="settings-divider" />
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Controls Opacity</h3>
+              <p className="body-md text-muted">
+                Adjust transparency of player buttons and timeline
+              </p>
+            </div>
+            <div className="slider-control">
+              <FocusableSlider
+                min={Math.round(CONTROL_OPACITY_MIN * 100)}
+                max={Math.round(CONTROL_OPACITY_MAX * 100)}
+                step={5}
+                value={Math.round(controlStyle.controlOpacity * 100)}
+                aria-label="Controls opacity"
+                onChange={(event: { target: { value: string | number } }) =>
+                  updateControlStyle({ controlOpacity: Number(event.target.value) / 100 })
+                }
+              />
+              <span className="slider-value">{Math.round(controlStyle.controlOpacity * 100)}%</span>
+            </div>
+          </div>
+
+          <div className="settings-divider" />
+          <div className="settings-row">
+            <div className="settings-info">
+              <h3 className="label-lg">Controls Backdrop Opacity</h3>
+              <p className="body-md text-muted">
+                Add a darker backdrop behind the top and bottom control bars
+              </p>
+            </div>
+            <div className="slider-control">
+              <FocusableSlider
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(controlStyle.backgroundOpacity * 100)}
+                aria-label="Controls backdrop opacity"
+                onChange={(event: { target: { value: string | number } }) =>
+                  updateControlStyle({ backgroundOpacity: Number(event.target.value) / 100 })
+                }
+              />
+              <span className="slider-value">{Math.round(controlStyle.backgroundOpacity * 100)}%</span>
+            </div>
+          </div>
         </div>
       </section>
 

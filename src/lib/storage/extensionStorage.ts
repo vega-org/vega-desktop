@@ -1,7 +1,7 @@
 import {mainStorage} from './StorageService';
 import {sourceTokenStorage} from './sourceTokenStorage';
 import type {ProviderIntegrity} from '../services/providerIntegrity';
-import {normalizeSourceName} from '../providers/providerSources';
+import {normalizeSourceName, type LinkIdentity, type ProviderCapability} from '../providers/providerSources';
 
 /**
  * Provider Source
@@ -27,6 +27,8 @@ export interface ProviderExtension {
   icon: string;
   disabled: boolean;
   adult?: boolean;
+  capabilities?: ProviderCapability[];
+  linkIdentity?: LinkIdentity;
   type: 'global' | 'english' | 'india' | 'italy' | 'anime' | 'drama';
   installed: boolean;
   installedAt?: number;
@@ -317,6 +319,8 @@ export class ExtensionStorage {
       existing.lastUpdated = Date.now();
       existing.hasSettings = provider.hasSettings ?? existing.hasSettings;
       existing.adult = provider.adult ?? existing.adult;
+      existing.capabilities = provider.capabilities;
+      existing.linkIdentity = provider.linkIdentity;
       existing.path = provider.path;
     } else {
       // Add new provider

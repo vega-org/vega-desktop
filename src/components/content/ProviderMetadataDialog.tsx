@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { LuArrowLeft, LuPencil, LuRotateCcw, LuX } from "react-icons/lu";
+import { LuArrowLeft, LuArrowLeftRight, LuGlobe, LuPencil, LuRotateCcw, LuUnlink, LuX } from "react-icons/lu";
 import { MetadataPicker } from "../library/LocalContentDialog";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
@@ -16,6 +16,10 @@ export function ProviderMetadataDialog({
   provider,
   link,
   themeStyle,
+  externalServiceLabel,
+  onOpenExternal,
+  onChangeLinkedSource,
+  onUnlinkSource,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -23,6 +27,10 @@ export function ProviderMetadataDialog({
   provider: string;
   link: string;
   themeStyle?: CSSProperties;
+  externalServiceLabel?: string;
+  onOpenExternal?: () => void;
+  onChangeLinkedSource?: () => void;
+  onUnlinkSource?: () => void;
 }) {
   const metadata = useMetadataOverrideStore(
     (state) => state.overrides[metadataOverrideKey(provider, link)],
@@ -147,16 +155,16 @@ export function ProviderMetadataDialog({
                 />
               </>
             ) : (
-              <div className="local-content-actions">
+              <div className="external-action-list">
                 <FocusableButton
-                  className="content-secondary-button"
+                  className="external-action-row"
                   onClick={() => setPicker(true)}
                 >
-                  <LuPencil size={18} /> Edit metadata
+                  <LuPencil size={17} /> <span>Edit metadata</span>
                 </FocusableButton>
                 {metadata && (
                   <FocusableButton
-                    className="content-secondary-button"
+                    className="external-action-row"
                     onClick={() => {
                       useMetadataOverrideStore
                         .getState()
@@ -164,7 +172,40 @@ export function ProviderMetadataDialog({
                       onOpenChange(false);
                     }}
                   >
-                    <LuRotateCcw size={18} /> Use provider metadata
+                    <LuRotateCcw size={17} /> <span>Use provider metadata</span>
+                  </FocusableButton>
+                )}
+                {onOpenExternal && externalServiceLabel && (
+                  <FocusableButton
+                    className="external-action-row"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onOpenExternal();
+                    }}
+                  >
+                    <LuGlobe size={17} /> <span>Open on {externalServiceLabel}</span>
+                  </FocusableButton>
+                )}
+                {onChangeLinkedSource && (
+                  <FocusableButton
+                    className="external-action-row"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onChangeLinkedSource();
+                    }}
+                  >
+                    <LuArrowLeftRight size={17} /> <span>Change linked source</span>
+                  </FocusableButton>
+                )}
+                {onUnlinkSource && (
+                  <FocusableButton
+                    className="external-action-row danger"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onUnlinkSource();
+                    }}
+                  >
+                    <LuUnlink size={17} /> <span>Unlink source</span>
                   </FocusableButton>
                 )}
               </div>

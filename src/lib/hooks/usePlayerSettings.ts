@@ -3,12 +3,13 @@ import { cacheStorage, mainStorage } from "../storage";
 import {localContentId} from '../localContent/library';
 import useLocalContentStore from '../zustand/localContentStore';
 import { shouldExcludeAdultHistory } from "../providers/adultProvider";
+import type { History } from "../zustand/watchHistrory";
 
 interface UsePlayerProgressOptions {
   activeEpisode: any;
   routeParams: any;
   playbackRate: number;
-  updatePlaybackInfo: (link: string, data: any) => void;
+  updatePlaybackInfo: History["updatePlaybackInfo"];
 }
 
 export const usePlayerProgress = ({
@@ -107,6 +108,12 @@ export const usePlayerProgress = ({
               duration: seekableDuration,
               playbackRate,
             },
+            {
+              link: routeParams.infoUrl || "",
+              provider: routeParams.providerValue,
+              seasonTitle: routeParams.secondaryTitle,
+              episode: activeEpisode,
+            },
           );
           lastHistoryPositionRef.current = currentTime;
         }
@@ -146,6 +153,8 @@ export const usePlayerProgress = ({
       activeEpisode.id,
       activeEpisode.link,
       activeEpisode.sourceLink,
+      activeEpisode.seasonNumber,
+      activeEpisode.episodeNumber,
       routeParams.episodeList,
       routeParams.linkIndex,
       routeParams.infoUrl,

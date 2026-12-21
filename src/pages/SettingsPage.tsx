@@ -19,6 +19,7 @@ import {
   LuGlobe as Globe,
   LuShield as Shield,
   LuDatabase as Database,
+  LuListChecks as ListChecks,
 } from "react-icons/lu";
 import {
   PlayerControlsSettings,
@@ -29,9 +30,11 @@ import { GeneralSettings } from "../components/settings/GeneralSettings";
 import { DownloadsSettings } from "../components/settings/DownloadsSettings";
 import { NetworkSettings } from "../components/settings/NetworkSettings";
 import { ContentPrivacySettings } from "../components/settings/ContentPrivacySettings";
+import { TrackingSettings } from "../components/settings/TrackingSettings";
 import { DataStorageSettings } from "../components/settings/DataStorageSettings";
 import { AdvancedSettings } from "../components/settings/AdvancedSettings";
 import { GitHubStarButton } from "../components/settings/GitHubStarButton";
+import { TmdbAttribution } from "../components/feed/TmdbAttribution";
 import { checkAppUpdates, getWebosUpdateVersion } from "../lib/updater/appUpdater";
 import { isDetailedLoggingEnabled } from "../lib/logging/vegaLog";
 import { SUBTITLE_ENCODING_OPTIONS } from "../lib/player/subtitleEncoding";
@@ -48,6 +51,7 @@ import {
   type SettingsSubspaceId,
 } from "../lib/settingsSearch";
 import { toast } from "../lib/zustand/toastStore";
+import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
 import { CustomSelect } from "../components/CustomSelect";
 import "./SettingsPage.css";
 
@@ -76,6 +80,7 @@ export const SettingsPage: React.FC = () => {
   const isMsStore = import.meta.env?.VITE_IS_MS_STORE === "true";
   const isTvHost = Boolean(import.meta.env.VITE_TV_HOST);
   const isAndroid = navigator.userAgent.toLowerCase().includes("android");
+  const hasTrackerAccounts = supportsTrackerAccounts();
 
   const { primary, setPrimary } = useThemeStore();
   const isCheckingUpdate = useAppUpdateStore((state) => state.isChecking);
@@ -101,6 +106,9 @@ export const SettingsPage: React.FC = () => {
   }, []);
 
   const [appVersion, setAppVersion] = React.useState("Loading...");
+  const [sidebarStyle, setSidebarStyleState] = React.useState(() =>
+    settingsStorage.getSidebarStyle(),
+  );
   const [infoPageDynamicTheme, setInfoPageDynamicTheme] = React.useState(() =>
     settingsStorage.isInfoPageDynamicThemeEnabled(),
   );
@@ -246,6 +254,16 @@ export const SettingsPage: React.FC = () => {
       icon: <Shield size={18} />,
     });
 
+    if (hasTrackerAccounts) {
+      spaces.push({
+        id: "tracking",
+        title: "Social & Tracking",
+        description: "Connect Trakt, AniList, and MyAnimeList",
+        summary: "Accounts",
+        icon: <ListChecks size={18} />,
+      });
+    }
+
     // Data & Storage
     spaces.push({
       id: "data",
@@ -292,7 +310,7 @@ export const SettingsPage: React.FC = () => {
     }
 
     return spaces;
-  }, [rawSubspace, summaryTick, isTauri, isMsStore, webosVersion, isAndroid]);
+  }, [rawSubspace, summaryTick, isTauri, isMsStore, webosVersion, isAndroid, hasTrackerAccounts]);
 
   const activeSubspace: SettingsSubspaceId | undefined =
     rawSubspace &&
@@ -572,6 +590,8 @@ export const SettingsPage: React.FC = () => {
         return <NetworkSettings />;
       case "content":
         return <ContentPrivacySettings />;
+      case "tracking":
+        return <TrackingSettings />;
       case "data":
         return <DataStorageSettings />;
       case "advanced":
@@ -707,6 +727,34 @@ export const SettingsPage: React.FC = () => {
                     </FocusableButton>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-info">
+                <h3 className="label-lg">Sidebar Style</h3>
+                <p className="body-md text-muted">
+                  Glass floats in the middle of the window. Classic is the
+                  full-height panel.
+                </p>
+              </div>
+              <div className="settings-row-actions" role="radiogroup" aria-label="Sidebar style">
+                {(["glass", "classic"] as const).map((style) => (
+                  <FocusableButton
+                    key={style}
+                    className={`theme-toggle-btn ${sidebarStyle === style ? "active" : ""}`}
+                    role="radio"
+                    aria-checked={sidebarStyle === style}
+                    onClick={() => {
+                      setSidebarStyleState(style);
+                      settingsStorage.setSidebarStyle(style);
+                    }}
+                  >
+                    {style === "glass" ? "Glass" : "Classic"}
+                  </FocusableButton>
+                ))}
               </div>
             </div>
 
@@ -855,6 +903,10 @@ export const SettingsPage: React.FC = () => {
             <div className="settings-divider" />
             <div className="github-star-row">
               <GitHubStarButton />
+            </div>
+            <div className="settings-divider" />
+            <div className="settings-row">
+              <TmdbAttribution compact />
             </div>
           </div>
         </section>
