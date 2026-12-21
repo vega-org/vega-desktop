@@ -1,3 +1,4 @@
+export type SidebarStyle = "glass" | "classic";
 import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
 import {isTelevisionDevice} from "../../platform/deviceLayout";
@@ -35,6 +36,7 @@ export enum SettingsKeys {
   UI_SCALE = "uiScale",
   VERIFICATION_WINDOWS = "verificationWindows",
   INFO_PAGE_DYNAMIC_THEME = "infoPageDynamicTheme",
+  SIDEBAR_STYLE = "sidebarStyle",
   SHOW_CONTINUE_WATCHING = "showContinueWatching",
   HIDE_ADULT_PROVIDERS = "hideAdultProviders",
   HIDE_ADULT_FROM_CONTINUE_WATCHING = "hideAdultFromContinueWatching",
@@ -181,6 +183,17 @@ export class SettingsStorage {
     }
   }
 
+  /** Desktop navigation look. Glass (floating, vertically centered) is the default. */
+  getSidebarStyle(): SidebarStyle {
+    return mainStorage.getString(SettingsKeys.SIDEBAR_STYLE) === "classic" ? "classic" : "glass";
+  }
+
+  setSidebarStyle(style: SidebarStyle): void {
+    mainStorage.setString(SettingsKeys.SIDEBAR_STYLE, style);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega_sidebar_style_changed"));
+    }
+  }
   isInfoPageDynamicThemeEnabled(): boolean {
     return mainStorage.getBool(SettingsKeys.INFO_PAGE_DYNAMIC_THEME, true);
   }

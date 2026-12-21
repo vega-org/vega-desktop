@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Sidebar } from "./Sidebar";
+import { Sidebar, useSidebarStyle } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { isWindowsPlatform, toggleWindowMaximize } from "./WindowControls";
 import {
@@ -27,6 +27,7 @@ export const Layout: React.FC = () => {
     location.pathname.startsWith("/watchlist/content/") ||
     location.pathname.startsWith("/feed/content/");
   const tvMode = settingsStorage.isTvModeEnabled();
+  const sidebarStyle = useSidebarStyle();
 
   const { ref, focusKey, focusSelf } = useFocusable({
     focusable: tvMode,
@@ -72,7 +73,7 @@ export const Layout: React.FC = () => {
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <div className="layout-root" ref={ref as any}>
+      <div className={`layout-root layout-sidebar-${sidebarStyle}`} ref={ref as any}>
         <Sidebar />
         <div className="layout-main">
           {isWindowsPlatform() && (

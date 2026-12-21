@@ -69,3 +69,17 @@ body.player-window-fullscreen .layout-drag-region {
     scroll-behavior: auto;
   }
 }
+
+/* Glass sidebar (default): a floating pill, vertically centered and only as
+   tall as its tabs, matching the mobile glass tab bar. */
+.layout-root.layout-sidebar-glass {
+  position: relative;
+}
+
+.layout-sidebar-glass .layout-content {
+  padding-left: calc(var(--glass-sidebar-space) + var(--spacing-gutter));
+}
+
+.layout-root {
+  --glass-sidebar-space: 84px;
+}

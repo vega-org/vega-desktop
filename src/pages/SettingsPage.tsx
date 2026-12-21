@@ -106,6 +106,9 @@ export const SettingsPage: React.FC = () => {
   }, []);
 
   const [appVersion, setAppVersion] = React.useState("Loading...");
+  const [sidebarStyle, setSidebarStyleState] = React.useState(() =>
+    settingsStorage.getSidebarStyle(),
+  );
   const [infoPageDynamicTheme, setInfoPageDynamicTheme] = React.useState(() =>
     settingsStorage.isInfoPageDynamicThemeEnabled(),
   );
@@ -724,6 +727,34 @@ export const SettingsPage: React.FC = () => {
                     </FocusableButton>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="settings-divider" />
+
+            <div className="settings-row">
+              <div className="settings-info">
+                <h3 className="label-lg">Sidebar Style</h3>
+                <p className="body-md text-muted">
+                  Glass floats in the middle of the window. Classic is the
+                  full-height panel.
+                </p>
+              </div>
+              <div className="settings-row-actions" role="radiogroup" aria-label="Sidebar style">
+                {(["glass", "classic"] as const).map((style) => (
+                  <FocusableButton
+                    key={style}
+                    className={`theme-toggle-btn ${sidebarStyle === style ? "active" : ""}`}
+                    role="radio"
+                    aria-checked={sidebarStyle === style}
+                    onClick={() => {
+                      setSidebarStyleState(style);
+                      settingsStorage.setSidebarStyle(style);
+                    }}
+                  >
+                    {style === "glass" ? "Glass" : "Classic"}
+                  </FocusableButton>
+                ))}
               </div>
             </div>
 

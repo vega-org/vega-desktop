@@ -11,6 +11,7 @@ import {
   FocusContext,
 } from "@noriginmedia/norigin-spatial-navigation-react";
 import { settingsStorage } from "../../lib/storage";
+import type { SidebarStyle } from "../../lib/storage/SettingsStorage";
 import "./Sidebar.css";
 
 type NavigationDestinationConfig = {
@@ -78,8 +79,20 @@ const NavigationDestination = ({
   </FocusableNavLink>
 );
 
+/** Current sidebar style; updates when it is changed in Settings. */
+export const useSidebarStyle = (): SidebarStyle => {
+  const [style, setStyle] = React.useState<SidebarStyle>(() => settingsStorage.getSidebarStyle());
+  React.useEffect(() => {
+    const update = () => setStyle(settingsStorage.getSidebarStyle());
+    window.addEventListener("vega_sidebar_style_changed", update);
+    return () => window.removeEventListener("vega_sidebar_style_changed", update);
+  }, []);
+  return style;
+};
+
 export const Sidebar: React.FC = () => {
   const location = useLocation();
+  const glass = useSidebarStyle() === "glass";
   const tvMode = settingsStorage.isTvModeEnabled();
   const [collapsed, setCollapsed] = React.useState(() =>
     localStorage.getItem("vegaSidebarCollapsed") !== "false",
@@ -124,6 +137,36 @@ export const Sidebar: React.FC = () => {
     });
   };
 
+  const visiblePrimary = primaryDestinations.filter(
+    (destination) => destination.to !== "/downloads" || isTauriRuntime(),
+  );
+  const renderDestinations = (destinations: NavigationDestinationConfig[]) =>
+    destinations.map((destination) => (
+      <NavigationDestination
+        key={destination.to}
+        {...destination}
+        navigationTarget={getNavigationTarget(destination.to)}
+        navigationState={getNavigationState(destination.to)}
+        active={destination.to === currentRoot}
+      />
+    ));
+
+  if (glass) {
+    // Floating glass pill, vertically centered and only as tall as its tabs.
+    return (
+      <FocusContext.Provider value={focusKey}>
+        <aside className="sidebar sidebar-glass" ref={ref as any}>
+          <nav className="sidebar-nav" aria-label="Main navigation">
+            <div className="nav-group">{renderDestinations(visiblePrimary)}</div>
+            <div className="nav-group nav-group-utility">
+              {renderDestinations(utilityDestinations)}
+            </div>
+          </nav>
+        </aside>
+      </FocusContext.Provider>
+    );
+  }
+
   return (
     <FocusContext.Provider value={focusKey}>
       <aside className={`sidebar ${collapsed ? "collapsed" : ""}`} ref={ref as any}>
@@ -147,28 +190,10 @@ export const Sidebar: React.FC = () => {
         </div>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
-          <div className="nav-group">
-            {primaryDestinations.filter(destination => destination.to !== "/downloads" || isTauriRuntime()).map((destination) => (
-              <NavigationDestination
-                key={destination.to}
-                {...destination}
-                navigationTarget={getNavigationTarget(destination.to)}
-                navigationState={getNavigationState(destination.to)}
-                active={destination.to === currentRoot}
-              />
-            ))}
-          </div>
+          <div className="nav-group">{renderDestinations(visiblePrimary)}</div>
 
           <div className="nav-group nav-group-utility">
-            {utilityDestinations.map((destination) => (
-              <NavigationDestination
-                key={destination.to}
-                {...destination}
-                navigationTarget={getNavigationTarget(destination.to)}
-                navigationState={getNavigationState(destination.to)}
-                active={destination.to === currentRoot}
-              />
-            ))}
+            {renderDestinations(utilityDestinations)}
           </div>
         </nav>
       </aside>
