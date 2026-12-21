@@ -475,7 +475,9 @@ async function fetchMalAnimeList(
     : await getTrackerPublicClientId("myanimelist");
   if (!connection && !publicClientId) {
     throw new Error(
-      "A MyAnimeList client ID is required to load public lists. Add one in Settings → Social & Tracking.",
+      supportsTrackerAccounts()
+        ? "A MyAnimeList client ID is required to load public lists. Add one in Settings → Social & Tracking."
+        : "MyAnimeList public lists are unavailable in this web build.",
     );
   }
 
@@ -681,7 +683,9 @@ async function traktPublicRequest<T>(
   const clientId = await getTrackerPublicClientId("trakt");
   if (!clientId) {
     throw new Error(
-      "A Trakt client ID is required to load public lists. Add one in Settings → Social & Tracking.",
+      supportsTrackerAccounts()
+        ? "A Trakt client ID is required to load public lists. Add one in Settings → Social & Tracking."
+        : "Trakt public lists are unavailable in this web build.",
     );
   }
   return requestExternalJson<T>(

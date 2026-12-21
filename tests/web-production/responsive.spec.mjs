@@ -31,9 +31,24 @@ for (const width of [320, 390, 768, 1280]) {
       // Stored sidebar expansion must not take the content width away on phones/tablets.
       await page.evaluate(()=>localStorage.setItem('vegaSidebarCollapsed','false'));
       await page.reload();
-      if(width<=640)expect((await page.locator('.layout-main').boundingBox()).x).toBe(0);
-      if(width<=640)expect((await page.locator('.sidebar').boundingBox()).width).toBe(width);
-      if(width>640&&width<=1024)expect((await page.locator('.sidebar').boundingBox()).width).toBe(76);
+      if(width<=640){
+        expect((await page.locator('.layout-main').boundingBox()).x).toBe(0);
+        const sidebarBox=await page.locator('.sidebar').boundingBox();
+        expect(sidebarBox.width).toBe(width);
+        expect(Math.abs((sidebarBox.y+sidebarBox.height)-844)).toBeLessThanOrEqual(1);
+        const paddingLeft=await page.locator('.layout-content').evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft));
+        expect(paddingLeft).toBeLessThanOrEqual(24);
+        const labelBox=await navigation.locator('.nav-label').first().boundingBox();
+        expect(labelBox.height).toBeGreaterThanOrEqual(10);
+      }
+      if(width>640&&width<=1024){
+        const sidebarBox=await page.locator('.sidebar').boundingBox();
+        expect(sidebarBox.width).toBe(76);
+        expect(sidebarBox.x).toBeLessThanOrEqual(1);
+        expect(sidebarBox.y).toBeLessThanOrEqual(1);
+        const paddingLeft=await page.locator('.layout-content').evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft));
+        expect(paddingLeft).toBeLessThanOrEqual(24);
+      }
       await navigation.getByRole('button',{name:'Search',exact:true}).tap();
       const search=page.locator('.search-page-input');
       await expect(search).toBeEditable();

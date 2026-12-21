@@ -23,6 +23,7 @@ import type { WatchListItem } from "../../lib/storage/WatchListStorage";
 import useContentStore from "../../lib/zustand/contentStore";
 import useExternalListStore from "../../lib/zustand/externalListStore";
 import useLocalContentStore from "../../lib/zustand/localContentStore";
+import { supportsTrackerAccounts } from "../../lib/tracking/trackerAccounts";
 import { resolveExternalAttachment } from "../../lib/library/externalListTypes";
 import { PostCardItem } from "../home/PostCardItem";
 import { FocusableButton } from "../layout/FocusableButton";
@@ -173,7 +174,9 @@ export const ExternalLibraryView: React.FC<ExternalLibraryViewProps> = ({
   };
 
   const isAuthError = Boolean(
-    error?.message && /reconnect|sign in|connect .* first|client id/i.test(error.message),
+    supportsTrackerAccounts() &&
+      error?.message &&
+      /reconnect|sign in|connect .* first|client id/i.test(error.message),
   );
 
   return (

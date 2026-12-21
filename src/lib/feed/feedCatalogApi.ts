@@ -15,7 +15,10 @@ import {
 import { localLibraryItem } from "../localContent/library";
 import { settingsStorage } from "../storage";
 import { getItemCollectionIds } from "../storage/WatchListStorage";
-import { getTrackerPublicClientId } from "../tracking/trackerAccounts";
+import {
+  getTrackerPublicClientId,
+  supportsTrackerAccounts,
+} from "../tracking/trackerAccounts";
 import useContentStore from "../zustand/contentStore";
 import useExternalListStore from "../zustand/externalListStore";
 import useLocalContentStore from "../zustand/localContentStore";
@@ -141,7 +144,9 @@ async function fetchTraktPresetSide(
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       throw new Error(
-        "Check your Trakt client ID in Settings → Social & Tracking.",
+        supportsTrackerAccounts()
+          ? "Check your Trakt client ID in Settings → Social & Tracking."
+          : "Unable to authorize with Trakt.",
       );
     }
     throw new Error(`Trakt request failed (${response.status}).`);
@@ -166,7 +171,9 @@ async function fetchTraktPresetPage(
   const clientId = await getTrackerPublicClientId("trakt");
   if (!clientId) {
     throw new Error(
-      "Add a Trakt client ID in Settings → Social & Tracking to load Trakt catalogs.",
+      supportsTrackerAccounts()
+        ? "Add a Trakt client ID in Settings → Social & Tracking to load Trakt catalogs."
+        : "Trakt catalogs are unavailable in this web build.",
     );
   }
   if (preset === "boxoffice") {
@@ -247,7 +254,9 @@ async function fetchMalPresetPage(
   const clientId = await getTrackerPublicClientId("myanimelist");
   if (!clientId) {
     throw new Error(
-      "Add a MyAnimeList client ID in Settings → Social & Tracking to load MAL catalogs.",
+      supportsTrackerAccounts()
+        ? "Add a MyAnimeList client ID in Settings → Social & Tracking to load MAL catalogs."
+        : "MyAnimeList catalogs are unavailable in this web build.",
     );
   }
   const offset = (page - 1) * FEED_PAGE_SIZE;
@@ -270,7 +279,9 @@ async function fetchMalPresetPage(
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       throw new Error(
-        "Check your MyAnimeList client ID in Settings → Social & Tracking.",
+        supportsTrackerAccounts()
+          ? "Check your MyAnimeList client ID in Settings → Social & Tracking."
+          : "Unable to authorize with MyAnimeList.",
       );
     }
     throw new Error(`MyAnimeList request failed (${response.status}).`);

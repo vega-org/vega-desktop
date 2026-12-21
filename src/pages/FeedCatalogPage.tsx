@@ -22,6 +22,7 @@ import {
   useFeedCatalogInfinite,
 } from "../lib/feed/useFeedCatalog";
 import { settingsStorage } from "../lib/storage";
+import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
 import useFeedStore from "../lib/zustand/feedStore";
 import "../components/feed/Feed.css";
 import "./CatalogPage.css";
@@ -148,6 +149,7 @@ export const FeedCatalogPage: React.FC = () => {
   const errorMessage = error?.message || "";
   const needsTmdbKey = /tmdb api key/i.test(errorMessage);
   const needsAccount =
+    supportsTrackerAccounts() &&
     /connect .* in social|client id|reconnect|sign in/i.test(errorMessage);
   const needsExtensions = /extensions/i.test(errorMessage);
 

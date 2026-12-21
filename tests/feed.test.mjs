@@ -191,6 +191,7 @@ export const providerManager = {
 const trackerAccountsUrl = dataUrl(`
 export const getTrackerPublicClientId = async (service) => globalThis.__vegaFeedTest.publicClientIds[service];
 export const getTrackerConnection = async (service) => globalThis.__vegaFeedTest.connections[service];
+export const supportsTrackerAccounts = () => globalThis.__vegaFeedTest.tauri;
 `);
 const mappingsUrl = dataUrl(`
 export const mappedTmdbId = async (service, remoteId, kind) =>
@@ -757,4 +758,59 @@ test("feedHeroApi respects hero flags, deduplicates canonical IDs, and falls bac
   const fallbackMeta = await feedHeroApi.fetchFeedHeroMetadata(picked[0]);
   assert.equal(fallbackMeta.title, "Winner");
   assert.deepEqual(fallbackMeta.genres, []);
+});
+
+test("feed catalogs return web-safe messages without Social & Tracking on non-Tauri builds", async () => {
+  driver.tauri = false;
+  try {
+    await assert.rejects(
+      () =>
+        feedCatalogApi.fetchFeedCatalogPage(
+          {
+            id: "trakt-web",
+            name: "Trakt Popular",
+            service: "trakt",
+            source: { kind: "trakt-preset", preset: "popular" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          1,
+        ),
+      (err) => err instanceof Error && /unavailable in this web build/i.test(err.message) && !/Social & Tracking/.test(err.message),
+    );
+    await assert.rejects(
+      () =>
+        feedCatalogApi.fetchFeedCatalogPage(
+          {
+            id: "mal-web",
+            name: "MAL Airing",
+            service: "myanimelist",
+            source: { kind: "mal-preset", preset: "airing" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          1,
+        ),
+      (err) => err instanceof Error && /unavailable in this web build/i.test(err.message) && !/Social & Tracking/.test(err.message),
+    );
+    await assert.rejects(
+      () =>
+        feedCatalogApi.fetchFeedCatalogPage(
+          {
+            id: "anilist-seq-web",
+            name: "My Sequels",
+            service: "anilist",
+            source: { kind: "anilist-sequels" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          1,
+          undefined,
+          "disconnected",
+        ),
+      (err) => err instanceof Error && /installed desktop app/i.test(err.message) && !/Social & Tracking/.test(err.message),
+    );
+  } finally {
+    driver.tauri = true;
+  }
 });

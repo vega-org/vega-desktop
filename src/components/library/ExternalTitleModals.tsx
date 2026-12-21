@@ -13,6 +13,8 @@ import useContentStore from "../../lib/zustand/contentStore";
 import useExternalListStore, {
   linkExternalItemToTracker,
 } from "../../lib/zustand/externalListStore";
+import { supportsTrackerAccounts } from "../../lib/tracking/trackerAccounts";
+import { isTauriRuntime } from "../../platform/host";
 import { TrackingDialog } from "../tracking/TrackingDialog";
 import { ExternalTitleAttachDialog } from "./ExternalTitleAttachDialog";
 import { ExternalTitleMenuDialog } from "./ExternalTitleMenuDialog";
@@ -140,7 +142,7 @@ export const ExternalTitleModals: React.FC<ExternalTitleModalsProps> = ({
         }}
       />
 
-      {tracking && (
+      {supportsTrackerAccounts() && tracking && (
         <TrackingDialog
           open={Boolean(trackTarget)}
           title={tracking.title}
@@ -162,25 +164,27 @@ export const ExternalTitleModals: React.FC<ExternalTitleModalsProps> = ({
         }}
       />
 
-      <LocalContentDialog
-        open={Boolean(importLocalTarget)}
-        attachExternalItem={importLocalTarget}
-        onOpenChange={(open) => {
-          if (!open) onCloseImportLocal();
-        }}
-        onSavedTitles={(titles) => {
-          const saved = titles[0];
-          if (!importLocalTarget || !saved) return;
-          const target = importLocalTarget;
-          onCloseImportLocal();
-          commitAttachment(target, {
-            provider: "local",
-            link: localContentLink(saved.id),
-            title: saved.metadata?.title || saved.name,
-            poster: saved.metadata?.poster || target.poster,
-          });
-        }}
-      />
+      {isTauriRuntime() && (
+        <LocalContentDialog
+          open={Boolean(importLocalTarget)}
+          attachExternalItem={importLocalTarget}
+          onOpenChange={(open) => {
+            if (!open) onCloseImportLocal();
+          }}
+          onSavedTitles={(titles) => {
+            const saved = titles[0];
+            if (!importLocalTarget || !saved) return;
+            const target = importLocalTarget;
+            onCloseImportLocal();
+            commitAttachment(target, {
+              provider: "local",
+              link: localContentLink(saved.id),
+              title: saved.metadata?.title || saved.name,
+              poster: saved.metadata?.poster || target.poster,
+            });
+          }}
+        />
+      )}
     </>
   );
 };

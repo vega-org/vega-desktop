@@ -11,6 +11,7 @@ import {
 import type { FeedCatalog, FeedItem } from "../../lib/feed/feedTypes";
 import { installHorizontalDrag } from "../../lib/horizontalDrag";
 import { getRowScrollLeft, saveRowScrollLeft } from "../../lib/searchCache";
+import { supportsTrackerAccounts } from "../../lib/tracking/trackerAccounts";
 import { PostCardItem } from "../home/PostCardItem";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Skeleton } from "../ui/skeleton";
@@ -110,6 +111,7 @@ export const FeedCatalogRow: React.FC<FeedCatalogRowProps> = memo(
     const errorMessage = error?.message || "";
     const needsTmdbKey = /tmdb api key/i.test(errorMessage);
     const needsAccount =
+      supportsTrackerAccounts() &&
       /connect .* in social|client id|reconnect|sign in/i.test(errorMessage);
     const needsExtensions = /extensions/i.test(errorMessage);
 

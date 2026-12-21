@@ -65,9 +65,21 @@ test('production web build boots and serves shared routes without native APIs', 
   await expect(page.getByRole('heading', {name: 'Feed', exact: true})).toBeVisible();
   expect(await page.evaluate(() => ['installedProviders', 'providerSources'].map(key =>
     JSON.parse(localStorage.getItem(key) || '[]')))).toEqual([[], []]);
+  await page.getByRole('button', {name: 'Manage', exact: true}).click();
+  await page.getByRole('button', {name: 'Add catalog', exact: true}).click();
+  const addDialog = page.getByRole('dialog');
+  await expect(addDialog).toBeVisible();
+  for (const tabName of ['Trakt', 'MAL', 'AniList']) {
+    await addDialog.getByRole('tab', {name: tabName, exact: true}).click();
+    await expect(addDialog.getByText('My Lists', {exact: true})).toHaveCount(0);
+    await expect(addDialog.getByRole('button', {name: /Connect (Trakt|MyAnimeList|AniList)/})).toHaveCount(0);
+  }
+  await page.keyboard.press('Escape');
+  await expect(addDialog).toHaveCount(0);
   await navigation.getByRole('button', {name: 'Settings', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Libmedia', exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Built-in', exact: true})).toHaveCount(0);
+  await expect(page.getByText('Social & Tracking', {exact: true})).toHaveCount(0);
   await page.getByRole('button', {name: '100% (Default)', exact: true}).click();
   await page.getByRole('option', {name: '125%', exact: true}).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe('1.25');
@@ -79,6 +91,16 @@ test('production web build boots and serves shared routes without native APIs', 
   await page.getByRole('option', {name: '100% (Default)', exact: true}).click();
   await navigation.getByRole('button', {name: 'Library', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Import folder', exact: true})).toHaveCount(0);
+  await page.getByRole('button', {name: /Library source:.*Switch source/}).click();
+  const sourcePicker = page.getByRole('dialog');
+  await expect(sourcePicker).toBeVisible();
+  await expect(sourcePicker.getByRole('button', {name: 'Connect accounts', exact: true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(sourcePicker).toHaveCount(0);
+  await page.goto('/settings/tracking');
+  await expect(page.getByRole('heading', {name: 'Settings', exact: true})).toBeVisible();
+  await expect(page.getByText('Social & Tracking', {exact: true})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: /^Connect\b/})).toHaveCount(0);
   await page.goto('/downloads');
   await expect(page).toHaveURL(/\/watchlist$/);
   await page.goto('/extensions');

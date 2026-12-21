@@ -158,8 +158,7 @@ export const LibraryPage: React.FC = () => {
   useEffect(() => {
     if (
       activeSource.type === "connected" &&
-      accountsQuery.isFetched &&
-      !connections[activeSource.service]
+      (!canUseAccounts || (accountsQuery.isFetched && !connections[activeSource.service]))
     ) {
       setActiveSource({ type: "local" });
     } else if (
@@ -168,7 +167,7 @@ export const LibraryPage: React.FC = () => {
     ) {
       setActiveSource({ type: "local" });
     }
-  }, [activeSource, accountsQuery.isFetched, connections, importedLists, setActiveSource]);
+  }, [activeSource, canUseAccounts, accountsQuery.isFetched, connections, importedLists, setActiveSource]);
 
   const hasLocalImports = localTitles.length > 0;
   const isLocalImports = filter === LOCAL_IMPORTS && hasLocalImports;
