@@ -240,6 +240,14 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
   };
   const hasDifferences = combined && ready &&
     (entries[0].progress!.count !== entries[1].progress!.count || entries[0].progress!.status !== entries[1].progress!.status);
+  // Combined MAL & AniList share one episode control, like mobile. Updating advances each
+  // list up to the selection without lowering a list that is already further along.
+  const combinedCounts = ready ? entries.map(entry => draftCount(entry.connection.service, entry.match!, entry.progress!) ?? entry.progress!.count) : [];
+  const combinedTotals = ready ? entries.flatMap(entry => entry.progress!.total ? [entry.progress!.total] : []) : [];
+  const combinedLimit = combinedTotals.length ? Math.min(...combinedTotals) : undefined;
+  const combinedText = useDraft("combined", "count", String(Math.max(0, ...combinedCounts)));
+  const combinedEpisode = parseNumber(combinedText, 0);
+  const lowestCount = ready ? Math.min(...entries.map(entry => entry.progress!.count)) : 0;
 
   const changeMatch = (connection: TrackerConnection, match: TrackingMatch | null | undefined) => {
     try {
@@ -407,7 +415,6 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
           </div>
         </section>
       )}
-      {hasDifferences && <p className="tracking-note">Progress differs between the lists.</p>}
       {entries.map(({ connection, query, match, progress }, index) => {
         const service = connection.service;
         const name = serviceName(service);
@@ -464,12 +471,12 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
                         {[progress.status, series && total ? `${percent}%` : undefined].filter(Boolean).join(" · ")}
                       </span>
                     </div>
-                    {series && (
+                    {series && !combined && (
                       <div className="tracking-progress-bar" aria-hidden="true"><span style={{ width: `${percent}%` }} /></div>
                     )}
                   </div>
                 )}
-                {series && progress && service !== "trakt" && (
+                {series && progress && service !== "trakt" && !combined && (
                   <Stepper label="Episodes watched" suffix={total ? ` of ${total}` : undefined} min={0} max={total}
                     value={useDraft(key, "count", String(draftCount(service, match, progress) ?? progress.count))}
                     disabled={Boolean(pending)} onChange={value => changeDraft(key, "count", value)} />
@@ -518,6 +525,16 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
               {episodeOptions ? "Choose an episode in this season." : "Choose a season in this series."}
             </p>
           )}
+          {series && combined && (
+            <>
+              {hasDifferences && (
+                <p className="tracking-note">Progress differs. Updating advances each list up to your selection without lowering progress.</p>
+              )}
+              <Stepper label="Episodes watched" suffix={combinedLimit ? ` of ${combinedLimit}` : undefined} min={0}
+                max={combinedLimit} value={combinedText} disabled={Boolean(pending)}
+                onChange={value => changeDraft("combined", "count", value)} />
+            </>
+          )}
           {!activeTrakt && (
             <label className="tracking-select">
               <span>List status</span>
@@ -546,9 +563,14 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
                 )}
               </>
             ) : (
-              <FocusableButton className="tracking-primary-btn" disabled={actionBlocked} onClick={() => {
+              <FocusableButton className="tracking-primary-btn" disabled={actionBlocked ||
+                (combined && series && (combinedEpisode === undefined || combinedEpisode <= lowestCount))} onClick={() => {
                 if (!series) apply("progress", () => ({ type: "movie", watched: !movieWatched }),
                   progress => progress.movieWatched === movieWatched);
+                else if (combined) apply("progress", (_service, _match, progress) =>
+                  combinedEpisode !== undefined && combinedEpisode <= (progress.total ?? 100_000)
+                    ? { type: "progress", count: combinedEpisode } : undefined,
+                progress => combinedEpisode !== undefined && progress.count < combinedEpisode);
                 else apply("progress", (service, match, progress) => {
                   const count = draftCount(service, match, progress);
                   return count !== undefined && count <= (progress.total ?? 100_000) ? { type: "progress", count } : undefined;
