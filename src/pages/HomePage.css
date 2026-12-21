@@ -26,8 +26,48 @@
   align-items: center;
   justify-content: center;
   height: 60vh;
+  padding: 0 24px;
   text-align: center;
   gap: var(--spacing-sm);
+}
+
+.error-state .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 20px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 120ms ease, opacity 120ms ease;
+}
+
+.error-state .btn-primary:hover:not(:disabled),
+.error-state .btn-primary.tv-focus {
+  filter: brightness(1.08);
+}
+
+.error-state .btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.error-state .btn-primary:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--primary));
+  outline-offset: 2px;
+}
+
+.error-state .btn-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .spin {

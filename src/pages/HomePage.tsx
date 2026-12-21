@@ -303,8 +303,8 @@ export const HomePage: React.FC = () => {
             onClick={() => refetch()}
             disabled={isRefetching}
           >
-            <RefreshCw className={isRefetching ? "spin" : ""} />
-            Retry
+            <RefreshCw size={16} className={isRefetching ? "spin" : ""} aria-hidden="true" />
+            <span>Retry</span>
           </FocusableButton>
         </div>
       </div>
