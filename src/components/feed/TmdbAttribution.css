@@ -1,0 +1,23 @@
+/* Loaded by the component so it renders the same on every page. */
+.feed-tmdb-attribution {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  padding: 28px 24px 8px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  text-align: center;
+}
+
+.feed-tmdb-attribution.is-compact {
+  justify-content: flex-start;
+  padding: 12px 0 0;
+  text-align: left;
+}
+
+.feed-tmdb-attribution > svg,
+.feed-tmdb-attribution > img {
+  flex: 0 0 auto;
+}

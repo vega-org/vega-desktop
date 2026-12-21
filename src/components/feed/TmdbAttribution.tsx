@@ -1,5 +1,6 @@
 import React from "react";
 import { TrackerLogo } from "../tracking/TrackerLogo";
+import "./TmdbAttribution.css";
 
 export const TmdbAttribution: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <footer

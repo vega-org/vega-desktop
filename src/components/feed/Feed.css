@@ -406,23 +406,6 @@
   margin-top: 8px;
 }
 
-.feed-tmdb-attribution {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 28px 24px 8px;
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  text-align: center;
-}
-
-.feed-tmdb-attribution.is-compact {
-  justify-content: flex-start;
-  padding: 12px 0 0;
-  text-align: left;
-}
-
 /* Dialogs */
 .feed-dialog {
   width: min(calc(100vw - 36px), 560px);
