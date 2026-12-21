@@ -32,24 +32,42 @@ const choiceName = (choice: ManualChoice) => choice === "combined" ? "MAL & AniL
 const parseNumber = (value: string, minimum: number) =>
   /^\d{1,6}$/.test(value) && Number(value) >= minimum ? Number(value) : undefined;
 
-function Stepper({ label, value, onChange, min, max, disabled, suffix }: {
-  label: string; value: string; onChange: (value: string) => void; min: number; max?: number; disabled?: boolean; suffix?: string;
+function Stepper({ label, value, onChange, min, max, options, disabled, suffix }: {
+  label: string; value: string; onChange: (value: string) => void; min: number; max?: number;
+  /** Known values, such as the aired seasons or episodes. Stepping moves between them and cannot pass the last one. */
+  options?: readonly number[];
+  disabled?: boolean; suffix?: string;
 }) {
   const number = parseNumber(value, min);
-  const limit = max ?? 100_000;
-  const step = (delta: number) => onChange(String(Math.min(limit, Math.max(min, (number ?? min - delta) + delta))));
+  const ceiling = options?.length ? options[options.length - 1] : max ?? 100_000;
+  const previous = options?.filter(option => option < (number ?? min)).pop();
+  const next = options?.find(option => number === undefined || option > number);
+  const step = (delta: number) => {
+    if (options?.length) {
+      const target = delta < 0 ? previous : next;
+      if (target !== undefined) onChange(String(target));
+      return;
+    }
+    onChange(String(Math.min(ceiling, Math.max(min, (number ?? min - delta) + delta))));
+  };
+  const total = options?.length ? ` · ${options.length} total` : suffix;
   return (
     <div className="tracking-stepper">
-      <span className="tracking-stepper-label">{label}{suffix && <span className="text-muted">{suffix}</span>}</span>
+      <span className="tracking-stepper-label">{label}{total && <span className="text-muted">{total}</span>}</span>
       <div className="tracking-stepper-control">
         <FocusableButton className="tracking-stepper-btn" aria-label={`Decrease ${label.toLowerCase()}`}
-          disabled={disabled || number === undefined || number <= min} onClick={() => step(-1)}>
+          disabled={disabled || (options?.length ? previous === undefined : number === undefined || number <= min)}
+          onClick={() => step(-1)}>
           <LuMinus size={16} />
         </FocusableButton>
         <input aria-label={label} inputMode="numeric" value={value} placeholder="–" disabled={disabled}
-          onChange={event => onChange(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+          onChange={event => {
+            const digits = event.target.value.replace(/\D/g, "").slice(0, 6);
+            onChange(digits && Number(digits) > ceiling ? String(ceiling) : digits);
+          }} />
         <FocusableButton className="tracking-stepper-btn" aria-label={`Increase ${label.toLowerCase()}`}
-          disabled={disabled || (number !== undefined && number >= limit)} onClick={() => step(1)}>
+          disabled={disabled || (options?.length ? next === undefined : number !== undefined && number >= ceiling)}
+          onClick={() => step(1)}>
           <LuPlus size={16} />
         </FocusableButton>
       </div>
@@ -267,6 +285,20 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
   const season = parseNumber(seasonText, 0);
   const episode = parseNumber(episodeText, 1);
   const traktEpisode = season === undefined || episode === undefined ? undefined : { season, episode };
+  // Aired episodes from Trakt, grouped by season, bound the steppers like mobile.
+  const airedSeasons = new Map<number, number[]>();
+  for (const item of currentProgress?.available ?? []) {
+    airedSeasons.set(item.season, [...(airedSeasons.get(item.season) ?? []), item.episode]);
+  }
+  for (const list of airedSeasons.values()) list.sort((a, b) => a - b);
+  const seasonOptions = airedSeasons.size ? [...airedSeasons.keys()].sort((a, b) => a - b) : undefined;
+  const episodeOptions = season !== undefined ? airedSeasons.get(season) : undefined;
+  const traktEpisodeAired = !airedSeasons.size || Boolean(traktEpisode && episodeOptions?.includes(traktEpisode.episode));
+  const changeSeason = (value: string) => {
+    changeDraft(traktKey, "season", value);
+    const first = airedSeasons.get(Number(value))?.[0];
+    if (value !== seasonText && first !== undefined) changeDraft(traktKey, "episode", String(first));
+  };
   const traktWatched = Boolean(traktEpisode && currentProgress?.watched.some(item => sameTrackingEpisode(item, traktEpisode)));
   const earlier = traktEpisode && currentProgress ? earlierUnwatched(currentProgress, traktEpisode) : [];
   const movieWatched = ready && entries.every(entry => entry.progress!.movieWatched);
@@ -412,9 +444,15 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
         <section className="tracking-panel tracking-edit">
           {series && activeTrakt && (
             <div className="tracking-stepper-row">
-              <Stepper label="Season" min={0} value={seasonText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "season", value)} />
-              <Stepper label="Episode" min={1} value={episodeText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "episode", value)} />
+              <Stepper label="Season" min={0} options={seasonOptions} value={seasonText} disabled={Boolean(pending)} onChange={changeSeason} />
+              <Stepper label="Episode" min={1} options={episodeOptions} value={episodeText}
+                disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "episode", value)} />
             </div>
+          )}
+          {series && activeTrakt && traktEpisode && !traktEpisodeAired && (
+            <p className="tracking-error" role="alert">
+              {episodeOptions ? "Choose an episode in this season." : "Choose a season in this series."}
+            </p>
           )}
           {!activeTrakt && (
             <label className="tracking-select">
@@ -432,14 +470,14 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
           <div className="tracking-primary-row">
             {series && activeTrakt ? (
               <>
-                <FocusableButton className="tracking-primary-btn" disabled={actionBlocked || !traktEpisode} onClick={() =>
+                <FocusableButton className="tracking-primary-btn" disabled={actionBlocked || !traktEpisode || !traktEpisodeAired} onClick={() =>
                   apply("episode", () => traktEpisode && ({ type: "episodes", episodes: [traktEpisode], watched: !traktWatched }))}>
                   {savingLabel("episode", traktWatched ? "Mark unwatched" : "Mark watched")}
                 </FocusableButton>
-                {earlier.length > 0 && Boolean(currentProgress?.available?.length) && (
+                {traktEpisodeAired && earlier.length > 1 && Boolean(currentProgress?.available?.length) && (
                   <FocusableButton className="tracking-secondary-btn" disabled={actionBlocked}
                     onClick={() => apply("earlier", () => ({ type: "episodes", episodes: earlier, watched: true }))}>
-                    {savingLabel("earlier", `Mark ${earlier.length} earlier watched`)}
+                    {savingLabel("earlier", "Mark through here")}
                   </FocusableButton>
                 )}
               </>
