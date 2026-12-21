@@ -21,6 +21,7 @@ import {
   type TrackingMatch, type TrackingProgress, type TrackingTitle,
 } from "../../lib/tracking/types";
 import { openExternalUrl } from "../../platform/externalLinks";
+import { CustomSelect } from "../CustomSelect";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
 import { TrackingMatchSearch } from "./TrackingMatchSearch";
@@ -536,17 +537,17 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
             </>
           )}
           {!activeTrakt && (
-            <label className="tracking-select">
+            <div className={`tracking-select${actionBlocked ? " disabled" : ""}`} aria-disabled={actionBlocked}>
               <span>List status</span>
-              <select value={currentStatus} disabled={actionBlocked} onChange={event => {
-                const value = event.target.value as ListStatus;
-                setStatus(value);
-                if (value) apply("status", () => ({ type: "status", status: value }));
-              }}>
-                <option value="">Choose status</option>
-                {LIST_STATUSES.map(value => <option key={value}>{value}</option>)}
-              </select>
-            </label>
+              <CustomSelect className="full-width" placeholder="Choose status" value={currentStatus}
+                options={LIST_STATUSES.map(value => ({ value, label: value }))}
+                onChange={value => {
+                  if (actionBlocked || !value) return;
+                  const next = value as ListStatus;
+                  setStatus(next);
+                  apply("status", () => ({ type: "status", status: next }));
+                }} />
+            </div>
           )}
           <div className="tracking-primary-row">
             {series && activeTrakt ? (

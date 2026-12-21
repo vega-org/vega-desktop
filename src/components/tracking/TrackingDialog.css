@@ -470,16 +470,9 @@
   font-weight: 600;
 }
 
-.tracking-select select {
-  height: 42px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 12px;
-  color: var(--on-surface);
-  background: var(--surface-container-highest);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
+.tracking-select.disabled {
+  opacity: 0.38;
+  pointer-events: none;
 }
 
 /* Rating */
