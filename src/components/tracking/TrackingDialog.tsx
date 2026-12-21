@@ -44,7 +44,8 @@ function Stepper({ label, value, onChange, min, max, options, disabled, suffix }
   const next = options?.find(option => number === undefined || option > number);
   const step = (delta: number) => {
     if (options?.length) {
-      const target = delta < 0 ? previous : next;
+      // Stepping back from the first option wraps around to the last one.
+      const target = delta < 0 ? previous ?? options[options.length - 1] : next;
       if (target !== undefined) onChange(String(target));
       return;
     }
@@ -56,7 +57,7 @@ function Stepper({ label, value, onChange, min, max, options, disabled, suffix }
       <span className="tracking-stepper-label">{label}{total && <span className="text-muted">{total}</span>}</span>
       <div className="tracking-stepper-control">
         <FocusableButton className="tracking-stepper-btn" aria-label={`Decrease ${label.toLowerCase()}`}
-          disabled={disabled || (options?.length ? previous === undefined : number === undefined || number <= min)}
+          disabled={disabled || (options?.length ? options.length < 2 && previous === undefined : number === undefined || number <= min)}
           onClick={() => step(-1)}>
           <LuMinus size={16} />
         </FocusableButton>
