@@ -23,7 +23,7 @@ mod anime_mapping;
 pub mod process_guard;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -47,6 +47,10 @@ use windows::Win32::{
 struct ProxyState {
     port: Mutex<Option<u16>>,
     local_files: stream_server::LocalFileRegistry,
+    /// Registration order of local_files tokens, oldest first.
+    local_file_order: Mutex<VecDeque<String>>,
+    /// Outstanding registrations per token; a token is dropped when it reaches 0.
+    local_file_refs: Mutex<HashMap<String, usize>>,
 }
 
 static NEXT_LOCAL_FILE_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -82,6 +86,154 @@ fn get_stream_proxy_port(state: tauri::State<'_, ProxyState>) -> Option<u16> {
     *state.port.lock().unwrap()
 }
 
+fn generate_local_file_token() -> String {
+    // Imported here: the module-level `Hash`/`Hasher` import is desktop-only.
+    use std::hash::{BuildHasher, Hash, Hasher};
+    let seq = NEXT_LOCAL_FILE_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let mut h1 = std::collections::hash_map::RandomState::new().build_hasher();
+    let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
+    seq.hash(&mut h1);
+    std::time::SystemTime::now().hash(&mut h2);
+    std::process::id().hash(&mut h2);
+    format!("{:016x}{:016x}", h1.finish(), h2.finish())
+}
+
+fn insert_local_file_entry(
+    state: &ProxyState,
+    path: std::path::PathBuf,
+) -> Result<String, String> {
+    let port = state
+        .port
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?
+        .ok_or_else(|| "Stream proxy has not started".to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("media")
+        .to_string();
+    let mut files = state
+        .local_files
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    let mut order = state
+        .local_file_order
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    let token = register_local_file_token(&mut files, &mut order, path);
+    let mut refs = state
+        .local_file_refs
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    refs.retain(|existing, _| files.contains_key(existing));
+    *refs.entry(token.clone()).or_insert(0) += 1;
+    Ok(format!(
+        "http://127.0.0.1:{port}/local/{token}/{}",
+        urlencoding::encode(&file_name)
+    ))
+}
+
+const MAX_LOCAL_FILE_TOKENS: usize = 64;
+
+/// Registers `path`, reusing (and refreshing) the token of an identical path.
+/// When full, evicts the least recently registered token.
+fn register_local_file_token(
+    files: &mut HashMap<String, std::path::PathBuf>,
+    order: &mut VecDeque<String>,
+    path: std::path::PathBuf,
+) -> String {
+    // Drop order entries whose tokens were removed elsewhere.
+    order.retain(|token| files.contains_key(token));
+    if let Some(existing) = files
+        .iter()
+        .find(|(_, existing)| **existing == path)
+        .map(|(token, _)| token.clone())
+    {
+        order.retain(|token| token != &existing);
+        order.push_back(existing.clone());
+        return existing;
+    }
+    while files.len() >= MAX_LOCAL_FILE_TOKENS {
+        match order.pop_front() {
+            Some(oldest) => {
+                files.remove(&oldest);
+            }
+            None => {
+                // Entries not tracked in `order` (should not happen): fall back.
+                if let Some(key) = files.keys().next().cloned() {
+                    files.remove(&key);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    let token = generate_local_file_token();
+    files.insert(token.clone(), path);
+    order.push_back(token.clone());
+    token
+}
+
+/// Extracts a registry token from a bare token, `local://<token>` or a
+/// `http://127.0.0.1:<port>/local/<token>/<name>` URL.
+fn local_file_token_from_input(input: &str) -> String {
+    let trimmed = input.trim();
+    let raw = if let Some(rest) = trimmed.strip_prefix("local://") {
+        rest.split(['/', '?', '#']).next().unwrap_or(rest).to_string()
+    } else if let Ok(parsed) = url::Url::parse(trimmed) {
+        let mut segments = parsed.path_segments().into_iter().flatten();
+        match (segments.next(), segments.next()) {
+            (Some("local"), Some(token)) => token.to_string(),
+            _ => trimmed.to_string(),
+        }
+    } else {
+        trimmed.to_string()
+    };
+    urlencoding::decode(&raw)
+        .map(|value| value.into_owned())
+        .unwrap_or(raw)
+}
+
+#[tauri::command]
+fn unregister_local_stream_file(
+    state: tauri::State<'_, ProxyState>,
+    token: String,
+) -> Result<bool, String> {
+    let token = local_file_token_from_input(&token);
+    let mut files = state
+        .local_files
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    let mut order = state
+        .local_file_order
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    let mut refs = state
+        .local_file_refs
+        .lock()
+        .map_err(|_| "Stream proxy is unavailable".to_string())?;
+    Ok(release_local_file_ref(&mut files, &mut order, &mut refs, &token))
+}
+
+/// Drops one registration of 	oken; the token is removed once none remain.
+/// Returns true when the token was removed from the registry.
+fn release_local_file_ref(
+    files: &mut HashMap<String, std::path::PathBuf>,
+    order: &mut VecDeque<String>,
+    refs: &mut HashMap<String, usize>,
+    token: &str,
+) -> bool {
+    if let Some(count) = refs.get_mut(token) {
+        *count = count.saturating_sub(1);
+        if *count > 0 {
+            return false;
+        }
+    }
+    refs.remove(token);
+    order.retain(|existing| existing != token);
+    files.remove(token).is_some()
+}
+
 #[tauri::command]
 fn get_local_stream_url(
     state: tauri::State<'_, ProxyState>,
@@ -93,29 +245,25 @@ fn get_local_stream_url(
         return Err("Downloaded media file does not exist".into());
     }
     let path = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
-    let port = state
-        .port
-        .lock()
-        .map_err(|_| "Stream proxy is unavailable".to_string())?
-        .ok_or_else(|| "Stream proxy has not started".to_string())?;
-    let token = NEXT_LOCAL_FILE_TOKEN
-        .fetch_add(1, Ordering::Relaxed)
-        .to_string();
-    let file_name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("media")
-        .to_string();
-    let mut files = state
-        .local_files
-        .lock()
-        .map_err(|_| "Stream proxy is unavailable".to_string())?;
-    files.clear();
-    files.insert(token.clone(), path);
-    Ok(format!(
-        "http://127.0.0.1:{port}/local/{token}/{}",
-        urlencoding::encode(&file_name)
-    ))
+    insert_local_file_entry(&state, path)
+}
+
+#[tauri::command]
+fn register_local_stream_file(
+    state: tauri::State<'_, ProxyState>,
+    file_path: String,
+) -> Result<String, String> {
+    let cleaned = ffmpeg_resolver::clean_source(&file_path);
+    let path = std::path::PathBuf::from(&cleaned);
+    if !path.is_file() {
+        return Err("Local media file does not exist".into());
+    }
+    let path = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
+    // Checked on the canonical path so a symlink cannot smuggle in another type.
+    if !stream_server::is_allowed_local_stream_file(&path) {
+        return Err("Unsupported local media or subtitle file type".into());
+    }
+    insert_local_file_entry(&state, path)
 }
 
 #[tauri::command]
@@ -187,19 +335,33 @@ async fn get_seek_keyframe(
 #[tauri::command]
 async fn generate_video_thumbnail(
     app: tauri::AppHandle,
+    proxy_state: tauri::State<'_, ProxyState>,
     source: String,
     timestamp: f64,
     headers: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let _ = (app, source, timestamp, headers);
+        let _ = (app, proxy_state, source, timestamp, headers);
         return Err("Video thumbnails are only available in the desktop app".into());
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let local_files = proxy_state.local_files.clone();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tauri::async_runtime::spawn_blocking(move || {
         use base64::Engine;
+
+        let trimmed_lower = source.trim().to_ascii_lowercase();
+        if trimmed_lower.starts_with("magnet:")
+            || trimmed_lower
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("")
+                .ends_with(".torrent")
+        {
+            return Err("Thumbnails are unavailable for unresolved torrent URLs".into());
+        }
 
         let safe_timestamp = if timestamp.is_finite() {
             timestamp.max(0.0)
@@ -253,7 +415,11 @@ async fn generate_video_thumbnail(
             return encode_file(&cache_file);
         }
 
-        let clean_source = ffmpeg_resolver::clean_source(&source);
+        let mut clean_source = ffmpeg_resolver::clean_source(&source);
+        if let Some(resolved) = stream_server::resolve_local_token_path(&local_files, &clean_source) {
+            clean_source = resolved;
+        }
+        let ffmpeg_input = stream_server::ffmpeg_input_url(&clean_source, headers.as_ref());
 
         let ffmpeg_path = ffmpeg_resolver::get_ffmpeg_path()?;
         let temp_file = cache_dir.join(format!("tmp-{cache_key}-{}.jpg", std::process::id()));
@@ -261,7 +427,7 @@ async fn generate_video_thumbnail(
             let _ = std::fs::remove_file(&temp_file);
         }
 
-        let is_network = clean_source.starts_with("http://") || clean_source.starts_with("https://");
+        let is_network = ffmpeg_input.starts_with("http://") || ffmpeg_input.starts_with("https://");
         let mut cmd = std::process::Command::new(&ffmpeg_path);
 
         #[cfg(target_os = "windows")]
@@ -293,22 +459,24 @@ async fn generate_video_thumbnail(
         cmd.arg("-analyzeduration").arg("3000000");
         cmd.arg("-probesize").arg("3000000");
 
-        if let Some(ref h) = headers {
-            let mut lines = Vec::new();
-            for (k, v) in h {
-                if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                    let sanitized = v.replace('\r', "").replace('\n', "");
-                    lines.push(format!("{}: {}", k, sanitized));
+        if ffmpeg_input == clean_source && (clean_source.starts_with("http://") || clean_source.starts_with("https://")) {
+            if let Some(ref h) = headers {
+                let mut lines = Vec::new();
+                for (k, v) in h {
+                    if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                        let sanitized = v.replace('\r', "").replace('\n', "");
+                        lines.push(format!("{}: {}", k, sanitized));
+                    }
                 }
-            }
-            if !lines.is_empty() {
-                lines.push(String::new());
-                cmd.arg("-headers").arg(lines.join("\r\n"));
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                    cmd.arg("-headers").arg(lines.join("\r\n"));
+                }
             }
         }
 
         cmd.arg("-ss").arg(format!("{safe_timestamp:.3}"));
-        cmd.arg("-i").arg(&clean_source);
+        cmd.arg("-i").arg(&ffmpeg_input);
         cmd.arg("-frames:v").arg("1");
         cmd.arg("-an");
         cmd.arg("-sn");
@@ -361,20 +529,22 @@ async fn generate_video_thumbnail(
             }
             fallback_cmd.arg("-analyzeduration").arg("3000000");
             fallback_cmd.arg("-probesize").arg("3000000");
-            if let Some(ref h) = headers {
-                let mut lines = Vec::new();
-                for (k, v) in h {
-                    if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                        let sanitized = v.replace('\r', "").replace('\n', "");
-                        lines.push(format!("{}: {}", k, sanitized));
+            if ffmpeg_input == clean_source && (clean_source.starts_with("http://") || clean_source.starts_with("https://")) {
+                if let Some(ref h) = headers {
+                    let mut lines = Vec::new();
+                    for (k, v) in h {
+                        if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                            let sanitized = v.replace('\r', "").replace('\n', "");
+                            lines.push(format!("{}: {}", k, sanitized));
+                        }
+                    }
+                    if !lines.is_empty() {
+                        lines.push(String::new());
+                        fallback_cmd.arg("-headers").arg(lines.join("\r\n"));
                     }
                 }
-                if !lines.is_empty() {
-                    lines.push(String::new());
-                    fallback_cmd.arg("-headers").arg(lines.join("\r\n"));
-                }
             }
-            fallback_cmd.arg("-i").arg(&clean_source);
+            fallback_cmd.arg("-i").arg(&ffmpeg_input);
             fallback_cmd.arg("-ss").arg(format!("{safe_timestamp:.3}"));
             fallback_cmd.arg("-frames:v").arg("1");
             fallback_cmd.arg("-an").arg("-sn");
@@ -407,6 +577,7 @@ async fn generate_video_thumbnail(
             }
         }
 
+        let mut used_fallback_start_frame = false;
         if (!temp_file.exists() || temp_file.metadata().map(|m| m.len() == 0).unwrap_or(true)) && safe_timestamp > 2.0 {
             let mut start_cmd = std::process::Command::new(&ffmpeg_path);
             #[cfg(target_os = "windows")]
@@ -419,8 +590,6 @@ async fn generate_video_thumbnail(
                 ffmpeg_resolver::prepend_to_path_env(&mut start_cmd, parent);
             }
             start_cmd.arg("-v").arg("error").arg("-nostdin");
-            let is_network =
-                clean_source.starts_with("http://") || clean_source.starts_with("https://");
             if is_network {
                 start_cmd
                     .arg("-rw_timeout")
@@ -431,25 +600,27 @@ async fn generate_video_thumbnail(
                     .arg("1")
                     .arg("-reconnect_delay_max")
                     .arg("2");
-                if let Some(ref h) = headers {
-                    let mut lines = Vec::new();
-                    for (k, v) in h {
-                        if !k.is_empty()
-                            && k.chars()
-                                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                        {
-                            let sanitized = v.replace('\r', "").replace('\n', "");
-                            lines.push(format!("{}: {}", k, sanitized));
+                if ffmpeg_input == clean_source && (clean_source.starts_with("http://") || clean_source.starts_with("https://")) {
+                    if let Some(ref h) = headers {
+                        let mut lines = Vec::new();
+                        for (k, v) in h {
+                            if !k.is_empty()
+                                && k.chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                            {
+                                let sanitized = v.replace('\r', "").replace('\n', "");
+                                lines.push(format!("{}: {}", k, sanitized));
+                            }
                         }
-                    }
-                    if !lines.is_empty() {
-                        lines.push(String::new());
-                        start_cmd.arg("-headers").arg(lines.join("\r\n"));
+                        if !lines.is_empty() {
+                            lines.push(String::new());
+                            start_cmd.arg("-headers").arg(lines.join("\r\n"));
+                        }
                     }
                 }
             }
             start_cmd.arg("-ss").arg("1.000");
-            start_cmd.arg("-i").arg(stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
+            start_cmd.arg("-i").arg(&ffmpeg_input);
             start_cmd.arg("-frames:v").arg("1");
             start_cmd.arg("-an").arg("-sn");
             start_cmd.arg("-vf").arg("scale=320:-2");
@@ -478,11 +649,18 @@ async fn generate_video_thumbnail(
                     let _ = c.wait();
                 }
             }
+            used_fallback_start_frame = temp_file.exists() && temp_file.metadata().map(|m| m.len() > 0).unwrap_or(false);
         }
 
         if !temp_file.exists() || temp_file.metadata().map(|m| m.len() == 0).unwrap_or(true) {
             let _ = std::fs::remove_file(&temp_file);
             return Err("FFmpeg did not produce a valid thumbnail".to_string());
+        }
+
+        if used_fallback_start_frame {
+            let encoded = encode_file(&temp_file);
+            let _ = std::fs::remove_file(&temp_file);
+            return encoded;
         }
 
         let _ = std::fs::rename(&temp_file, &cache_file)
@@ -864,6 +1042,8 @@ pub fn run() {
         .manage(ProxyState {
             port: Mutex::new(None),
             local_files: local_files.clone(),
+            local_file_order: Mutex::new(VecDeque::new()),
+            local_file_refs: Mutex::new(HashMap::new()),
         })
         .manage(download_manager::DownloadState::new())
         .on_window_event(|window, event| {
@@ -969,6 +1149,8 @@ pub fn run() {
             app_log::log_export,
             get_stream_proxy_port,
             get_local_stream_url,
+            register_local_stream_file,
+            unregister_local_stream_file,
             generate_video_thumbnail,
             local_content::list_local_directory,
             local_content::check_local_paths,
@@ -1034,4 +1216,68 @@ pub fn run() {
                 );
             }
         });
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod local_registry_tests {
+    use super::*;
+
+    #[test]
+    fn token_survives_until_last_registration_is_released() {
+        let mut files = HashMap::new();
+        let mut order = VecDeque::new();
+        let mut refs: HashMap<String, usize> = HashMap::new();
+        let token = register_local_file_token(&mut files, &mut order, "/m/a.mkv".into());
+        *refs.entry(token.clone()).or_insert(0) += 1;
+        let again = register_local_file_token(&mut files, &mut order, "/m/a.mkv".into());
+        *refs.entry(again.clone()).or_insert(0) += 1;
+        assert_eq!(token, again);
+        assert!(!release_local_file_ref(&mut files, &mut order, &mut refs, &token));
+        assert!(files.contains_key(&token));
+        assert!(release_local_file_ref(&mut files, &mut order, &mut refs, &token));
+        assert!(!files.contains_key(&token));
+        assert!(order.is_empty());
+    }
+
+    #[test]
+    fn reuses_token_for_same_path_and_evicts_oldest() {
+        let mut files = HashMap::new();
+        let mut order = VecDeque::new();
+        let first = register_local_file_token(&mut files, &mut order, "/m/0.mkv".into());
+        assert_eq!(register_local_file_token(&mut files, &mut order, "/m/0.mkv".into()), first);
+        assert_eq!(files.len(), 1);
+        let second = register_local_file_token(&mut files, &mut order, "/m/1.mkv".into());
+        for i in 2..MAX_LOCAL_FILE_TOKENS {
+            register_local_file_token(&mut files, &mut order, format!("/m/{i}.mkv").into());
+        }
+        assert_eq!(files.len(), MAX_LOCAL_FILE_TOKENS);
+        // Re-registering refreshes recency, so `second` becomes the oldest.
+        assert_eq!(register_local_file_token(&mut files, &mut order, "/m/0.mkv".into()), first);
+        register_local_file_token(&mut files, &mut order, "/m/new.mkv".into());
+        assert_eq!(files.len(), MAX_LOCAL_FILE_TOKENS);
+        assert!(files.contains_key(&first));
+        assert!(!files.contains_key(&second));
+    }
+
+    #[test]
+    fn extracts_token_from_url_forms() {
+        assert_eq!(local_file_token_from_input("abc"), "abc");
+        assert_eq!(local_file_token_from_input("local://abc/x.mkv"), "abc");
+        assert_eq!(local_file_token_from_input("http://127.0.0.1:9000/local/abc/x.mkv"), "abc");
+    }
+
+    #[test]
+    fn local_stream_allowlist_requires_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("a.m2ts");
+        let bare = dir.path().join("noext");
+        let bad = dir.path().join("a.exe");
+        for p in [&media, &bare, &bad] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        assert!(stream_server::is_allowed_local_stream_file(&media));
+        assert!(stream_server::is_allowed_local_stream_file(&bare));
+        assert!(!stream_server::is_allowed_local_stream_file(&bad));
+        assert!(!stream_server::is_allowed_local_stream_file(dir.path()));
+    }
 }

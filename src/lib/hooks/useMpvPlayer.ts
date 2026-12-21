@@ -21,6 +21,8 @@ import {
 } from "../services/torrentStreamService";
 import { episodeTargetFromMetadata, pickVideoFileIndex } from "../player/episodeFile";
 import { getMpvSubtitleCodepage } from "../player/subtitleEncoding";
+import { subtitleHeadersForUrl } from "../player/subtitleHeaders";
+import { hasHlsHint } from "../player/hlsSource";
 
 /*
  * mpv player engine (Windows only, Settings > Player). libmpv draws into the
@@ -52,6 +54,36 @@ let destroyPromise: Promise<void> | null = null;
 let currentActiveTorrentInfoHash: string | null = null;
 let currentActiveTorrentUrl: string | null = null;
 let currentLoadFileAbortController: AbortController | null = null;
+// URL of the newest mpv load request, set synchronously when loadFile starts.
+let latestRequestedMpvUrl: string | null = null;
+
+const releaseActiveTorrent = () => {
+  if (currentActiveTorrentInfoHash) {
+    deleteTorrentStream(currentActiveTorrentInfoHash).catch(() => {});
+  }
+  currentActiveTorrentInfoHash = null;
+  currentActiveTorrentUrl = null;
+};
+
+/**
+ * Records a torrent added for `url` so a later load or teardown releases it.
+ * Each tracked torrent holds one consumer reference. If a newer load already
+ * moved to another source, the torrent is orphaned and released right away.
+ */
+const trackAddedTorrent = (infoHash: string, url: string) => {
+  if (currentActiveTorrentInfoHash?.toLowerCase() === infoHash.toLowerCase()) {
+    currentActiveTorrentUrl = url;
+    return;
+  }
+  acquireTorrentConsumer(infoHash);
+  if (latestRequestedMpvUrl !== url) {
+    deleteTorrentStream(infoHash).catch(() => {});
+    return;
+  }
+  releaseActiveTorrent();
+  currentActiveTorrentInfoHash = infoHash;
+  currentActiveTorrentUrl = url;
+};
 
 export interface UseMpvPlayerOptions {
   onEof?: () => void;
@@ -90,78 +122,77 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   // Subtitle URLs already passed to sub-add for the current file.
   const addedSubUrlsRef = useRef<Set<string>>(new Set());
   const currentHeadersRef = useRef<Record<string, string> | undefined>(undefined);
+  const currentSourceUrlRef = useRef<string | undefined>(undefined);
   const fileLoadedRef = useRef(false);
+  const isLoadingNewFileRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  // loadSeqRef value whose loadfile command has been sent to mpv.
+  const issuedLoadSeqRef = useRef(0);
+  const trackFetchSeqRef = useRef(0);
+  const chapterFetchSeqRef = useRef(0);
+  const pendingSubsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const decoderLogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optsRef = useRef(opts);
   const initCounterRef = useRef(0);
   const ambientActiveRef = useRef(false);
+  const ambientActivatingRef = useRef(false);
   const ambientShaderPathRef = useRef<string | null>(null);
   const ambientSyncSeqRef = useRef(0);
+  const ambientQueueRef = useRef<Promise<void>>(Promise.resolve());
   const thumbnailSourceRef = useRef<{
     source: string;
     headers?: Record<string, string>;
   } | null>(null);
   optsRef.current = opts;
 
-  // ... fetchTracks is unchanged ...
   const fetchTracks = useCallback(async () => {
+    const seq = ++trackFetchSeqRef.current;
+    // Tracks reported while a new file is loading belong to the old file.
+    const isStaleFetch = () =>
+      seq !== trackFetchSeqRef.current || isLoadingNewFileRef.current;
+    if (isLoadingNewFileRef.current) return;
     try {
       const count = (await getProperty("track-list/count", "int64")) as number;
-      if (!count || count <= 0) return;
-
-      const parsed: MpvTrack[] = [];
-      for (let i = 0; i < count; i++) {
-        try {
-          const type = (await getProperty(
-            `track-list/${i}/type`,
-            "string",
-          )) as string;
-          const id = (await getProperty(
-            `track-list/${i}/id`,
-            "int64",
-          )) as number;
-          const title = (await getProperty(
-            `track-list/${i}/title`,
-            "string",
-          ).catch(() => "")) as string;
-          const lang = (await getProperty(
-            `track-list/${i}/lang`,
-            "string",
-          ).catch(() => "")) as string;
-          const codec = (await getProperty(
-            `track-list/${i}/codec`,
-            "string",
-          ).catch(() => "")) as string;
-          const selected = (await getProperty(
-            `track-list/${i}/selected`,
-            "flag",
-          ).catch(() => false)) as boolean;
-          const external = (await getProperty(
-            `track-list/${i}/external`,
-            "flag",
-          ).catch(() => false)) as boolean;
-          const demuxW = (await getProperty(
-            `track-list/${i}/demux-w`,
-            "int64",
-          ).catch(() => undefined)) as number | undefined;
-          const demuxH = (await getProperty(
-            `track-list/${i}/demux-h`,
-            "int64",
-          ).catch(() => undefined)) as number | undefined;
-
-          parsed.push({
-            id,
-            type: type as MpvTrack["type"],
-            title: title || "",
-            lang: lang || "",
-            codec: codec || "",
-            selected: selected || false,
-            external: external || false,
-            demuxW,
-            demuxH,
-          });
-        } catch (err) {}
+      if (isStaleFetch()) return;
+      if (!count || count <= 0) {
+        setTracks([]);
+        return;
       }
-      setTracks(parsed);
+
+      const indices = Array.from({ length: count }, (_, i) => i);
+      const results = await Promise.all(
+        indices.map(async (i): Promise<MpvTrack | null> => {
+          try {
+            const [type, id, title, lang, codec, selected, external, demuxW, demuxH] =
+              await Promise.all([
+                getProperty(`track-list/${i}/type`, "string") as Promise<string>,
+                getProperty(`track-list/${i}/id`, "int64") as Promise<number>,
+                getProperty(`track-list/${i}/title`, "string").catch(() => "") as Promise<string>,
+                getProperty(`track-list/${i}/lang`, "string").catch(() => "") as Promise<string>,
+                getProperty(`track-list/${i}/codec`, "string").catch(() => "") as Promise<string>,
+                getProperty(`track-list/${i}/selected`, "flag").catch(() => false) as Promise<boolean>,
+                getProperty(`track-list/${i}/external`, "flag").catch(() => false) as Promise<boolean>,
+                getProperty(`track-list/${i}/demux-w`, "int64").catch(() => undefined) as Promise<number | undefined>,
+                getProperty(`track-list/${i}/demux-h`, "int64").catch(() => undefined) as Promise<number | undefined>,
+              ]);
+            return {
+              id,
+              type: type as MpvTrack["type"],
+              title: title || "",
+              lang: lang || "",
+              codec: codec || "",
+              selected: selected || false,
+              external: external || false,
+              demuxW,
+              demuxH,
+            };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      if (isStaleFetch()) return;
+      setTracks(results.filter((track): track is MpvTrack => track !== null));
     } catch (err: any) {
       if (String(err).includes("instance not found")) return;
       console.error("Failed to fetch tracks:", err);
@@ -169,31 +200,36 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   }, []);
 
   const fetchChapters = useCallback(async () => {
+    const seq = ++chapterFetchSeqRef.current;
     try {
       const count = (await getProperty(
         "chapter-list/count",
         "int64",
       )) as number | null;
+      if (seq !== chapterFetchSeqRef.current) return;
       if (!count || count <= 0) {
         setChapters([]);
         return;
       }
 
-      const parsed: MpvChapter[] = [];
-      for (let index = 0; index < count; index++) {
-        const [title, time] = await Promise.all([
-          getProperty(`chapter-list/${index}/title`, "string").catch(() => ""),
-          getProperty(`chapter-list/${index}/time`, "double").catch(() => 0),
-        ]);
-        parsed.push({
-          title: (title as string) || `Chapter ${index + 1}`,
-          time: Number(time) || 0,
-        });
-      }
+      const indices = Array.from({ length: count }, (_, index) => index);
+      const parsed = await Promise.all(
+        indices.map(async (index) => {
+          const [title, time] = await Promise.all([
+            getProperty(`chapter-list/${index}/title`, "string").catch(() => ""),
+            getProperty(`chapter-list/${index}/time`, "double").catch(() => 0),
+          ]);
+          return {
+            title: (title as string) || `Chapter ${index + 1}`,
+            time: Number(time) || 0,
+          };
+        }),
+      );
+      if (seq !== chapterFetchSeqRef.current) return;
       setChapters(parsed.sort((left, right) => left.time - right.time));
     } catch (err: any) {
       if (String(err).includes("instance not found")) return;
-      setChapters([]);
+      if (seq === chapterFetchSeqRef.current) setChapters([]);
     }
   }, []);
 
@@ -209,11 +245,21 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       const { invoke } = await import("@tauri-apps/api/core");
       const port = await invoke<number | null>("get_stream_proxy_port");
       if (!port) return cleanUrl;
+      const encoding = settingsStorage.getSubtitleEncoding();
+      const normalizedEnc = (encoding || "auto").trim().toLowerCase();
       const params = new URLSearchParams();
       params.set("url", cleanUrl);
-      params.set("encoding", settingsStorage.getSubtitleEncoding());
-      if (currentHeadersRef.current && Object.keys(currentHeadersRef.current).length > 0) {
-        params.set("headers", JSON.stringify(currentHeadersRef.current));
+      params.set("encoding", encoding);
+      if (normalizedEnc !== "auto" && normalizedEnc !== "utf-8" && normalizedEnc !== "utf8") {
+        params.set("raw", "true");
+      }
+      const safeHeaders = subtitleHeadersForUrl(
+        cleanUrl,
+        currentSourceUrlRef.current,
+        currentHeadersRef.current,
+      );
+      if (safeHeaders && Object.keys(safeHeaders).length > 0) {
+        params.set("headers", JSON.stringify(safeHeaders));
       }
       return `http://127.0.0.1:${port}/subtitle?${params.toString()}`;
     } catch {
@@ -222,25 +268,31 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   }, []);
 
   const addExternalSubs = useCallback(
-    async (subs: ExternalSubtitle[]) => {
+    async (subs: ExternalSubtitle[], expectedSeq: number = loadSeqRef.current) => {
       let added = false;
       for (const sub of subs) {
+        if (expectedSeq !== loadSeqRef.current) return;
         const subUrl = (sub.uri || sub.url)?.replace(/\\/g, "/");
         if (!subUrl || addedSubUrlsRef.current.has(subUrl)) continue;
         addedSubUrlsRef.current.add(subUrl);
         try {
           const resolvedUrl = await buildMpvSubtitleUrl(subUrl);
-          await command("sub-add", [
+          if (expectedSeq !== loadSeqRef.current) return;
+          const args = [
             resolvedUrl,
             "auto",
             sub.title || sub.language || "External",
-          ]);
+          ];
+          if (sub.language) args.push(sub.language);
+          await command("sub-add", args);
           added = true;
         } catch (e) {
           console.error("Failed to add sub:", e);
         }
       }
-      if (added) setTimeout(fetchTracks, 1000);
+      if (added && expectedSeq === loadSeqRef.current) {
+        setTimeout(fetchTracks, 1000);
+      }
     },
     [fetchTracks, buildMpvSubtitleUrl],
   );
@@ -323,10 +375,12 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
               setIsPaused(data as boolean);
               break;
             case "time-pos":
-              if (data !== null) setCurrentTime(data as number);
+              // Old-file updates during a new load would leak into the new
+              // item's progress; file-loaded refreshes these explicitly.
+              if (data !== null && !isLoadingNewFileRef.current) setCurrentTime(data as number);
               break;
             case "duration":
-              if (data !== null) setDuration(data as number);
+              if (data !== null && !isLoadingNewFileRef.current) setDuration(data as number);
               break;
             case "demuxer-cache-duration":
               if (data !== null) setCacheDuration(data as number);
@@ -350,7 +404,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
               fetchChapters();
               break;
             case "video-params/h":
-              if (data !== null) setVideoHeight(data as number);
+              if (data !== null && !isLoadingNewFileRef.current) setVideoHeight(data as number);
               break;
             case "video-params/aspect":
               setVideoAspect(
@@ -389,8 +443,19 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         }
         if (event.event === "file-loaded") {
           console.log("mpv: file-loaded");
+          const loadedSeq = loadSeqRef.current;
+          // A file-loaded from the previous file can arrive while the new
+          // load is still before its loadfile command; ignore it.
+          if (issuedLoadSeqRef.current !== loadedSeq) {
+            console.log("mpv: ignoring file-loaded for a superseded load");
+            return;
+          }
+          isLoadingNewFileRef.current = false;
           // For bug reports: which decoder mpv picked for this file.
-          setTimeout(() => {
+          if (decoderLogTimerRef.current) clearTimeout(decoderLogTimerRef.current);
+          decoderLogTimerRef.current = setTimeout(() => {
+            decoderLogTimerRef.current = null;
+            if (loadedSeq !== loadSeqRef.current) return;
             Promise.all([
               getProperty("video-codec", "string").catch(() => "?"),
               getProperty("hwdec-current", "string").catch(() => "no"),
@@ -404,8 +469,23 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           }, 2000);
           setIsBuffering(false);
           getProperty("pause", "flag")
-            .then((p) => setIsPaused(p as boolean))
+            .then((p) => {
+              if (loadedSeq === loadSeqRef.current) setIsPaused(p as boolean);
+            })
             .catch(() => {});
+          // Property updates for the new file may have arrived (and been
+          // dropped) before this event.
+          Promise.all([
+            getProperty("duration", "double").catch(() => null),
+            getProperty("time-pos", "double").catch(() => null),
+            getProperty("video-params/h", "double").catch(() => null),
+          ]).then(([dur, pos, height]) => {
+            if (loadedSeq !== loadSeqRef.current) return;
+            if (typeof dur === "number" && Number.isFinite(dur)) setDuration(dur);
+            if (typeof pos === "number" && Number.isFinite(pos)) setCurrentTime(pos);
+            if (typeof height === "number" && Number.isFinite(height)) setVideoHeight(height);
+          });
+          void fetchTracks();
           void fetchChapters();
 
           if (optsRef.current?.onFileLoaded) {
@@ -413,11 +493,17 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           }
 
           fileLoadedRef.current = true;
+          if (pendingSubsTimerRef.current) {
+            clearTimeout(pendingSubsTimerRef.current);
+            pendingSubsTimerRef.current = null;
+          }
           if (pendingSubsRef.current.length > 0) {
-            setTimeout(() => {
+            pendingSubsTimerRef.current = setTimeout(() => {
+              pendingSubsTimerRef.current = null;
+              if (loadedSeq !== loadSeqRef.current) return;
               const subs = pendingSubsRef.current;
               pendingSubsRef.current = [];
-              void addExternalSubs(subs);
+              void addExternalSubs(subs, loadedSeq);
             }, 500);
           }
         }
@@ -432,13 +518,21 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         }
         if (event.event === "end-file") {
           console.log("mpv: end-file", event);
-          if ((event as any).reason === "error") {
+          // The old file ending while the next load has not issued loadfile
+          // yet is not an error of the new load.
+          const isError =
+            (event as any).reason === "error" &&
+            issuedLoadSeqRef.current === loadSeqRef.current;
+          if (isError) {
+            isLoadingNewFileRef.current = false;
             const errorText =
               (event as any).error || "mpv could not play this stream";
             setPlaybackError(errorText);
             optsRef.current?.onError?.(errorText);
           }
-          setIsBuffering(false);
+          if (!isLoadingNewFileRef.current || isError) {
+            setIsBuffering(false);
+          }
           setCurrentTime(0);
           setDuration(0);
           setChapters([]);
@@ -481,67 +575,79 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       isPip: boolean;
     }) => {
       const seq = ++ambientSyncSeqRef.current;
-      const shouldActivate =
-        isInitialized &&
-        ambientOpts.enabled &&
-        ambientOpts.intensity > 0 &&
-        !ambientOpts.isCropped &&
-        !ambientOpts.isPip &&
-        videoAspect > 0;
+      const run = async () => {
+        if (seq !== ambientSyncSeqRef.current) return;
+        const shouldActivate =
+          isInitialized &&
+          ambientOpts.enabled &&
+          ambientOpts.intensity > 0 &&
+          !ambientOpts.isCropped &&
+          !ambientOpts.isPip &&
+          videoAspect > 0;
 
-      if (!shouldActivate) {
-        if (ambientActiveRef.current) {
+        if (!shouldActivate) {
+          if (ambientActiveRef.current || ambientActivatingRef.current) {
+            await clearMpvAmbientShader(ambientOpts.zoomLevel);
+            ambientActivatingRef.current = false;
+          }
+          return;
+        }
+
+        const shaderOpts = buildMpvAmbientShaderOptions({
+          intensity: ambientOpts.intensity,
+          spread: ambientOpts.spread,
+          videoAspect,
+          zoom: ambientOpts.zoomLevel / 100,
+        });
+
+        try {
+          if (!ambientActiveRef.current) {
+            const vo = await getProperty("current-vo", "string").catch(() => null);
+            if (seq !== ambientSyncSeqRef.current) return;
+            if (vo !== "gpu-next") return;
+
+            if (!ambientShaderPathRef.current) {
+              ambientShaderPathRef.current = await resolveResource(
+                "resources/shaders/ambient.glsl",
+              );
+            }
+            if (seq !== ambientSyncSeqRef.current || !ambientShaderPathRef.current) {
+              return;
+            }
+
+            ambientActivatingRef.current = true;
+            await command("change-list", [
+              "glsl-shaders",
+              "set",
+              ambientShaderPathRef.current,
+            ]);
+            if (seq !== ambientSyncSeqRef.current) {
+              await clearMpvAmbientShader(ambientOpts.zoomLevel);
+              ambientActivatingRef.current = false;
+              return;
+            }
+            await setProperty("glsl-shader-opts", shaderOpts);
+            await setProperty("video-zoom", 0);
+            if (seq !== ambientSyncSeqRef.current) {
+              await clearMpvAmbientShader(ambientOpts.zoomLevel);
+              ambientActivatingRef.current = false;
+              return;
+            }
+            await setProperty("keepaspect", "no");
+            ambientActiveRef.current = true;
+            ambientActivatingRef.current = false;
+          } else {
+            await setProperty("glsl-shader-opts", shaderOpts);
+          }
+        } catch (err) {
+          ambientActivatingRef.current = false;
+          console.warn("[mpv] Ambient lighting shader unavailable:", err);
           await clearMpvAmbientShader(ambientOpts.zoomLevel);
         }
-        return;
-      }
-
-      const shaderOpts = buildMpvAmbientShaderOptions({
-        intensity: ambientOpts.intensity,
-        spread: ambientOpts.spread,
-        videoAspect,
-        zoom: ambientOpts.zoomLevel / 100,
-      });
-
-      try {
-        if (!ambientActiveRef.current) {
-          const vo = await getProperty("current-vo", "string").catch(() => null);
-          if (seq !== ambientSyncSeqRef.current) return;
-          if (vo !== "gpu-next") return;
-
-          if (!ambientShaderPathRef.current) {
-            ambientShaderPathRef.current = await resolveResource(
-              "resources/shaders/ambient.glsl",
-            );
-          }
-          if (seq !== ambientSyncSeqRef.current || !ambientShaderPathRef.current) {
-            return;
-          }
-
-          await command("change-list", [
-            "glsl-shaders",
-            "set",
-            ambientShaderPathRef.current,
-          ]);
-          if (seq !== ambientSyncSeqRef.current) {
-            await clearMpvAmbientShader(ambientOpts.zoomLevel);
-            return;
-          }
-          await setProperty("glsl-shader-opts", shaderOpts);
-          await setProperty("video-zoom", 0);
-          if (seq !== ambientSyncSeqRef.current) {
-            await clearMpvAmbientShader(ambientOpts.zoomLevel);
-            return;
-          }
-          await setProperty("keepaspect", "no");
-          ambientActiveRef.current = true;
-        } else {
-          await setProperty("glsl-shader-opts", shaderOpts);
-        }
-      } catch (err) {
-        console.warn("[mpv] Ambient lighting shader unavailable:", err);
-        await clearMpvAmbientShader(ambientOpts.zoomLevel);
-      }
+      };
+      const pending = ambientQueueRef.current.then(run, run);
+      ambientQueueRef.current = pending.catch(() => {});
+      return pending;
     },
     [clearMpvAmbientShader, isInitialized, videoAspect],
   );
@@ -549,10 +655,22 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const destroyPlayer = useCallback(() => {
     initCounterRef.current++;
     ambientSyncSeqRef.current++;
-    if (ambientActiveRef.current) {
-      void clearMpvAmbientShader();
+    loadSeqRef.current++;
+    latestRequestedMpvUrl = null;
+    isLoadingNewFileRef.current = false;
+    if (pendingSubsTimerRef.current) {
+      clearTimeout(pendingSubsTimerRef.current);
+      pendingSubsTimerRef.current = null;
     }
-    activeInstances--;
+    if (decoderLogTimerRef.current) {
+      clearTimeout(decoderLogTimerRef.current);
+      decoderLogTimerRef.current = null;
+    }
+    if (ambientActiveRef.current || ambientActivatingRef.current) {
+      void clearMpvAmbientShader();
+      ambientActivatingRef.current = false;
+    }
+    activeInstances = Math.max(0, activeInstances - 1);
     if (currentLoadFileAbortController) {
       currentLoadFileAbortController.abort();
       currentLoadFileAbortController = null;
@@ -564,12 +682,20 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     setIsInitialized(false);
     setVideoAspect(0);
     thumbnailSourceRef.current = null;
+    try {
+      command("stop").catch(() => {});
+    } catch {}
 
     if (activeInstances <= 0) {
+      if (globalDestroyTimer) clearTimeout(globalDestroyTimer);
       // Debounce destroy to handle StrictMode unmount/remount
       globalDestroyTimer = setTimeout(() => {
+        globalDestroyTimer = null;
+        if (activeInstances > 0) return;
         destroyPromise = (async () => {
           try {
+            await globalInitPromise?.catch(() => {});
+            if (activeInstances > 0) return;
             await destroy();
             console.log("mpv: destroyed");
             if (currentActiveTorrentInfoHash) {
@@ -585,12 +711,8 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           }
         })();
       }, 500);
-    } else {
-      try {
-        command("stop").catch(() => {});
-      } catch {}
     }
-  }, []);
+  }, [clearMpvAmbientShader]);
 
   const loadFile = useCallback(
     async (
@@ -604,13 +726,12 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     ) => {
       if (!isInitialized) return;
 
+      latestRequestedMpvUrl = url;
       if (
         currentActiveTorrentUrl !== url &&
         currentActiveTorrentInfoHash
       ) {
-        deleteTorrentStream(currentActiveTorrentInfoHash).catch(() => {});
-        currentActiveTorrentInfoHash = null;
-        currentActiveTorrentUrl = null;
+        releaseActiveTorrent();
       }
 
       if (currentLoadFileAbortController) {
@@ -618,51 +739,62 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       }
       const abortController = new AbortController();
       currentLoadFileAbortController = abortController;
+      const myLoadSeq = ++loadSeqRef.current;
+      const isStale = () => abortController.signal.aborted || myLoadSeq !== loadSeqRef.current;
+      if (pendingSubsTimerRef.current) {
+        clearTimeout(pendingSubsTimerRef.current);
+        pendingSubsTimerRef.current = null;
+      }
+      if (decoderLogTimerRef.current) {
+        clearTimeout(decoderLogTimerRef.current);
+        decoderLogTimerRef.current = null;
+      }
 
+      // Reset per-file state before the first await so events, track
+      // fetches and subtitle calls for the old file cannot touch it.
+      isLoadingNewFileRef.current = true;
+      fileLoadedRef.current = false;
+      trackFetchSeqRef.current++;
+      chapterFetchSeqRef.current++;
+      thumbnailSourceRef.current = null;
+      pendingSubsRef.current = [...(subtitles || [])];
+      addedSubUrlsRef.current = new Set();
+      currentHeadersRef.current = headers;
+      currentSourceUrlRef.current = url;
+      setPlaybackError(null);
       setIsBuffering(true);
       setTracks([]);
       setChapters([]);
       setVideoAspect(0);
+      setVideoHeight(0);
+      setCurrentTime(0);
+      setDuration(0);
       setAudioDelayState(0);
       setSubtitleDelayState(0);
       await setProperty("audio-delay", 0).catch(() => {});
       await setProperty("sub-delay", 0).catch(() => {});
-      thumbnailSourceRef.current = null;
-      pendingSubsRef.current = subtitles || [];
-      addedSubUrlsRef.current = new Set();
-      currentHeadersRef.current = headers;
-      fileLoadedRef.current = false;
-      setPlaybackError(null);
+      if (isStale()) return;
+      let loadTorrentHash: string | null = null;
       try {
         let ua =
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
         let referer = "";
         let origin = "";
+        const extraHeaders: string[] = [];
 
         if (headers && Object.keys(headers).length > 0) {
-          const headerList: string[] = [];
           for (const [k, v] of Object.entries(headers)) {
             const lowerK = k.toLowerCase();
+            const sanitizedV = String(v).replace(/[\r\n]/g, "");
             if (lowerK === "user-agent") {
-              ua = v;
+              ua = sanitizedV;
             } else if (lowerK === "referer") {
-              referer = v;
+              referer = sanitizedV;
             } else if (lowerK === "origin") {
-              origin = v;
+              origin = sanitizedV;
             }
-
-            let val = `${k}: ${v}`;
-            if (val.includes(",")) {
-              val = `"${val.replace(/"/g, '\\"')}"`;
-            }
-            headerList.push(val);
+            extraHeaders.push(`${k.replace(/[\r\n]/g, "")}: ${sanitizedV}`);
           }
-
-          await setProperty("http-header-fields", headerList.join(",")).catch(
-            (e) => console.error("Failed to set headers:", e),
-          );
-        } else {
-          await setProperty("http-header-fields", "").catch(() => {});
         }
 
         let finalUrl = url;
@@ -679,6 +811,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           try {
             console.log("[MPV debug] entering torrent block");
             const apiPort = await ensureTorrentApiPort();
+            if (isStale()) return;
             console.log("[MPV debug] ensureTorrentApiPort returned:", apiPort);
             if (apiPort) {
               console.log("[MPV torrent] api port:", apiPort);
@@ -687,12 +820,13 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
               let torrentFiles: any[] = [];
               if (currentActiveTorrentUrl !== url || !infoHash) {
                 console.log("[MPV debug] sending POST /torrents for:", url);
+                // No abort signal: once librqbit has the torrent it must be
+                // tracked, or an aborted add would leak it.
                 const addRes = await fetch(
-                  `http://127.0.0.1:${apiPort}/torrents`,
+                  `http://127.0.0.1:${apiPort}/torrents?overwrite=true`,
                   {
                     method: "POST",
                     body: url,
-                    signal: abortController.signal,
                   },
                 );
 
@@ -704,16 +838,18 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
 
                 console.log("[MPV debug] POST /torrents resolved");
                 const addData = await addRes.json();
-                infoHash = addData.details.info_hash;
-                torrentFiles = addData.details.files || [];
-                currentActiveTorrentInfoHash = infoHash;
-                currentActiveTorrentUrl = url;
-                acquireTorrentConsumer(infoHash);
+                infoHash = addData?.details?.info_hash || null;
+                torrentFiles = addData?.details?.files || [];
+                if (infoHash) trackAddedTorrent(infoHash, url);
+                if (isStale()) throw new Error("Aborted");
+                if (!infoHash) throw new Error("Failed to determine torrent info hash");
               }
+              loadTorrentHash = infoHash;
               // Wait for torrent to leave "initializing" state
+              let isLiveOrPaused = false;
               const liveDeadline = Date.now() + 120000;
               while (Date.now() < liveDeadline) {
-                if (abortController.signal.aborted) throw new Error("Aborted");
+                if (isStale()) throw new Error("Aborted");
                 try {
                   const statsRes = await fetch(
                     `http://127.0.0.1:${apiPort}/torrents/${infoHash}/stats/v1`,
@@ -722,16 +858,25 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                   if (statsRes.ok) {
                     const stats = await statsRes.json();
                     console.log("[MPV torrent] state:", stats.state);
-                    if (stats.state === "live" || stats.state === "paused")
+                    if (stats.state === "live" || stats.state === "paused") {
+                      isLiveOrPaused = true;
                       break;
+                    }
                     if (stats.state === "error")
                       throw new Error(`Torrent error: ${stats.error}`);
                   }
                 } catch (err: any) {
                   if (err.name === "AbortError" || err.message === "Aborted")
                     throw err;
+                  // Network failures and partial JSON are transient; real
+                  // errors such as "Torrent error: ..." reach the user.
+                  if (!(err instanceof TypeError || err instanceof SyntaxError))
+                    throw err;
                 }
                 await new Promise((r) => setTimeout(r, 500));
+              }
+              if (!isLiveOrPaused) {
+                throw new Error("Torrent metadata timed out before becoming ready.");
               }
 
               if (torrentFiles.length === 0) {
@@ -744,6 +889,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                   torrentFiles = fullDetails?.files || [];
                 }
               }
+              if (isStale()) throw new Error("Aborted");
 
               const torrentFileList = torrentFiles.map((f: any, idx: number) => ({
                 index: typeof f.index === "number" ? f.index : idx,
@@ -776,9 +922,10 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
 
               // Warm up the stream — fetch the first chunk so librqbit
               // prioritizes downloading the beginning of the file.
+              let warmed = false;
               const dataDeadline = Date.now() + 60000;
               while (Date.now() < dataDeadline) {
-                if (abortController.signal.aborted) throw new Error("Aborted");
+                if (isStale()) throw new Error("Aborted");
                 try {
                   const probeRes = await fetch(streamUrl, {
                     signal: abortController.signal,
@@ -791,6 +938,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                       buf.byteLength,
                       "bytes",
                     );
+                    warmed = true;
                     break;
                   }
                 } catch (err: any) {
@@ -798,6 +946,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
                     throw err;
                 }
                 await new Promise((r) => setTimeout(r, 1000));
+              }
+              if (!warmed) {
+                throw new Error("Torrent stream warmup timed out waiting for peers.");
               }
 
               finalUrl = streamUrl;
@@ -808,10 +959,22 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
               console.log("[MPV debug] apiPort is falsy!");
             }
           } catch (e: any) {
-            if (e.name === "AbortError" || e.message === "Aborted") {
+            const aborted =
+              e?.name === "AbortError" || e?.message === "Aborted" || isStale();
+            if (aborted) {
+              // A newer load (retry, next episode in the same pack, engine
+              // switch) may be using this torrent; it decides what to keep.
               console.log("[MPV torrent] Stream fetch aborted");
-              throw e; // rethrow to outer catch block
+              throw e;
             }
+            if (
+              loadTorrentHash &&
+              currentActiveTorrentInfoHash === loadTorrentHash &&
+              currentActiveTorrentUrl === url
+            ) {
+              releaseActiveTorrent();
+            }
+            loadTorrentHash = null;
             console.error("Failed torrent stream", e);
             throw e;
           }
@@ -826,7 +989,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           try {
             const { invoke } = await import("@tauri-apps/api/core");
             const port = await invoke<number | null>("get_stream_proxy_port");
-            const shouldProxy = url.includes(".m3u8") || type === "m3u8";
+            const shouldProxy = hasHlsHint(url, type, headers);
             const proxyPort = port;
             console.log("[MPV proxy] port:", proxyPort);
             if (shouldProxy && proxyPort) {
@@ -853,14 +1016,22 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
           }
         }
 
+        if (isStale()) return;
+
+        await command("change-list", ["http-header-fields", "clr", ""]).catch(() => {});
         if (isProxied) {
-          await setProperty("http-header-fields", "").catch(() => {});
           await setProperty("referrer", "").catch(() => {});
           await setProperty(
             "user-agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           ).catch(() => {});
         } else {
+          for (const field of extraHeaders) {
+            if (isStale()) return;
+            await command("change-list", ["http-header-fields", "append", field]).catch(
+              (e) => console.error("Failed to append header:", e),
+            );
+          }
           await setProperty(
             "user-agent",
             ua ||
@@ -872,6 +1043,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
             await setProperty("referrer", "").catch(console.error);
           }
         }
+        if (isStale()) return;
         console.log(
           "[MPV loadFile] finalUrl:",
           finalUrl,
@@ -891,7 +1063,16 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
             "stream-lavf-o",
             "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5",
           ).catch(() => {});
+        } else {
+          // Reset every torrent-only option to mpv's defaults.
+          await setProperty("cache", "auto").catch(() => {});
+          await setProperty("cache-pause-wait", 1).catch(() => {});
+          await setProperty("cache-secs", 1000).catch(() => {});
+          await setProperty("demuxer-max-bytes", "150MiB").catch(() => {});
+          await setProperty("demuxer-readahead-secs", 20).catch(() => {});
+          await setProperty("stream-lavf-o", "").catch(() => {});
         }
+        if (isStale()) return;
 
         const thumbnailHeaders: Record<string, string> | undefined = isProxied
           ? undefined
@@ -900,10 +1081,6 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
               "User-Agent": ua,
               ...(referer ? { Referer: referer } : {}),
             };
-        thumbnailSourceRef.current = {
-          source: finalUrl,
-          headers: thumbnailHeaders,
-        };
 
         // Delay the blocking loadfile command by 400ms.
         // This is CRITICAL for Windows WebView2: if `loadfile` (which blocks the main thread for 2-3s on HTTP streams)
@@ -911,10 +1088,18 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
         // the GPU compositor and main thread can deadlock, freezing the entire app forever.
         // Giving a 400ms breather allows the React render and CSS transitions to finish before we block the thread.
         await new Promise((r) => setTimeout(r, 400));
-        if (abortController.signal.aborted) return;
+        if (isStale()) return;
 
+        thumbnailSourceRef.current = {
+          source: finalUrl,
+          headers: thumbnailHeaders,
+        };
+        issuedLoadSeqRef.current = myLoadSeq;
         await command("loadfile", [finalUrl, "replace"]);
       } catch (err: any) {
+        // A superseded load's failure belongs to nobody.
+        if (myLoadSeq !== loadSeqRef.current) return;
+        isLoadingNewFileRef.current = false;
         if (err.name === "AbortError" || err.message === "Aborted") {
           console.log("[MPV loadFile] Aborted previous load");
           return;
@@ -1017,7 +1202,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
       if (!isInitialized) return;
       try {
         const resolvedUrl = await buildMpvSubtitleUrl(url);
-        await command("sub-add", [resolvedUrl, "auto", title || "External"]);
+        await command("sub-add", [resolvedUrl, "select", title || "External"]);
         setTimeout(fetchTracks, 1000);
       } catch (err) {
         console.error("Failed to add subtitle:", err);
@@ -1031,8 +1216,9 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
   const setExternalSubtitles = useCallback(
     (subs: ExternalSubtitle[]) => {
       if (!isInitialized) return;
+      const seq = loadSeqRef.current;
       if (fileLoadedRef.current) {
-        void addExternalSubs(subs);
+        void addExternalSubs(subs, seq);
         return;
       }
       const queued = new Set(
@@ -1184,6 +1370,7 @@ export const useMpvPlayer = (opts?: UseMpvPlayerOptions) => {
     subtitleTracks,
     audioDelay,
     subtitleDelay,
+    supportsAudioDelay: true,
     setAudioDelay,
     setSubtitleDelay,
     initPlayer,

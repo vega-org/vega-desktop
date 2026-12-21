@@ -83,6 +83,134 @@ struct FfprobeChapter {
     tags: Option<HashMap<String, String>>,
 }
 
+fn infer_bit_depth(bits_per_raw_sample: Option<&str>, pix_fmt: Option<&str>) -> Option<u32> {
+    if let Some(bits) = bits_per_raw_sample
+        .and_then(|b| b.parse::<u32>().ok())
+        .filter(|&b| b > 0)
+    {
+        return Some(bits);
+    }
+    let pix = pix_fmt?.to_ascii_lowercase();
+    if pix.contains("p16")
+        || pix.contains("p016")
+        || pix.contains("16le")
+        || pix.contains("16be")
+        || pix.contains("gray16")
+    {
+        Some(16)
+    } else if pix.contains("p12")
+        || pix.contains("p012")
+        || pix.contains("12le")
+        || pix.contains("12be")
+        || pix.contains("gbrp12")
+        || pix.contains("gray12")
+    {
+        Some(12)
+    } else if pix.contains("p10")
+        || pix.contains("p010")
+        || pix.contains("10le")
+        || pix.contains("10be")
+        || pix.contains("rgb30")
+        || pix.contains("gbrp10")
+        || pix.contains("gray10")
+    {
+        Some(10)
+    } else {
+        Some(8)
+    }
+}
+
+fn is_attached_pic_or_thumbnail(disposition: Option<&HashMap<String, i32>>) -> bool {
+    let Some(d) = disposition else {
+        return false;
+    };
+    d.get("attached_pic").copied().unwrap_or(0) == 1
+        || d.get("timed_thumbnails").copied().unwrap_or(0) == 1
+}
+
+fn is_bitmap_subtitle_codec(codec_name: Option<&str>) -> bool {
+    matches!(
+        codec_name,
+        Some("hdmv_pgs_subtitle")
+            | Some("pgssub")
+            | Some("dvd_subtitle")
+            | Some("dvdsub")
+            | Some("dvb_subtitle")
+            | Some("dvbsub")
+            | Some("xsub")
+    )
+}
+
+fn trim_to_complete_srt_cues(raw: &[u8], max_cues: usize, reached_eof: bool) -> &[u8] {
+    let markers: Vec<usize> = raw
+        .windows(3)
+        .enumerate()
+        .filter_map(|(idx, window)| (window == b"-->").then_some(idx))
+        .collect();
+    if markers.len() <= max_cues {
+        if reached_eof {
+            return raw;
+        }
+        // If we stopped before EOF on a deadline, drop any trailing incomplete cue.
+        if let Some(last_marker) = markers.last().copied() {
+            if let Some(cue_end) = find_cue_boundary_after(raw, last_marker) {
+                return &raw[..cue_end];
+            }
+            if let Some(prev_start) = find_cue_block_start_before(raw, last_marker) {
+                return &raw[..prev_start];
+            }
+        }
+        return raw;
+    }
+    let extra_marker = markers[max_cues];
+    if let Some(cut) = find_cue_block_start_before(raw, extra_marker) {
+        &raw[..cut]
+    } else {
+        &raw[..extra_marker]
+    }
+}
+
+fn find_cue_boundary_after(raw: &[u8], pos: usize) -> Option<usize> {
+    let bytes = &raw[pos..];
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\n' && bytes[i + 1] == b'\n' {
+            return Some(pos + i + 2);
+        }
+        if i + 3 < bytes.len()
+            && bytes[i] == b'\r'
+            && bytes[i + 1] == b'\n'
+            && bytes[i + 2] == b'\r'
+            && bytes[i + 3] == b'\n'
+        {
+            return Some(pos + i + 4);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_cue_block_start_before(raw: &[u8], marker_pos: usize) -> Option<usize> {
+    let prefix = &raw[..marker_pos];
+    let mut line_start = prefix.iter().rposition(|&b| b == b'\n').map_or(0, |p| p + 1);
+    let prev_end = if line_start == 0 {
+        return Some(0);
+    } else {
+        line_start - 1
+    };
+    let prev_line_start = prefix[..prev_end]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |p| p + 1);
+    let prev_line = std::str::from_utf8(&prefix[prev_line_start..prev_end])
+        .unwrap_or("")
+        .trim();
+    if !prev_line.is_empty() && prev_line.chars().all(|c| c.is_ascii_digit()) {
+        line_start = prev_line_start;
+    }
+    Some(line_start)
+}
+
 fn format_headers_arg(headers: &HashMap<String, String>) -> Option<String> {
     let mut lines = Vec::new();
     let allowed = ["referer", "user-agent", "origin", "cookie", "authorization"];
@@ -205,28 +333,13 @@ pub async fn probe_media(
                 }
             });
 
-            let bit_depth = s
-                .bits_per_raw_sample
-                .as_ref()
-                .and_then(|b| b.parse::<u32>().ok())
-                .or_else(|| {
-                    if let Some(ref pix) = s.pix_fmt {
-                        if pix.contains("10") {
-                            Some(10)
-                        } else if pix.contains("12") {
-                            Some(12)
-                        } else {
-                            Some(8)
-                        }
-                    } else {
-                        None
-                    }
-                });
+            let bit_depth = infer_bit_depth(s.bits_per_raw_sample.as_deref(), s.pix_fmt.as_deref());
 
-            let is_bitmap_sub = match codec_name.as_deref() {
-                Some("hdmv_pgs_subtitle") | Some("dvd_subtitle") | Some("dvdsub") => true,
-                _ => false,
-            };
+            let is_bitmap_sub = is_bitmap_subtitle_codec(codec_name.as_deref());
+
+            if codec_type == "video" && is_attached_pic_or_thumbnail(s.disposition.as_ref()) {
+                continue;
+            }
 
             let info = ProbeStreamInfo {
                 index: s.index,
@@ -302,6 +415,7 @@ pub struct SubtitleUpdatePayload {
 
 #[derive(Clone)]
 struct ActiveSubExtraction {
+    extraction_id: u64,
     buffer: Arc<Mutex<String>>,
     notify: Arc<Notify>,
     is_done: Arc<AtomicBool>,
@@ -309,34 +423,89 @@ struct ActiveSubExtraction {
 
 pub struct SubExtractionHandle {
     pub sub_index: u32,
+    pub extraction_id: u64,
+    pub cache_key: Option<String>,
     pub cancel_tx: tokio::sync::oneshot::Sender<()>,
     pub pid: Option<u32>,
 }
+
+pub struct WindowExtractionHandle {
+    pub handle: SubExtractionHandle,
+    pub window_start: f64,
+}
+
+/// A new window request whose start is at most this far after an in-flight
+/// window for the same track (which therefore already covers it) does not
+/// cancel that window. Farther requests are real seeks and cancel it.
+const WINDOW_REUSE_TOLERANCE_SECS: f64 = 5.0;
+
+fn window_covers_request(in_flight_start: f64, in_flight_track: u32, start: f64, track: u32) -> bool {
+    in_flight_track == track
+        && in_flight_start <= start + 0.001
+        && start - in_flight_start <= WINDOW_REUSE_TOLERANCE_SECS
+}
+
+static NEXT_EXTRACTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 lazy_static! {
     static ref ACTIVE_EXTRACTIONS: Mutex<HashMap<String, ActiveSubExtraction>> =
         Mutex::new(HashMap::new());
     static ref SOURCE_ACTIVE_EXTRACT: Mutex<HashMap<String, SubExtractionHandle>> =
         Mutex::new(HashMap::new());
+    /// In-flight window extractions per source. More than one can run when
+    /// nearby requests overlap (see `WINDOW_REUSE_TOLERANCE_SECS`).
+    static ref WINDOW_ACTIVE_EXTRACT: Mutex<HashMap<String, Vec<WindowExtractionHandle>>> =
+        Mutex::new(HashMap::new());
+}
+
+async fn kill_extraction_handle(handle: SubExtractionHandle) {
+    if let Some(cache_key) = handle.cache_key {
+        let mut active = ACTIVE_EXTRACTIONS.lock().await;
+        if active
+            .get(&cache_key)
+            .is_some_and(|entry| entry.extraction_id == handle.extraction_id)
+        {
+            active.remove(&cache_key);
+        }
+    }
+    let _ = handle.cancel_tx.send(());
+    if let Some(pid) = handle.pid {
+        crate::process_guard::kill_pid(pid);
+    }
+}
+
+async fn remove_window_handle(source: &str, extraction_id: u64) {
+    let mut win_map = WINDOW_ACTIVE_EXTRACT.lock().await;
+    if let Some(handles) = win_map.get_mut(source) {
+        handles.retain(|w| w.handle.extraction_id != extraction_id);
+        if handles.is_empty() {
+            win_map.remove(source);
+        }
+    }
 }
 
 pub async fn cancel_subtitle_extractions_internal(source: Option<String>) -> Result<(), String> {
-    let mut src_map = SOURCE_ACTIVE_EXTRACT.lock().await;
+    let mut to_kill = Vec::new();
     if let Some(src) = source {
         let clean = crate::ffmpeg_resolver::clean_source(&src);
-        if let Some(handle) = src_map.remove(&clean) {
-            let _ = handle.cancel_tx.send(());
-            if let Some(pid) = handle.pid {
-                crate::process_guard::kill_pid(pid);
-            }
+        if let Some(handle) = SOURCE_ACTIVE_EXTRACT.lock().await.remove(&clean) {
+            to_kill.push(handle);
+        }
+        if let Some(handles) = WINDOW_ACTIVE_EXTRACT.lock().await.remove(&clean) {
+            to_kill.extend(handles.into_iter().map(|w| w.handle));
         }
     } else {
-        for (_src, handle) in src_map.drain() {
-            let _ = handle.cancel_tx.send(());
-            if let Some(pid) = handle.pid {
-                crate::process_guard::kill_pid(pid);
-            }
-        }
+        to_kill.extend(SOURCE_ACTIVE_EXTRACT.lock().await.drain().map(|(_, h)| h));
+        to_kill.extend(
+            WINDOW_ACTIVE_EXTRACT
+                .lock()
+                .await
+                .drain()
+                .flat_map(|(_, handles)| handles.into_iter().map(|w| w.handle)),
+        );
+    }
+    for handle in to_kill {
+        kill_extraction_handle(handle).await;
     }
     Ok(())
 }
@@ -344,6 +513,14 @@ pub async fn cancel_subtitle_extractions_internal(source: Option<String>) -> Res
 pub fn cancel_all_active_extractions() {
     if let Ok(mut src_map) = SOURCE_ACTIVE_EXTRACT.try_lock() {
         for (_src, handle) in src_map.drain() {
+            let _ = handle.cancel_tx.send(());
+            if let Some(pid) = handle.pid {
+                crate::process_guard::kill_pid(pid);
+            }
+        }
+    }
+    if let Ok(mut win_map) = WINDOW_ACTIVE_EXTRACT.try_lock() {
+        for handle in win_map.drain().flat_map(|(_, handles)| handles.into_iter().map(|w| w.handle)) {
             let _ = handle.cancel_tx.send(());
             if let Some(pid) = handle.pid {
                 crate::process_guard::kill_pid(pid);
@@ -359,15 +536,41 @@ pub fn get_subs_cache_dir() -> std::path::PathBuf {
 }
 
 pub fn compute_sub_cache_key(source: &str, sub_index: u32) -> String {
-    // Strip query parameters if URL so signed expiration tokens don't change cache key
-    let base = if let Some((path, _)) = source.split_once('?') {
-        path
+    let canonical = if source.starts_with("http://") || source.starts_with("https://") {
+        if let Ok(url) = url::Url::parse(source) {
+            let mut key = format!(
+                "{}://{}{}{}",
+                url.scheme(),
+                url.host_str().unwrap_or(""),
+                url.port().map(|p| format!(":{p}")).unwrap_or_default(),
+                url.path()
+            );
+            // Every query param is part of the key: providers put per-title
+            // identifiers in names like `token`/`key`/`t`, so dropping
+            // "signature-looking" params made different titles collide.
+            // Sorting keeps the key stable across param reordering.
+            let mut params: Vec<(String, String)> = url
+                .query_pairs()
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            params.sort();
+            if !params.is_empty() {
+                key.push('?');
+                let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+                for (k, v) in &params {
+                    serializer.append_pair(k, v);
+                }
+                key.push_str(&serializer.finish());
+            }
+            key
+        } else {
+            source.to_string()
+        }
     } else {
-        source
+        source.to_string()
     };
-    // Deterministic FNV-1a 64-bit hash
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in base.as_bytes() {
+    for byte in canonical.as_bytes() {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -399,32 +602,34 @@ pub async fn extract_subtitles_to_string(
     }
 
     // Cancel any in-flight extraction on this same source for a different subtitle track
-    {
+    let prev_handle = {
         let mut src_map = SOURCE_ACTIVE_EXTRACT.lock().await;
         let should_cancel = src_map
             .get(&clean_source)
             .map(|handle| handle.sub_index != sub_index)
             .unwrap_or(false);
         if should_cancel {
-            if let Some(prev) = src_map.remove(&clean_source) {
-                let _ = prev.cancel_tx.send(());
-                if let Some(pid) = prev.pid {
-                    crate::process_guard::kill_pid(pid);
-                }
-            }
+            src_map.remove(&clean_source)
+        } else {
+            None
         }
+    };
+    if let Some(prev) = prev_handle {
+        kill_extraction_handle(prev).await;
     }
 
     // 2. Resolve FFmpeg before registering an active extraction so errors cannot leak ACTIVE_EXTRACTIONS
     let ffmpeg_path = ffmpeg_resolver::get_ffmpeg_path()?;
 
     // 3. Check if extraction is already active
+    let extraction_id = NEXT_EXTRACTION_ID.fetch_add(1, Ordering::Relaxed);
     let (active, is_new) = {
         let mut map = ACTIVE_EXTRACTIONS.lock().await;
         if let Some(existing) = map.get(&cache_key) {
             (existing.clone(), false)
         } else {
             let new_active = ActiveSubExtraction {
+                extraction_id,
                 buffer: Arc::new(Mutex::new(String::new())),
                 notify: Arc::new(Notify::new()),
                 is_done: Arc::new(AtomicBool::new(false)),
@@ -523,6 +728,8 @@ pub async fn extract_subtitles_to_string(
             clean_source.clone(),
             SubExtractionHandle {
                 sub_index,
+                extraction_id,
+                cache_key: Some(cache_key.clone()),
                 cancel_tx,
                 pid,
             },
@@ -558,10 +765,8 @@ pub async fn extract_subtitles_to_string(
             tokio::select! {
                 _ = &mut cancel_rx => {
                     vlog_warn!("[subs] Extraction cancelled for track {} after {}ms", sub_index, spawn_time.elapsed().as_millis());
+                    // `kill()` awaits exit of the owned child; no PID kill needed.
                     let _ = child.kill().await;
-                    if let Some(p) = pid {
-                        crate::process_guard::kill_pid(p);
-                    }
                     break;
                 }
                 res = reader.read(&mut chunk) => {
@@ -680,14 +885,20 @@ pub async fn extract_subtitles_to_string(
 
         {
             let mut map = ACTIVE_EXTRACTIONS.lock().await;
-            map.remove(&cache_key_clone);
+            if map
+                .get(&cache_key_clone)
+                .is_some_and(|entry| entry.extraction_id == extraction_id)
+            {
+                map.remove(&cache_key_clone);
+            }
         }
         {
             let mut src_map = SOURCE_ACTIVE_EXTRACT.lock().await;
-            if let Some(handle) = src_map.get(&clean_source_clone) {
-                if handle.sub_index == sub_index {
-                    src_map.remove(&clean_source_clone);
-                }
+            if src_map
+                .get(&clean_source_clone)
+                .is_some_and(|handle| handle.extraction_id == extraction_id)
+            {
+                src_map.remove(&clean_source_clone);
             }
         }
     });
@@ -757,7 +968,10 @@ pub async fn extract_subtitle_window(
     }
     cmd.arg("-ss")
         .arg(format!("{window_start:.3}"))
-        .arg("-copyts");
+        // Keep cue times absolute across windows, relative to the start of
+        // the movie just like a full-track extraction and the player clock.
+        .arg("-copyts")
+        .arg("-start_at_zero");
     if clean_source.starts_with("http://") || clean_source.starts_with("https://") {
         if let Some(ref h) = headers {
             if let Some(formatted) = format_headers_arg(h) {
@@ -784,9 +998,47 @@ pub async fn extract_subtitle_window(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
+    // Cancel in-flight windows for this source unless one already covers this
+    // start (a nearby duplicate request); a far-away start is a real seek.
+    let superseded: Vec<SubExtractionHandle> = {
+        let mut win_map = WINDOW_ACTIVE_EXTRACT.lock().await;
+        let mut superseded = Vec::new();
+        if let Some(handles) = win_map.remove(&clean_source) {
+            let (keep, cancel): (Vec<_>, Vec<_>) = handles.into_iter().partition(|w| {
+                window_covers_request(w.window_start, w.handle.sub_index, window_start, sub_index)
+            });
+            superseded.extend(cancel.into_iter().map(|w| w.handle));
+            if !keep.is_empty() {
+                win_map.insert(clean_source.clone(), keep);
+            }
+        }
+        superseded
+    };
+    for prev in superseded {
+        kill_extraction_handle(prev).await;
+    }
+
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("Failed to extract subtitle window: {error}"))?;
+    let child_pid = child.id();
+    let window_extraction_id = NEXT_EXTRACTION_ID.fetch_add(1, Ordering::Relaxed);
+    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    WINDOW_ACTIVE_EXTRACT
+        .lock()
+        .await
+        .entry(clean_source.clone())
+        .or_default()
+        .push(WindowExtractionHandle {
+            handle: SubExtractionHandle {
+                sub_index,
+                extraction_id: window_extraction_id,
+                cache_key: None,
+                cancel_tx,
+                pid: child_pid,
+            },
+            window_start,
+        });
     let mut stdout = child
         .stdout
         .take()
@@ -804,29 +1056,46 @@ pub async fn extract_subtitle_window(
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
     let mut output = Vec::new();
     let mut chunk = [0u8; 8192];
+    let mut reached_eof = false;
+    let mut cancelled = false;
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, stdout.read(&mut chunk)).await {
-            Ok(Ok(0)) => break,
-            Ok(Ok(count)) => {
-                output.extend_from_slice(&chunk[..count]);
-                // Return a small usable window quickly. The complete track keeps
-                // extracting into the regular subtitle cache in parallel.
-                if output.windows(3).filter(|window| *window == b"-->").count() >= max_cues {
-                    break;
+        tokio::select! {
+            _ = &mut cancel_rx => {
+                cancelled = true;
+                break;
+            }
+            read_res = tokio::time::timeout(remaining, stdout.read(&mut chunk)) => {
+                match read_res {
+                    Ok(Ok(0)) => {
+                        reached_eof = true;
+                        break;
+                    }
+                    Ok(Ok(count)) => {
+                        output.extend_from_slice(&chunk[..count]);
+                        if output.windows(3).filter(|window| *window == b"-->").count() > max_cues {
+                            break;
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        let _ = child.kill().await;
+                        remove_window_handle(&clean_source, window_extraction_id).await;
+                        return Err(format!("Failed reading subtitle window: {error}"));
+                    }
+                    Err(_) => break,
                 }
             }
-            Ok(Err(error)) => {
-                let _ = child.kill().await;
-                return Err(format!("Failed reading subtitle window: {error}"));
-            }
-            Err(_) => break,
         }
     }
     let _ = child.kill().await;
     let _ = child.wait().await;
+    remove_window_handle(&clean_source, window_extraction_id).await;
+    if cancelled {
+        return Err("Subtitle window extraction cancelled".to_string());
+    }
     let error_bytes = stderr_task.await.unwrap_or_default();
-    let text = crate::subtitle_encoding::decode_subtitle_bytes(&output, Some("auto"));
+    let complete_bytes = trim_to_complete_srt_cues(&output, max_cues, reached_eof);
+    let text = crate::subtitle_encoding::decode_subtitle_bytes(complete_bytes, Some("auto"));
     if text.contains("-->") {
         return Ok(text);
     }
@@ -911,4 +1180,65 @@ pub async fn find_seek_keyframe(
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infers_bit_depth_ignoring_zero_and_nv12() {
+        assert_eq!(infer_bit_depth(Some("0"), Some("yuv420p10le")), Some(10));
+        assert_eq!(infer_bit_depth(None, Some("nv12")), Some(8));
+        assert_eq!(infer_bit_depth(None, Some("yuv420p12le")), Some(12));
+        assert_eq!(infer_bit_depth(Some("10"), Some("yuv420p")), Some(10));
+    }
+
+    #[test]
+    fn excludes_attached_pic_and_identifies_bitmap_subs() {
+        let mut disp = HashMap::new();
+        disp.insert("attached_pic".to_string(), 1);
+        assert!(is_attached_pic_or_thumbnail(Some(&disp)));
+        assert!(!is_attached_pic_or_thumbnail(None));
+        assert!(is_bitmap_subtitle_codec(Some("dvb_subtitle")));
+        assert!(is_bitmap_subtitle_codec(Some("xsub")));
+        assert!(is_bitmap_subtitle_codec(Some("hdmv_pgs_subtitle")));
+        assert!(!is_bitmap_subtitle_codec(Some("subrip")));
+    }
+
+    #[test]
+    fn nearby_window_request_does_not_cancel_covering_window() {
+        // Duplicate/nearby request on the same track: keep the in-flight window.
+        assert!(window_covers_request(100.0, 3, 100.0, 3));
+        assert!(window_covers_request(100.0, 3, 104.5, 3));
+        // Real seek, earlier start, or another track: cancel.
+        assert!(!window_covers_request(100.0, 3, 160.0, 3));
+        assert!(!window_covers_request(100.0, 3, 95.0, 3));
+        assert!(!window_covers_request(100.0, 3, 101.0, 4));
+    }
+
+    #[test]
+    fn cache_key_includes_all_query_params_sorted() {
+        let a = compute_sub_cache_key("https://cdn.example/stream?id=movieA&exp=100&sig=abc", 2);
+        let b = compute_sub_cache_key("https://cdn.example/stream?id=movieB&exp=100&sig=abc", 2);
+        let a_reordered = compute_sub_cache_key("https://cdn.example/stream?sig=abc&id=movieA&exp=100", 2);
+        assert_ne!(a, b);
+        assert_eq!(a, a_reordered);
+        // Per-title tokens must not collide.
+        for param in ["token", "key", "auth", "t", "e", "st"] {
+            let x = compute_sub_cache_key(&format!("https://cdn.example/play?{param}=movie1"), 0);
+            let y = compute_sub_cache_key(&format!("https://cdn.example/play?{param}=movie2"), 0);
+            assert_ne!(x, y, "{param}");
+        }
+        assert_ne!(compute_sub_cache_key("https://cdn.example/play?token=a", 0), compute_sub_cache_key("https://cdn.example/play?token=a", 1));
+    }
+
+    #[test]
+    fn trims_incomplete_trailing_srt_cues() {
+        let raw = b"1\n00:00:01,000 --> 00:00:02,000\nFirst\n\n2\n00:00:03,000 --> 00:00:04,000\nSecond\n\n3\n00:00:05,000 --> 00:00:06,000\nPartial";
+        let trimmed = std::str::from_utf8(trim_to_complete_srt_cues(raw, 2, false)).unwrap();
+        assert!(trimmed.contains("First"));
+        assert!(trimmed.contains("Second"));
+        assert!(!trimmed.contains("Partial"));
+    }
 }

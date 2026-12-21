@@ -28,12 +28,28 @@ export async function releaseMediaSource(source?: MediaSourceDescriptor): Promis
 export async function prepareMediaSource(source: MediaSourceDescriptor): Promise<MediaSourceDescriptor> {
   if (isTorrentSource(source.source,source.format)) {
     if (!isTauriRuntime()) return {...source,headers:undefined};
-    const {resolveTorrentStreamUrl} = await import('../lib/services/torrentStreamService');
-    return {...source,source:await resolveTorrentStreamUrl(source.source),format:undefined,headers:undefined};
+    const {resolveTorrentStream, deleteTorrentStream} = await import('../lib/services/torrentStreamService');
+    const result = await resolveTorrentStream(source.source, source.torrentEpisode);
+    const delivered: MediaSourceDescriptor = {...source,source:result.streamUrl,format:undefined,headers:undefined};
+    if (result.infoHash) owners.set(delivered, async () => { await deleteTorrentStream(result.infoHash); });
+    return delivered;
   }
   if (isTauriRuntime()) {
     const {prepareTauriMediaSource} = await import('./tauri/mediaDelivery');
-    return prepareTauriMediaSource(source);
+    const delivered = await prepareTauriMediaSource(source);
+    if (
+      typeof source.source === 'string' &&
+      !/^(https?:|blob:|asset:|local:)/i.test(source.source) &&
+      typeof delivered.source === 'string' &&
+      delivered.source.includes('/local/')
+    ) {
+      const token = delivered.source;
+      owners.set(delivered, async () => {
+        const {invoke} = await import('@tauri-apps/api/core');
+        await invoke('unregister_local_stream_file', {token}).catch(() => {});
+      });
+    }
+    return delivered;
   }
   if (typeof source.source !== 'string' || /^(blob:|data:)/i.test(source.source)) return {...source, headers: undefined};
   await waitForPlatformHost();

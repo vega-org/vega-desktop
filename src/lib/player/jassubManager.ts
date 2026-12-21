@@ -12,6 +12,10 @@ export class JassubManager {
   private probedHeight: number = 0;
   private isDestroyed = false;
   private isBuffering = false;
+  // Set by the owning engine (e.g. during a remux preroll). Element events
+  // must not clear it; only setBuffering(false) does.
+  private explicitBufferingHold = false;
+  private readonly maxRenderHeight = isLowEndDevice() ? 720 : 1080;
   private boundVideoListeners: Array<{ target: EventTarget; event: string; fn: () => void }> = [];
 
   constructor(video: HTMLVideoElement) {
@@ -33,7 +37,7 @@ export class JassubManager {
     };
 
     const onPlaying = () => {
-      this.isBuffering = false;
+      if (!this.explicitBufferingHold) this.isBuffering = false;
       if (this.instance && this.activeSubtitle) {
         this.resize();
       }
@@ -45,10 +49,19 @@ export class JassubManager {
     this.videoElement.addEventListener("playing", onPlaying);
     this.boundVideoListeners.push({ target: this.videoElement, event: "playing", fn: onPlaying });
 
-    const events = ["loadedmetadata", "loadeddata", "canplay", "pause", "seeked"];
+    const events = ["loadedmetadata", "loadeddata", "canplay", "canplaythrough", "pause", "seeked"];
     for (const evt of events) {
-      this.videoElement.addEventListener(evt, onReadyOrUpdate);
-      this.boundVideoListeners.push({ target: this.videoElement, event: evt, fn: onReadyOrUpdate });
+      const listener = () => {
+        if (
+          !this.explicitBufferingHold &&
+          (evt === "canplay" || evt === "canplaythrough" || evt === "loadeddata" || evt === "seeked")
+        ) {
+          this.isBuffering = false;
+        }
+        onReadyOrUpdate();
+      };
+      this.videoElement.addEventListener(evt, listener);
+      this.boundVideoListeners.push({ target: this.videoElement, event: evt, fn: listener });
     }
 
     if (typeof window !== "undefined") {
@@ -58,6 +71,7 @@ export class JassubManager {
   }
 
   public setBuffering(buffering: boolean): void {
+    this.explicitBufferingHold = buffering;
     this.isBuffering = buffering;
     if (!buffering && this.instance && this.videoElement && this.activeSubtitle) {
       this.triggerImmediateRender().catch(() => {});
@@ -82,7 +96,10 @@ export class JassubManager {
     this.timeOffset = offset;
     if (this.instance) {
       this.instance.timeOffset = offset;
-      this.triggerImmediateRender();
+      // A paused frame may never receive another playing/frame callback
+      // after waiting. Repaint it immediately when the delay changes.
+      const video = this.videoElement;
+      this.triggerImmediateRender(video?.paused && !video.seeking ? video.currentTime : undefined);
     }
   }
 
@@ -122,11 +139,18 @@ export class JassubManager {
     }
 
     const dpr = window.devicePixelRatio || 1;
+    let renderW = Math.round(w * dpr);
+    let renderH = Math.round(h * dpr);
+    if (renderH > this.maxRenderHeight && renderH > 0) {
+      const scale = this.maxRenderHeight / renderH;
+      renderH = this.maxRenderHeight;
+      renderW = Math.max(1, Math.round(renderW * scale));
+    }
     return {
       width: vidW,
       height: vidH,
-      renderW: Math.round(w * dpr),
-      renderH: Math.round(h * dpr),
+      renderW,
+      renderH,
     };
   }
 
@@ -171,7 +195,7 @@ export class JassubManager {
         modernWasmUrl,
         // Subtitles render at screen resolution; on a 4K or HiDPI screen that
         // is a large canvas per frame. Cap it, lower on low-end devices.
-        maxRenderHeight: isLowEndDevice() ? 720 : 1080,
+        maxRenderHeight: this.maxRenderHeight,
       });
 
       const origManualRender = this.instance.manualRender.bind(this.instance);

@@ -1,5 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 import type {MediaSourceDescriptor} from '@vega/libmedia-engine/core/media';
+import {hasHlsHint} from '../../lib/player/hlsSource';
 
 /** Desktop's existing byte-preserving proxy; never asks FFmpeg to transcode. */
 export async function prepareTauriMediaSource(source: MediaSourceDescriptor): Promise<MediaSourceDescriptor> {
@@ -14,10 +15,10 @@ export async function prepareTauriMediaSource(source: MediaSourceDescriptor): Pr
     url = `${base}/local/${encodeURIComponent(source.source.slice('local://'.length))}/media`;
   } else if (!/^https?:/i.test(source.source)) {
     const file = source.source.startsWith('file:') ? decodeURIComponent(new URL(source.source).pathname).replace(/^\/(?=[A-Za-z]:)/, '') : source.source;
-    url = `${base}/file?path=${encodeURIComponent(file)}`;
+    url = await invoke<string>('register_local_stream_file', {filePath: file});
   } else {
     const query = new URLSearchParams({url: source.source, headers: JSON.stringify(source.headers || {})});
-    const hls = /hls|m3u8|mpegurl/i.test(source.format || '') || /\.m3u8(?:[?#]|$)/i.test(source.source);
+    const hls = hasHlsHint(source.source, source.format, source.headers) || /hls|m3u8|mpegurl/i.test(source.format || '');
     url = `${base}/${hls ? 'playlist.m3u8' : 'source'}?${query}`;
   }
   return {...source, source: url, headers: undefined};

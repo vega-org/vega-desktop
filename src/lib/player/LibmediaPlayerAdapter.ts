@@ -7,6 +7,7 @@ import type {PlaybackState,VideoQuality} from '@vega/libmedia-engine/core/playba
 import type {PlayerEngine,PlayerEngineOptions,PlayerEngineState,TrackInfo} from './PlayerEngine';
 import {getSubtitleStyleConfig} from './subUtils';
 import {decodeSubtitleBytes} from './subtitleEncoding';
+import {detectSubtitleExtension, subtitleHeadersForUrl} from './subtitleHeaders';
 import {settingsStorage} from '../storage/SettingsStorage';
 import './libmedia-subtitles.css';
 
@@ -62,7 +63,7 @@ function resolveMediaFormat(source: string, streamType?: string): string | undef
 
 /** Desktop owns controls and networking; the shared engine owns all playback. */
 export class LibmediaPlayerAdapter implements PlayerEngine {
- private engine=new LibmediaEngine();
+ private engine=new LibmediaEngine({wasmBaseUrl:(import.meta as any).env?.VITE_LIBMEDIA_WASM_BASE_URL||undefined});
  private container=document.createElement('div');
  private listeners=new Set<(state:PlayerEngineState)=>void>();
  private generation=0;
@@ -70,6 +71,11 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  private delivered?:Awaited<ReturnType<typeof prepareMediaSource>>;
  private subtitles:NonNullable<PlayerEngineOptions['subtitles']>=[];
  private subtitleIds=new Map<string,number>();
+ // Loaded File per subtitle path: libmedia keeps the same object as the
+ // external task source, so IDs can be re-derived after an engine reload.
+ private subtitleFiles=new Map<string,File>();
+ private subtitleLoads=new Map<string,Promise<number|undefined>>();
+ private retiredDeliveries:Awaited<ReturnType<typeof prepareMediaSource>>[]=[];
  private externalTracks:TrackInfo[]=[];
  private trackQueue:Promise<void>=Promise.resolve();
  private trackOperationActive=false;
@@ -85,7 +91,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  private styleObserver:ResizeObserver|null=null;
  source='';
  headers:Record<string,string>={};
- state:PlayerEngineState={isInitialized:true,isPaused:true,currentTime:0,duration:0,volume:100,speed:1,isBuffering:false,cacheDuration:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[],chapters:[],videoHeight:0,error:null,audioDelay:0,subtitleDelay:0};
+ state:PlayerEngineState={isInitialized:true,isPaused:true,currentTime:0,duration:0,volume:100,speed:1,isBuffering:false,cacheDuration:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[],chapters:[],videoHeight:0,error:null,audioDelay:0,subtitleDelay:0,isEnded:false,supportsAudioDelay:false};
  constructor(private anchor:HTMLVideoElement){
   this.container.className='player-video-element libmedia-surface';
   this.container.style.position='relative';
@@ -117,7 +123,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  subscribe(listener:(state:PlayerEngineState)=>void){this.listeners.add(listener);listener(this.state);return()=>{this.listeners.delete(listener);};}
  private update(state:Partial<PlayerEngineState>){if(this.disposed)return;this.state={...this.state,...state};for(const listener of this.listeners)listener(this.state);}
  private track(track:MediaTrack):TrackInfo{
-  const external=[...this.subtitleIds.values()].includes(track.id);
+  const external=Boolean(track.external)||[...this.subtitleIds.values()].includes(track.id);
   const codec=track.codec||'';
   return {
    id:track.id,
@@ -138,6 +144,8 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
    if(this.trackOperationActive&&(state.status==='loading'||state.status==='error'))this.loadingDuringTrackOp=true;
    this.statusBuffering=['loading','seeking','buffering'].includes(state.status);
    if(['playing','paused','ended','idle'].includes(state.status))this.paused=state.status!=='playing';
+   if(state.status==='ended')next.isEnded=true;
+   else if(['loading','playing','seeking','buffering','idle'].includes(state.status))next.isEnded=false;
   }
   if(state.qualityChanging!==undefined)this.qualityChanging=state.qualityChanging;
   if(state.status||state.qualityChanging!==undefined)next.isBuffering=this.statusBuffering||this.qualityChanging||this.pendingQualityId!==null;
@@ -151,6 +159,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
   if(state.subtitleDelay!==undefined)next.subtitleDelay=state.subtitleDelay*1000;
   if(state.error!==undefined&&(!this.trackOperationActive||this.loadingDuringTrackOp||!state.error?.recoverable))next.error=state.error?.message||null;
   if(state.audioTracks)next.audioTracks=state.audioTracks.map(track=>this.track(track));
+  if(state.subtitleTracks)this.remapSubtitleIds();
   if(state.subtitleTracks)next.subtitleTracks=[...state.subtitleTracks.map(track=>this.track(track)),...this.externalTracks.filter(track=>!this.subtitleIds.has(this.subtitles[-1000-track.id]?.url||this.subtitles[-1000-track.id]?.uri||''))];
   if(state.videoTracks){next.videoTracks=state.videoTracks.map(track=>this.track(track));next.videoHeight=state.videoTracks.find(track=>track.selected)?.height||0;}
   if(state.qualities)this.qualities=state.qualities;
@@ -165,26 +174,37 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  }
  async load(source:string,options:PlayerEngineOptions={}){
   const generation=++this.generation;this.source=source;this.headers=options.headers||{};
-  const previous=this.delivered;this.delivered=undefined;
-  await releaseMediaSource(previous);
-  if(generation!==this.generation||this.disposed)return;
   this.qualities=[];this.qualityId=null;this.pendingQualityId=null;this.qualityChanging=false;this.statusBuffering=false;
   this.audioNeedsGesture=false;this.paused=true;
-  this.subtitleIds.clear();this.subtitles=options.subtitles||[];this.externalTracks=[];
+  this.subtitleIds.clear();this.subtitleFiles.clear();this.subtitleLoads.clear();this.subtitles=options.subtitles||[];this.externalTracks=[];
   if(this.state.subtitleDelay)this.engine.setSubtitleDelay(0);
-  this.update({error:null,isBuffering:true,currentTime:0,duration:0,subtitleDelay:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
+  this.update({error:null,isBuffering:true,isEnded:false,currentTime:0,duration:0,subtitleDelay:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
+  // Keep the previous delivery until the engine has replaced its player:
+  // releasing first breaks the still-playing source, and for the same torrent
+  // it would drop the stream refcount to 0 (delete) before re-adding it.
+  if(this.delivered){this.retiredDeliveries.push(this.delivered);this.delivered=undefined;}
   const format=resolveMediaFormat(source,options.streamType);
-  const delivered=await prepareMediaSource({id:String(generation),source,format,startPosition:options.startTime,headers:this.headers});
+  let delivered:Awaited<ReturnType<typeof prepareMediaSource>>;
+  try{delivered=await prepareMediaSource({id:String(generation),source,format,startPosition:options.startTime,headers:this.headers,torrentEpisode:options.torrentEpisode});}
+  catch(error){
+   if(generation===this.generation&&!this.disposed){await this.engine.unload().catch(()=>{});await this.releaseRetiredDeliveries();}
+   throw error;
+  }
+  // A newer load (or destroy) owns the retired deliveries from here on.
   if(generation!==this.generation||this.disposed){await releaseMediaSource(delivered);return;}
   this.delivered=delivered;
+  if(typeof delivered.source==='string'&&/^https?:\/\/127\.0\.0\.1:\d+\/torrents\//i.test(delivered.source)){
+   this.source=delivered.source;
+  }
   try{await this.engine.load(delivered);}catch(error){await releaseMediaSource(delivered);if(this.delivered===delivered)this.delivered=undefined;throw error;}
+  finally{if(generation===this.generation&&!this.disposed)await this.releaseRetiredDeliveries();}
   if(generation!==this.generation||this.disposed)return;
   if(options.speed)this.setSpeed(options.speed);
+  // List external metadata before applying initial subtitleIndex.
+  this.setExternalSubtitles(this.subtitles);
   if(options.audioIndex!==undefined){const track=this.state.audioTracks[options.audioIndex];if(track)await this.selectTrack('aid',track.id).catch(err=>console.warn('[Libmedia] Initial audio track selection failed:',err));}
   if(options.subtitleIndex==='off')await this.selectTrack('sid','no').catch(err=>console.warn('[Libmedia] Initial subtitle disable failed:',err));
   else if(options.subtitleIndex!==undefined){const track=this.state.subtitleTracks[options.subtitleIndex];if(track)await this.selectTrack('sid',track.id).catch(err=>console.warn('[Libmedia] Initial subtitle track selection failed:',err));}
-  // List external metadata immediately; download only when selected.
-  this.setExternalSubtitles(this.subtitles);
   if(generation===this.generation&&options.autoPlay===false)await this.engine.pause();
  }
  async play(){await this.engine.resumeAudio();await this.engine.play();}
@@ -224,16 +244,25 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
     if(engineId!==undefined&&generation===this.generation)await this.engine.selectSubtitleTrack(engineId);
     return;
    }
-   if(type==='sid'){if(id==='no')await this.engine.setSubtitleEnabled(false);else{const track=id==='auto'?this.state.subtitleTracks[0]?.id:id;if(track!==undefined)await this.engine.selectSubtitleTrack(track);}}
-   else if(type==='aid'){const track=typeof id==='number'?id:this.state.audioTracks[0]?.id;if(track!==undefined)await this.engine.selectAudioTrack(track);}
-   else if(this.qualities.length>1&&(typeof id==='number'||id==='auto')){
-    if(id==='auto'){
-     const engineAny=this.engine as any;
-     if(typeof engineAny.selectQuality==='function'){
-      try{await engineAny.selectQuality(-1);}catch{}
+   if(type==='sid'){
+    if(id==='no')await this.engine.setSubtitleEnabled(false);
+    else if(id==='auto'){
+     const candidate=this.state.subtitleTracks.find(track=>!track.isBitmapSub)||this.state.subtitleTracks[0];
+     if(!candidate)return;
+     if(candidate.id<=-1000){
+      const sub=this.subtitles[-1000-candidate.id];if(!sub)return;
+      const engineId=await this.registerSubtitle(sub,generation);
+      if(engineId!==undefined&&generation===this.generation)await this.engine.selectSubtitleTrack(engineId);
+     }else{
+      await this.engine.selectSubtitleTrack(candidate.id);
      }
-     return;
+    }else{
+     await this.engine.selectSubtitleTrack(id);
     }
+   }
+   else if(type==='aid'){const track=typeof id==='number'?id:this.state.audioTracks[0]?.id;if(track!==undefined)await this.engine.selectAudioTrack(track);}
+   else if(id==='auto'){return;}
+   else if(this.qualities.length>1&&typeof id==='number'){
     const target=this.qualities.find(q=>q.id===id);
     if(target){
      this.pendingQualityId=id;
@@ -243,7 +272,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
     try{await this.engine.selectQuality(id);}
     finally{this.pendingQualityId=null;this.receive({qualityChanging:this.qualityChanging});}
    }
-   else if(id!=='auto'&&!this.state.videoTracks.some(track=>track.selected&&track.id===id))throw new Error('Video track switching is unavailable for this source');
+   else if(!this.state.videoTracks.some(track=>track.selected&&track.id===id))throw new Error('Video track switching is unavailable for this source');
   });
  }
  setProperty(property:string,value:unknown){if(property==='panscan')this.engine.setAspectFit(Boolean(value));}
@@ -276,14 +305,13 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  setSubtitleDelay(delayMs:number){this.engine.setSubtitleDelay(delayMs/1000);this.update({subtitleDelay:delayMs});}
  async addSubtitleFile(path:string,title?:string){
   const generation=this.generation;
-  const response=await this.fetchSubtitle(path);
-  if(generation!==this.generation||this.disposed)return;
-  const source=/\.(srt|vtt|ass|ssa|ttml)(?:[?#]|$)/i.exec(path)?.[1]||/\.(srt|vtt|ass|ssa|ttml)$/i.exec(title||'')?.[1];
-  // libmedia detects external subtitle formats by URL extension.
-  if(!response.ok)throw new Error(`Subtitle request failed (${response.status})`);
-  const text=await response.blob();
-  if(generation!==this.generation||this.disposed)return;
-  await this.engine.loadExternalSubtitle({source:new File([text],`subtitle.${source||'srt'}`),title});
+  const existingId=this.subtitleIds.get(path);
+  if(existingId!==undefined){
+   await this.selectTrack('sid',existingId);
+   return;
+  }
+  // The engine selects a newly loaded file itself.
+  await this.loadSubtitleOnce(path,title,undefined,generation);
  }
  setExternalSubtitles(subs:NonNullable<PlayerEngineOptions['subtitles']>){
   this.subtitles=subs;
@@ -292,17 +320,56 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  }
  private async registerSubtitle(sub:NonNullable<PlayerEngineOptions['subtitles']>[number],generation:number){
   const source=sub.url||sub.uri;if(!source)return;
-  if(this.subtitleIds.has(source))return this.subtitleIds.get(source);
-  const response=await this.fetchSubtitle(source);
-  if(generation!==this.generation||this.disposed)return;
+  return this.loadSubtitleOnce(source,sub.title,sub.language,generation);
+ }
+ /** One fetch/load per path, shared by concurrent callers. */
+ private loadSubtitleOnce(key:string,title:string|undefined,lang:string|undefined,generation:number):Promise<number|undefined>{
+  const known=this.subtitleIds.get(key);
+  if(known!==undefined)return Promise.resolve(known);
+  const inFlight=this.subtitleLoads.get(key);
+  if(inFlight)return inFlight;
+  const pending:Promise<number|undefined>=this.loadSubtitle(key,title,lang,generation).finally(()=>{
+   if(this.subtitleLoads.get(key)===pending)this.subtitleLoads.delete(key);
+  });
+  this.subtitleLoads.set(key,pending);
+  return pending;
+ }
+ private async loadSubtitle(key:string,title:string|undefined,lang:string|undefined,generation:number):Promise<number|undefined>{
+  const stale=()=>generation!==this.generation||this.disposed;
+  const response=await this.fetchSubtitle(key);
+  if(stale())return;
   if(!response.ok)throw new Error(`Subtitle request failed (${response.status})`);
-  const body=await response.blob();if(generation!==this.generation||this.disposed)return;
-  const extension=/\.(srt|vtt|ass|ssa|ttml)(?:[?#]|$)/i.exec(source)?.[1]||'srt';
-  const id=await this.engine.loadExternalSubtitle({source:new File([body],`subtitle.${extension}`),lang:sub.language,title:sub.title});
-  if(generation!==this.generation||this.disposed)return;
-  this.subtitleIds.set(source,id);
-  this.receive({subtitleTracks:this.engine.getSubtitleTracks()});
-  return id;
+  const content=await response.text();
+  if(stale())return;
+  const extension=detectSubtitleExtension(key,title,content);
+  const file=new File([content],`subtitle.${extension}`);
+  this.subtitleFiles.set(key,file);
+  try{
+   const id=await this.engine.loadExternalSubtitle({source:file,lang,title});
+   if(stale())return;
+   this.subtitleIds.set(key,id);
+   return id;
+  }catch(error){
+   // The engine adds the stream before selecting it. If only the selection
+   // failed, keep the ID so a retry selects instead of loading a duplicate.
+   if(!stale())this.remapSubtitleIds();
+   throw error;
+  }finally{
+   if(!stale())this.receive({subtitleTracks:this.engine.getSubtitleTracks()});
+  }
+ }
+ /** Re-derive path -> engine ID (IDs change when the engine reloads, e.g. MSE fallback). */
+ private remapSubtitleIds(){
+  if(!this.subtitleFiles.size)return;
+  const loaded=this.engine.getExternalSubtitleIds();
+  for(const [key,file] of this.subtitleFiles){
+   const entry=loaded.find(item=>item.source===file);
+   if(entry)this.subtitleIds.set(key,entry.id);
+  }
+ }
+ private async releaseRetiredDeliveries(){
+  const retired=this.retiredDeliveries.splice(0);
+  await Promise.all(retired.map(delivered=>releaseMediaSource(delivered).catch(error=>console.warn('[Libmedia] Media release failed:',error))));
  }
  private async fetchSubtitle(source:string){
   const normalizeResponse=async(response:Response)=>{
@@ -315,14 +382,15 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
    headers.set('content-type','text/plain; charset=utf-8');
    return new Response(decoded,{status:response.status,statusText:response.statusText,headers});
   };
+  const safeHeaders=subtitleHeadersForUrl(source,this.source,this.headers);
   // Subtitles are bounded text requests, so host HTTP can deliver them directly.
-  if(!isTauriRuntime()&&/^https?:/i.test(source))return normalizeResponse(await platformFetch(source,{headers:this.headers}));
-  const delivered=await prepareMediaSource({id:`subtitle-${this.generation}`,source,headers:this.headers});
+  if(!isTauriRuntime()&&/^https?:/i.test(source))return normalizeResponse(await platformFetch(source,{headers:safeHeaders}));
+  const delivered=await prepareMediaSource({id:`subtitle-${this.generation}`,source,headers:safeHeaders});
   try{
    const response=typeof delivered.source==='string'?await platformFetch(delivered.source,{headers:delivered.headers}):new Response(delivered.source);
    // Consume the small subtitle before revoking its delivery lease.
    return await normalizeResponse(response);
   }finally{await releaseMediaSource(delivered);}
  }
- destroy(){this.disposed=true;++this.generation;this.styleObserver?.disconnect();this.listeners.clear();const delivered=this.delivered;this.delivered=undefined;void this.engine.destroy().finally(()=>{this.container.remove();void releaseMediaSource(delivered).catch(()=>{});});this.anchor.hidden=false;}
+ destroy(){this.disposed=true;++this.generation;this.styleObserver?.disconnect();this.listeners.clear();const delivered=[...this.retiredDeliveries.splice(0),...(this.delivered?[this.delivered]:[])];this.delivered=undefined;void this.engine.destroy().finally(()=>{this.container.remove();for(const item of delivered)void releaseMediaSource(item).catch(()=>{});});this.anchor.hidden=false;}
 }

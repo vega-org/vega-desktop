@@ -5,7 +5,9 @@ import type {LibmediaPlayerAdapter} from "../player/LibmediaPlayerAdapter";
 import type {PlayerEngine} from "../player/PlayerEngine";
 import { HtmlVideoEngine } from "../player/HtmlVideoEngine";
 import {getLibmediaRuntimeError} from '../player/libmediaRuntime';
+import {isTorrentUrl} from '../services/torrentStreamService';
 import type { PlayerEngineOptions, PlayerEngineState } from "../player/PlayerEngine";
+import { mergeExternalSubtitles } from "../player/PlayerEngine";
 
 export interface UsePlayerEngineOptions {
   onEof?: () => void;
@@ -45,7 +47,7 @@ export function usePlayerEngine(
     return ()=>{active=false;};
   },[engineKind,runtimeError]);
   const [engineState, setEngineState] = useState<PlayerEngineState>({
-    isInitialized: true,
+    isInitialized: engineKind !== "libmedia",
     isPaused: true,
     currentTime: 0,
     duration: 0,
@@ -62,10 +64,18 @@ export function usePlayerEngine(
     error: null,
     audioDelay: 0,
     subtitleDelay: 0,
+    isEnded: false,
+    supportsAudioDelay: engineKind !== "libmedia",
   });
 
   const [initError, setInitError] = useState<string | null>(null);
   const lastReportedErrorRef = useRef<string | null>(null);
+  const eofFiredRef = useRef(false);
+  const pendingVolumeRef = useRef<number | null>(null);
+  const pendingPropertiesRef = useRef<Record<string, unknown>>({});
+  const pendingExternalSubsRef = useRef<{ url?: string; uri?: string; language?: string; title?: string }[] | null>(null);
+  const pendingAudioDelayRef = useRef<number | null>(null);
+  const pendingSubtitleDelayRef = useRef<number | null>(null);
 
   const [videoNode, setVideoNode] = useState<HTMLVideoElement | null>(null);
   const engineRef = useRef<PlayerEngine | null>(null);
@@ -127,24 +137,54 @@ export function usePlayerEngine(
     }
 
     try {
-      const engine = engineKind === "libmedia" ? new libmediaAdapter!(el) : new HtmlVideoEngine(el);
+      const engine: PlayerEngine = engineKind === "libmedia" ? new libmediaAdapter!(el) : new HtmlVideoEngine(el);
       engineRef.current = engine;
       engineVideoRef.current = el;
       setInitError(null);
       if (currentSpeedRef.current !== 1.0) {
         engine.setSpeed(currentSpeedRef.current);
       }
+      if (pendingVolumeRef.current !== null) {
+        engine.setVolume(pendingVolumeRef.current);
+        pendingVolumeRef.current = null;
+      }
+      for (const [prop, val] of Object.entries(pendingPropertiesRef.current)) {
+        void engine.setProperty?.(prop, val);
+      }
+      pendingPropertiesRef.current = {};
+      // engine.load replaces the external subtitle list with
+      // options.subtitles, so queued subs go into a queued load instead.
+      const queuedExternalSubs = pendingExternalSubsRef.current;
+      pendingExternalSubsRef.current = null;
+      if (queuedExternalSubs !== null && pendingLoadRef.current) {
+        pendingLoadRef.current = {
+          ...pendingLoadRef.current,
+          subtitles: mergeExternalSubtitles(
+            pendingLoadRef.current.subtitles,
+            queuedExternalSubs,
+          ),
+        };
+      } else if (queuedExternalSubs !== null) {
+        engine.setExternalSubtitles?.(queuedExternalSubs);
+      }
+      if (pendingAudioDelayRef.current !== null) {
+        void engine.setAudioDelay?.(pendingAudioDelayRef.current);
+        pendingAudioDelayRef.current = null;
+      }
+      if (pendingSubtitleDelayRef.current !== null) {
+        void engine.setSubtitleDelay?.(pendingSubtitleDelayRef.current);
+        pendingSubtitleDelayRef.current = null;
+      }
 
       engine.subscribe((next) => {
         setEngineState(next);
-        if (
-          optsRef.current?.onEof &&
-          !next.isLive &&
-          Number.isFinite(next.duration) &&
-          next.duration > 0 &&
-          Math.abs(next.currentTime - next.duration) < 0.5
-        ) {
-          optsRef.current.onEof();
+        if (next.isEnded && !next.isLive) {
+          if (!eofFiredRef.current) {
+            eofFiredRef.current = true;
+            optsRef.current?.onEof?.();
+          }
+        } else if (Number.isFinite(next.duration) && next.duration > 0 && next.currentTime < next.duration - 1) {
+          eofFiredRef.current = false;
         }
         if (next.error && next.error !== lastReportedErrorRef.current) {
           lastReportedErrorRef.current = next.error;
@@ -162,6 +202,7 @@ export function usePlayerEngine(
           headers: pending.headers,
         };
         lastReportedErrorRef.current = null;
+        eofFiredRef.current = false;
         console.log("[usePlayerEngine] Executing queued load for:", pending.source);
         engine
           .load(pending.source, {
@@ -171,6 +212,7 @@ export function usePlayerEngine(
             subtitles: pending.subtitles,
             autoPlay: true,
             speed: pending.speed || currentSpeedRef.current,
+            localBaseDir: pending.localBaseDir,
             torrentEpisode: pending.torrentEpisode,
           })
           .then(() => {
@@ -210,6 +252,7 @@ export function usePlayerEngine(
         clearTimeout(seekDebounceTimerRef.current);
         seekDebounceTimerRef.current = null;
       }
+      pendingSeekTargetRef.current = null;
       if (engineRef.current) {
         engineRef.current.destroy();
         engineRef.current = null;
@@ -275,6 +318,14 @@ export function usePlayerEngine(
       torrentEpisode?: PlayerEngineOptions["torrentEpisode"],
     ) => {
       if (runtimeError) return;
+      if (seekDebounceTimerRef.current) {
+        clearTimeout(seekDebounceTimerRef.current);
+        seekDebounceTimerRef.current = null;
+      }
+      pendingSeekTargetRef.current = null;
+      // Subs queued for an earlier source must not be merged into this one.
+      pendingExternalSubsRef.current = null;
+      eofFiredRef.current = false;
       protectedStreamRef.current = Boolean(drm);
       thumbnailSourceRef.current = { source, headers };
       let engine = engineRef.current;
@@ -309,6 +360,7 @@ export function usePlayerEngine(
           subtitles,
           autoPlay: true,
           speed: currentSpeedRef.current,
+          localBaseDir,
           torrentEpisode,
         });
         optsRef.current?.onFileLoaded?.();
@@ -375,7 +427,10 @@ export function usePlayerEngine(
   );
 
   const setVolumeLevel = useCallback(async (volume: number) => {
-    if (!engineRef.current) return;
+    if (!engineRef.current) {
+      pendingVolumeRef.current = volume;
+      return;
+    }
     engineRef.current.setVolume(volume);
   }, []);
 
@@ -401,34 +456,46 @@ export function usePlayerEngine(
 
   const setExternalSubtitles = useCallback(
     (subs: { url?: string; uri?: string; language?: string; title?: string }[]) => {
-      engineRef.current?.setExternalSubtitles?.(subs);
+      if (!engineRef.current) {
+        pendingExternalSubsRef.current = subs;
+        return;
+      }
+      engineRef.current.setExternalSubtitles?.(subs);
     },
     [],
   );
 
   const setAudioDelay = useCallback(async (delayMs: number) => {
-    if (!engineRef.current) return;
+    if (!engineRef.current) {
+      pendingAudioDelayRef.current = delayMs;
+      return;
+    }
     await engineRef.current.setAudioDelay?.(delayMs);
   }, []);
 
   const setSubtitleDelay = useCallback(async (delayMs: number) => {
-    if (!engineRef.current) return;
+    if (!engineRef.current) {
+      pendingSubtitleDelayRef.current = delayMs;
+      return;
+    }
     await engineRef.current.setSubtitleDelay?.(delayMs);
   }, []);
 
   const requestThumbnail = useCallback(
     async (time: number, sourceUrl?: string, headers?: Record<string, string>) => {
       if (!isTauriRuntime() || protectedStreamRef.current) return null;
+      const candidate = thumbnailSourceRef.current?.source;
+      const resolvedEngineSource = engineRef.current?.source;
       const activeSource =
         sourceUrl ||
-        thumbnailSourceRef.current?.source ||
-        engineRef.current?.source;
+        (candidate && !isTorrentUrl(candidate) ? candidate : resolvedEngineSource) ||
+        candidate;
       const activeHeaders =
         headers ||
         thumbnailSourceRef.current?.headers ||
         engineRef.current?.headers;
 
-      if (!activeSource || !Number.isFinite(time)) return null;
+      if (!activeSource || isTorrentUrl(activeSource) || !Number.isFinite(time)) return null;
       try {
         const result = await invoke<string>("generate_video_thumbnail", {
           source: activeSource,
@@ -450,7 +517,10 @@ export function usePlayerEngine(
   }, []);
 
   return {
-    isInitialized: engineState.isInitialized && !initError && !runtimeError,
+    isInitialized:
+      (engineKind === "libmedia" ? libmediaReady : engineState.isInitialized) &&
+      !initError &&
+      !runtimeError,
     initializationError: runtimeError || initError,
     playbackError: engineState.error,
     error: engineState.error,
@@ -475,6 +545,7 @@ export function usePlayerEngine(
     subtitleTracks: engineState.subtitleTracks,
     audioDelay: engineState.audioDelay || 0,
     subtitleDelay: engineState.subtitleDelay || 0,
+    supportsAudioDelay: engineState.supportsAudioDelay ?? (engineKind !== "libmedia"),
     bindVideo,
     loadFile,
     requestThumbnail,
@@ -502,11 +573,27 @@ export function usePlayerEngine(
         clearTimeout(seekDebounceTimerRef.current);
         seekDebounceTimerRef.current = null;
       }
+      pendingSeekTargetRef.current = null;
+      pendingLoadRef.current = null;
+      pendingVolumeRef.current = null;
+      pendingPropertiesRef.current = {};
+      pendingExternalSubsRef.current = null;
+      pendingAudioDelayRef.current = null;
+      pendingSubtitleDelayRef.current = null;
+      eofFiredRef.current = false;
+      thumbnailSourceRef.current = null;
       if (engineRef.current) {
         engineRef.current.destroy();
         engineRef.current = null;
       }
+      engineVideoRef.current = null;
     },
-    setProperty: async (prop: string, val: any) => {await engineRef.current?.setProperty?.(prop,val);},
+    setProperty: async (prop: string, val: any) => {
+      if (!engineRef.current) {
+        pendingPropertiesRef.current[prop] = val;
+        return;
+      }
+      await engineRef.current.setProperty?.(prop, val);
+    },
   };
 }

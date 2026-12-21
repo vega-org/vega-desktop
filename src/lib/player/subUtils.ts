@@ -142,6 +142,19 @@ function secondsToAssTime(seconds: number): string {
   return `${h}:${pad(m)}:${pad(s)}.${pad(cs, 2)}`;
 }
 
+/**
+ * A numeric character reference decoded into ASS dialogue text. Line breaks
+ * become \N, other control characters a space, and braces their fullwidth
+ * forms so they cannot open or close an override block.
+ */
+function assSafeCharacter(cp: number): string {
+  if (cp === 0x0a || cp === 0x0d || cp === 0x2028 || cp === 0x2029) return "\\N";
+  if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return " ";
+  if (cp === 0x7b) return "\uff5b";
+  if (cp === 0x7d) return "\uff5d";
+  return String.fromCodePoint(cp);
+}
+
 export function convertSubToAss(
   subContent: string,
   styleConfig?: SubtitleStyleConfig,
@@ -246,7 +259,26 @@ export function convertSubToAss(
         .replace(/<\/i>/gi, "{\\i0}")
         .replace(/<u>/gi, "{\\u1}")
         .replace(/<\/u>/gi, "{\\u0}")
-        .replace(/<[^>]+>/g, "");
+        .replace(/<[^>]+>/g, "")
+        .replace(/&(lt|gt|amp|quot|apos|nbsp|lrm|rlm|#\d+|#x[0-9a-f]+);/gi, (match, entity: string) => {
+          const lower = entity.toLowerCase();
+          if (lower === "lt") return "<";
+          if (lower === "gt") return ">";
+          if (lower === "amp") return "&";
+          if (lower === "quot") return '"';
+          if (lower === "apos") return "'";
+          if (lower === "nbsp") return "\\h";
+          if (lower === "lrm" || lower === "rlm") return "";
+          if (lower.startsWith("#")) {
+            const cp = lower.startsWith("#x")
+              ? parseInt(lower.slice(2), 16)
+              : parseInt(lower.slice(1), 10);
+            return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+              ? assSafeCharacter(cp)
+              : match;
+          }
+          return match;
+        });
 
       let effectTag = "";
       if (hasShadow) {

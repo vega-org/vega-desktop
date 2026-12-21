@@ -22,6 +22,9 @@ const EPISODE_ONLY = [
 const SEASON_FOLDER =
   /(?:season|сезон)[ ._-]*(\d{1,2})|(?:^|\/)s(\d{1,2})(?:\/|$)/i;
 
+const STRIP_NON_EPISODE_TOKENS =
+  /\b(?:2160p|1440p|1080p|720p|480p|360p|4k|8k|hdr10\+?|h\.?264|h\.?265|x264|x265|av1|10bit|8bit|aac|ddp?5\.1|(?:19|20)\d{2})\b/gi;
+
 /** Season and episode from a Torrentio JSON link or episode/season titles. */
 export const episodeTargetFromMetadata = (
   link?: string,
@@ -43,10 +46,16 @@ export const episodeTargetFromMetadata = (
     }
   }
   if (!episodeTitle) return undefined;
-  const parsed = parseEpisode({ index: 0, name: episodeTitle, path: seasonTitle, size: 0 });
+  const cleanedTitle = episodeTitle.replace(STRIP_NON_EPISODE_TOKENS, " ").trim();
+  if (!cleanedTitle) return undefined;
+  const parsed = parseEpisode({ index: 0, name: cleanedTitle, path: seasonTitle, size: 0 });
   if (parsed) return parsed;
+  if (!seasonTitle && !/^\d{1,3}\.?$/.test(cleanedTitle)) return undefined;
   const seasonMatch = seasonTitle?.match(/(\d{1,2})/);
-  const epMatch = episodeTitle.match(/(\d{1,3})/);
+  // A standalone 1-3 digit number, optionally followed by punctuation as in
+  // "1. Pilot", "10." or "Chapter 3: X". Digits glued to letters or more
+  // digits (720p, x264, 2049) and decimals (5.1) do not count.
+  const epMatch = cleanedTitle.match(/(?:^|\s)(\d{1,3})(?=[\s.:)\-]|$)(?!\.\d)/);
   if (!epMatch) return undefined;
   return {
     season: seasonMatch ? Number(seasonMatch[1]) : undefined,
@@ -104,5 +113,5 @@ export const pickVideoFileIndex = (
       numeric: true,
     }),
   );
-  return (ordered[target.episode - 1] ?? ordered[0]).index;
+  return ordered[target.episode - 1]?.index ?? largest(candidates);
 };

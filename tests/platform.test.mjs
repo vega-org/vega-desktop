@@ -337,6 +337,6 @@ test('Tauri retains its existing provider/Axios implementation and loopback medi
   const local = await prepareMediaSource({id: 'local', source: 'local://user-token'});
   assert.equal(local.source, 'http://127.0.0.1:9911/local/user-token/media');
   const disk = await prepareMediaSource({id: 'disk', source: 'C:\\videos\\movie.mkv'});
-  assert.equal(new URL(disk.source).searchParams.get('path'), 'C:\\videos\\movie.mkv');
+  assert.equal(new URL(disk.source).pathname, '/local/test-token/movie.mkv');
   assert.deepEqual(native.calls.slice(0, 2), [['provider', 'source-a'], 'axios']);
 });

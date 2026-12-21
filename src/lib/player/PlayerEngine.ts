@@ -45,6 +45,8 @@ export interface PlayerEngineState {
   isLive?: boolean;
   isSeekable?: boolean;
   liveEdge?: number;
+  isEnded?: boolean;
+  supportsAudioDelay?: boolean;
 }
 
 export interface TorrentEpisodeMetadata {
@@ -63,6 +65,7 @@ export interface PlayerEngineOptions {
   subtitleIndex?: number | "off";
   subtitles?: { url?: string; uri?: string; language?: string; title?: string }[];
   speed?: number;
+  localBaseDir?: string;
   torrentEpisode?: TorrentEpisodeMetadata;
 }
 
@@ -85,4 +88,23 @@ export interface PlayerEngine {
   updateSubtitleSettings?(): Promise<void> | void;
   setProperty?(property:string,value:unknown):Promise<void>|void;
   destroy(): void;
+}
+
+export type ExternalSubtitleSource = NonNullable<PlayerEngineOptions["subtitles"]>[number];
+
+/** Concatenates subtitle lists, dropping entries without a URL and duplicates. */
+export function mergeExternalSubtitles(
+  ...lists: (ExternalSubtitleSource[] | null | undefined)[]
+): ExternalSubtitleSource[] {
+  const seen = new Set<string>();
+  const merged: ExternalSubtitleSource[] = [];
+  for (const list of lists) {
+    for (const sub of list || []) {
+      const url = sub?.uri || sub?.url;
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      merged.push(sub);
+    }
+  }
+  return merged;
 }

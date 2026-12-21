@@ -38,21 +38,6 @@ const FFPROBE_BIN_NAME: &str = "ffprobe";
 
 /// Cleans a file URL or path into a platform-appropriate local filesystem path or URL.
 pub fn clean_source(source: &str) -> String {
-    // If it's a local stream proxy URL like http://127.0.0.1:port/file?path=...
-    if (source.starts_with("http://127.0.0.1:") || source.starts_with("http://localhost:"))
-        && source.contains("/file?path=")
-    {
-        if let Some(pos) = source.find("/file?path=") {
-            let encoded_path = &source[pos + "/file?path=".len()..];
-            let decoded = urlencoding::decode(encoded_path)
-                .map(|cow| cow.into_owned())
-                .unwrap_or_else(|_| encoded_path.to_string());
-            if std::path::Path::new(&decoded).is_file() {
-                return decoded;
-            }
-        }
-    }
-
     if source.starts_with("file://") {
         #[cfg(target_os = "windows")]
         {
@@ -113,26 +98,53 @@ pub fn prepend_to_path_tokio(cmd: &mut tokio::process::Command, dir: &Path) {
     }
 }
 
-/// Returns candidate file names including potential Tauri target triple suffixes.
+/// Returns candidate file names including potential Tauri target triple suffixes,
+/// preferring the host's native architecture.
 fn get_candidate_names(base_name: &str) -> Vec<String> {
     #[allow(unused_mut)]
     let mut names = vec![base_name.to_string()];
 
     #[cfg(target_os = "windows")]
     {
-        names.push(format!("{}-x86_64-pc-windows-msvc.exe", base_name.trim_end_matches(".exe")));
-        names.push(format!("{}-aarch64-pc-windows-msvc.exe", base_name.trim_end_matches(".exe")));
+        let stem = base_name.trim_end_matches(".exe");
+        #[cfg(target_arch = "aarch64")]
+        {
+            names.push(format!("{}-aarch64-pc-windows-msvc.exe", stem));
+            names.push(format!("{}-x86_64-pc-windows-msvc.exe", stem));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            names.push(format!("{}-x86_64-pc-windows-msvc.exe", stem));
+            names.push(format!("{}-aarch64-pc-windows-msvc.exe", stem));
+        }
     }
     #[cfg(target_os = "linux")]
     {
-        names.push(format!("{}-x86_64-unknown-linux-gnu", base_name));
-        names.push(format!("{}-aarch64-unknown-linux-gnu", base_name));
+        #[cfg(target_arch = "aarch64")]
+        {
+            names.push(format!("{}-aarch64-unknown-linux-gnu", base_name));
+            names.push(format!("{}-x86_64-unknown-linux-gnu", base_name));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            names.push(format!("{}-x86_64-unknown-linux-gnu", base_name));
+            names.push(format!("{}-aarch64-unknown-linux-gnu", base_name));
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        names.push(format!("{}-x86_64-apple-darwin", base_name));
-        names.push(format!("{}-aarch64-apple-darwin", base_name));
-        names.push(format!("{}-universal-apple-darwin", base_name));
+        #[cfg(target_arch = "aarch64")]
+        {
+            names.push(format!("{}-aarch64-apple-darwin", base_name));
+            names.push(format!("{}-universal-apple-darwin", base_name));
+            names.push(format!("{}-x86_64-apple-darwin", base_name));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            names.push(format!("{}-x86_64-apple-darwin", base_name));
+            names.push(format!("{}-universal-apple-darwin", base_name));
+            names.push(format!("{}-aarch64-apple-darwin", base_name));
+        }
     }
 
     names
@@ -296,5 +308,16 @@ mod tests {
             Some(system.join(FFPROBE_BIN_NAME))
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn candidate_names_prioritize_host_architecture() {
+        let names = get_candidate_names(FFMPEG_BIN_NAME);
+        assert_eq!(names[0], FFMPEG_BIN_NAME);
+        if cfg!(target_arch = "aarch64") {
+            assert!(names[1].contains("aarch64"), "{names:?}");
+        } else if cfg!(target_arch = "x86_64") {
+            assert!(names[1].contains("x86_64"), "{names:?}");
+        }
     }
 }

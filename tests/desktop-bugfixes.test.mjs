@@ -108,7 +108,8 @@ test('Rust backend safety checks: main-window teardown guard, NAT64, loopback ff
   assert.match(publicNetRs, /0x00, 0x64, 0xff, 0x9b/);
   assert.match(streamRs, /is_loopback/);
   assert.match(streamRs, /route\("\/subtitle"/);
-  assert.match(streamRs, /parse_ffmpeg_source_video_pts_opt/);
+  assert.match(streamRs, /parse_ffmpeg_source_video_pts\(&text, seek_start\.unwrap_or\(0\.0\)\)/);
+  assert.match(probeRs, /\.arg\("-copyts"\)\s*\.arg\("-start_at_zero"\)/);
   assert.doesNotMatch(probeRs, /&clean_source\[\.\.clean_source\.len\(\)\.min\(80\)\]/);
   assert.match(probeRs, /kill_on_drop\(true\)/);
 

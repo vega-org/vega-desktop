@@ -79,6 +79,66 @@ function charToWin1252Byte(codeUnit: number): number {
  * UTF-8 that actually collapses mojibake sequences. Genuine UTF-8 text (including
  * French/German/Spanish accents and native non-Latin scripts) is left untouched.
  */
+function isPlausibleMojibakeRepair(bytes: Uint8Array, decoded: string): boolean {
+  for (let i = 0; i < decoded.length; i++) {
+    const cp = decoded.charCodeAt(i);
+    if ((cp < 0x20 && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) || (cp >= 0x7f && cp <= 0x9f) || cp === 0xfffd) {
+      return false;
+    }
+  }
+  let decodedNonAscii = 0;
+  for (const ch of decoded) if (ch.charCodeAt(0) >= 0x80) decodedNonAscii += 1;
+  let seq3Plus = 0;
+  let nonLatin2Byte = 0;
+  let hasAsciiLetter = false;
+  let hasTypo2Byte = false;
+  let hasSuspiciousScript = false;
+  let idx = 0;
+  while (idx < bytes.length) {
+    const b0 = bytes[idx];
+    if (b0 < 0x80) {
+      if ((b0 >= 0x41 && b0 <= 0x5a) || (b0 >= 0x61 && b0 <= 0x7a)) hasAsciiLetter = true;
+      idx += 1;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      const b1 = bytes[idx + 1];
+      const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+      // Typography bytes (quotes, dashes, ellipsis, guillemets) after a
+      // Latin letter usually mean genuine UTF-8 text, e.g. "CAFÉ”". The same
+      // bytes are also continuation bytes of everyday Cyrillic, Greek and
+      // Arabic letters ("Д", "λ", "م"), so only veto Latin-range results or
+      // a lone non-ASCII character.
+      if (
+        (cp < 0x0370 || decodedNonAscii <= 1) &&
+        (b1 === 0x84 || b1 === 0x85 || b1 === 0x8b ||
+          b1 === 0x91 || b1 === 0x92 || b1 === 0x93 || b1 === 0x94 ||
+          b1 === 0x96 || b1 === 0x97 || b1 === 0x9b || b1 === 0xab || b1 === 0xbb)
+      ) {
+        hasTypo2Byte = true;
+      }
+      if ((cp >= 0x0250 && cp <= 0x036f) || (cp >= 0x0700 && cp <= 0x07ff)) {
+        hasSuspiciousScript = true;
+      }
+      if (cp >= 0x0370) nonLatin2Byte += 1;
+      idx += 2;
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      seq3Plus += 1;
+      idx += 3;
+    } else {
+      seq3Plus += 1;
+      idx += 4;
+    }
+  }
+  if (seq3Plus === 0) {
+    if (hasSuspiciousScript || (hasTypo2Byte && (hasAsciiLetter || nonLatin2Byte > 0))) {
+      return false;
+    }
+    if (hasAsciiLetter && nonLatin2Byte === 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function repairMojibake(text: string): string {
   if (!text) return text;
 
@@ -129,7 +189,7 @@ export function repairMojibake(text: string): string {
 
       try {
         const decoded = strictUtf8.decode(bytes);
-        if (decoded.length < segment.length && !decoded.includes("\ufffd")) {
+        if (decoded.length < segment.length && isPlausibleMojibakeRepair(bytes, decoded)) {
           result += decoded;
           lineChanged = true;
           continue;
@@ -190,8 +250,7 @@ export function decodeSubtitleBytes(
 
   if (normalizedEncoding !== "auto") {
     try {
-      const decoded = stripBom(new TextDecoder(normalizedEncoding).decode(bytes));
-      return normalizedEncoding === "utf-8" ? repairMojibake(decoded) : decoded;
+      return stripBom(new TextDecoder(normalizedEncoding).decode(bytes));
     } catch {
       // Fall through to auto-detection if the browser doesn't recognize the label.
     }

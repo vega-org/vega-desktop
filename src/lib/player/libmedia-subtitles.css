@@ -1,9 +1,13 @@
 /* Desktop customization overrides text appearance. libmedia retains cue
    timing, line wrapping, alignment and subtitle selection. */
+/* Weight is inherited: libmedia puts ASS bold inline on the fragment span,
+   which wraps the [data-text] span when scale/skew tags are present. */
+.libmedia-surface .ASS-dialogue {
+  font-weight: var(--vega-sub-font-weight);
+}
 .libmedia-surface .ASS-dialogue [data-text] {
   font-family: var(--vega-sub-font-family) !important;
   font-size: var(--vega-sub-font-size) !important;
-  font-weight: var(--vega-sub-font-weight) !important;
   line-height: 1.2 !important;
   color: var(--vega-sub-color) !important;
   -webkit-text-stroke: var(--vega-sub-outline) !important;
@@ -15,6 +19,7 @@
 .libmedia-surface .ASS-dialogue [data-text]::after {
   display: none !important;
 }
-.libmedia-surface .ASS-dialogue {
+.libmedia-surface .ASS-dialogue[style*="--ass-align-v: 100%"],
+.libmedia-surface .ASS-dialogue[style*="--ass-align-v:100%"] {
   translate: 0 calc(-1 * var(--vega-sub-padding));
 }

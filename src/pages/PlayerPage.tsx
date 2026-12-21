@@ -545,11 +545,13 @@ const TvPlayer: React.FC<any> = ({
 
         if (isTorrentStream(stream)) {
           try {
-            playUrl = await resolveTorrentStreamUrl(playUrl, {
-              episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
-              episodeTitle: activeEpisode?.title,
-              seasonTitle: state.secondaryTitle,
-            });
+            playUrl = await resolveTorrentStreamUrl(playUrl, state.type !== "movie"
+              ? {
+                  episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
+                  episodeTitle: activeEpisode?.title,
+                  seasonTitle: state.secondaryTitle,
+                }
+              : undefined);
           } catch (e) {
             console.error(
               "Failed to resolve torrent stream for external player",
@@ -594,6 +596,7 @@ const TvPlayer: React.FC<any> = ({
       activeEpisode?.link,
       activeEpisode?.title,
       state.secondaryTitle,
+      state.type,
     ],
   );
 
@@ -763,7 +766,9 @@ const TvPlayer: React.FC<any> = ({
                         if (!allowed) return;
                       }
                       setSelectedStream(stream);
-                      handlePlayNative(stream);
+                      if (!stream.drm) {
+                        handlePlayNative(stream);
+                      }
                     }}
                   >
                     <span className="tv-server-play">
@@ -934,6 +939,12 @@ const DesktopPlayer: React.FC<any> = ({
   const prevStreamLinkRef = useRef<string | null>(null);
   const hasLoadedVideoRef = useRef(false);
   const loadedEpisodeRef = useRef<number | null>(null);
+  const loadingEpisodeRef = useRef<number | null>(null);
+  const [activeLoadKey, setActiveLoadKey] = useState<string | null>(null);
+  const tracksAtLoadStartRef = useRef<unknown>(null);
+  const [streamReloadNonce, setStreamReloadNonce] = useState(0);
+  const externalSubsRef = useRef(externalSubs);
+  externalSubsRef.current = externalSubs;
   const appliedAudioForStreamRef = useRef<string | null>(null);
   const appliedSubtitleForStreamRef = useRef<string | null>(null);
   const failedStreamsRef = useRef<Set<string>>(new Set());
@@ -1151,11 +1162,13 @@ const DesktopPlayer: React.FC<any> = ({
           if (!allowed) return;
         }
         toast("Preparing torrent stream for VLC...");
-        playUrl = await resolveTorrentStreamUrl(playUrl, {
-          episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
-          episodeTitle: activeEpisode?.title,
-          seasonTitle: state.secondaryTitle,
-        });
+        playUrl = await resolveTorrentStreamUrl(playUrl, state.type !== "movie"
+          ? {
+              episodeLink: activeEpisode?.sourceLink || activeEpisode?.link,
+              episodeTitle: activeEpisode?.title,
+              seasonTitle: state.secondaryTitle,
+            }
+          : undefined);
       }
       const vlcTarget = await prepareVlcPlaybackTarget(
         playUrl,
@@ -1180,6 +1193,7 @@ const DesktopPlayer: React.FC<any> = ({
     activeEpisode?.link,
     activeEpisode?.title,
     state.secondaryTitle,
+    state.type,
   ]);
 
   const copyStreamLink = useCallback(async () => {
@@ -1269,6 +1283,9 @@ const DesktopPlayer: React.FC<any> = ({
       appliedAudioForStreamRef.current = null;
       appliedSubtitleForStreamRef.current = null;
       setSelectedStream(stream);
+      if (isManual) {
+        setStreamReloadNonce((n) => n + 1);
+      }
     },
     [setSelectedStream],
   );
@@ -1374,6 +1391,9 @@ const DesktopPlayer: React.FC<any> = ({
       }
     },
     onFileLoaded: () => {
+      if (loadingEpisodeRef.current !== null && loadingEpisodeRef.current !== activeEpisodeIndex) {
+        return;
+      }
       hasLoadedVideoRef.current = true;
       loadedEpisodeRef.current = activeEpisodeIndex;
       if (playbackRateRef.current && playbackRateRef.current !== 1.0) {
@@ -1519,17 +1539,33 @@ const DesktopPlayer: React.FC<any> = ({
     setSelectedEngine("builtin");
   }, [useMpvEngine, mpvPlayer.initializationError, toast]);
 
+  const prevEngineSpeedRef = useRef<number | null>(null);
   useEffect(() => {
-    if (mpv.speed && Math.abs(mpv.speed - playbackRate) > 0.01) {
-      setPlaybackRate(mpv.speed);
+    // A new engine starts at 1x; reapply the saved rate instead of adopting it.
+    prevEngineSpeedRef.current = null;
+  }, [activeEngine]);
+  useEffect(() => {
+    if (!mpv.isInitialized) return;
+    if (prevEngineSpeedRef.current === null) {
+      prevEngineSpeedRef.current = mpv.speed;
+      if (playbackRateRef.current !== 1.0 && Math.abs(mpv.speed - playbackRateRef.current) > 0.01) {
+        mpv.setPlaybackSpeed(playbackRateRef.current);
+      }
+      return;
     }
-  }, [mpv.speed]);
+    if (mpv.speed !== prevEngineSpeedRef.current) {
+      prevEngineSpeedRef.current = mpv.speed;
+      if (mpv.speed && Math.abs(mpv.speed - playbackRate) > 0.01) {
+        setPlaybackRate(mpv.speed);
+      }
+    }
+  }, [activeEngine, mpv.isInitialized, mpv.speed]);
 
   useEffect(() => {
-    if (playbackRate !== 1.0) {
-      mpv.setPlaybackSpeed(playbackRate);
+    if (mpv.isInitialized && playbackRateRef.current !== 1.0) {
+      mpv.setPlaybackSpeed(playbackRateRef.current);
     }
-  }, []);
+  }, [mpv.isInitialized]);
 
   const { handleProgress } = usePlayerProgress({
     activeEpisode,
@@ -1689,9 +1725,155 @@ const DesktopPlayer: React.FC<any> = ({
     isPip,
   ]);
 
+  const currentLoadKey = useMemo(() => {
+    if (!selectedStream?.link) return null;
+    const episodeLink = activeEpisode?.sourceLink || activeEpisode?.link || "";
+    const episodeTitle = activeEpisode?.title || "";
+    return JSON.stringify([
+      activeEngine,
+      selectedStream.link,
+      selectedStream.server,
+      Boolean(selectedStream.drm),
+      episodeLink,
+      episodeTitle,
+      streamReloadNonce,
+    ]);
+  }, [
+    activeEngine,
+    selectedStream?.link,
+    selectedStream?.server,
+    selectedStream?.drm,
+    activeEpisode?.sourceLink,
+    activeEpisode?.link,
+    activeEpisode?.title,
+    streamReloadNonce,
+  ]);
+
+  useEffect(() => {
+    if (!mpv.isInitialized || streamLoading || !selectedStream?.link || !currentLoadKey) return;
+    if (
+      streamData.length > 0 &&
+      !streamData.some((s: any) => s?.link === selectedStream.link)
+    ) {
+      return;
+    }
+    const episodeLink = activeEpisode?.sourceLink || activeEpisode?.link || "";
+    const episodeTitle = activeEpisode?.title || "";
+    const loadKey = currentLoadKey;
+    if (prevStreamLinkRef.current === loadKey) return;
+    prevStreamLinkRef.current = loadKey;
+    loadedEpisodeRef.current = null;
+    loadingEpisodeRef.current = activeEpisodeIndex;
+    let cancelled = false;
+    let awaitingConsent = false;
+    const consentController = new AbortController();
+
+    (async () => {
+      const allSubs = [
+        ...(selectedStream.subtitles || []),
+        ...(externalSubsRef.current || []),
+      ];
+      const seen = new Set<string>();
+      const subs = allSubs.filter((sub) => {
+        const url = sub.url || sub.uri;
+        if (!url || seen.has(url)) return false;
+        seen.add(url);
+        return true;
+      });
+      try {
+        if (isTorrentStream(selectedStream)) {
+          if (isTauriRuntime() && !settingsStorage.isTorrentEnabled()) {
+            awaitingConsent = true;
+            const allowed = await ensureTorrentEnabled("play", {
+              signal: consentController.signal,
+            });
+            awaitingConsent = false;
+            if (!allowed) {
+              if (cancelled) return;
+              if (prevStreamLinkRef.current === loadKey) {
+                prevStreamLinkRef.current = null;
+              }
+              if (!hasLoadedVideoRef.current) {
+                navigate(-1);
+              }
+              return;
+            }
+          }
+          if (cancelled) return;
+          toast("Connecting to torrent...", 3500);
+        }
+        const torrentEpisode =
+          state.type !== "movie"
+            ? {
+                episodeLink: episodeLink || undefined,
+                episodeTitle: episodeTitle || undefined,
+                seasonTitle: state.secondaryTitle,
+              }
+            : undefined;
+        // Tracks present now belong to the previous load; the preference
+        // effect waits until the engine reports a new list.
+        tracksAtLoadStartRef.current = mpvRef.current.tracks;
+        setActiveLoadKey(loadKey);
+        await mpv.loadFile(
+          selectedStream.link,
+          selectedStream.headers,
+          subs,
+          selectedStream.type,
+          selectedStream.localBaseDir,
+          selectedStream.drm,
+          torrentEpisode,
+        );
+      } catch (err: any) {
+        if (err instanceof TorrentDisabledError) {
+          if (!cancelled) {
+            if (prevStreamLinkRef.current === loadKey) {
+              prevStreamLinkRef.current = null;
+            }
+            if (!hasLoadedVideoRef.current) {
+              navigate(-1);
+            }
+          }
+          return;
+        }
+        console.error("loadFile failed:", err);
+        handlePlaybackError(err?.message || "Failed to load stream");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      consentController.abort();
+      if (awaitingConsent && prevStreamLinkRef.current === loadKey) {
+        prevStreamLinkRef.current = null;
+      }
+    };
+  }, [
+    mpv.isInitialized,
+    streamLoading,
+    streamData,
+    currentLoadKey,
+    selectedStream?.link,
+    selectedStream?.headers,
+    selectedStream?.subtitles,
+    selectedStream?.type,
+    selectedStream?.localBaseDir,
+    selectedStream?.drm,
+    activeEpisode?.sourceLink,
+    activeEpisode?.link,
+    activeEpisode?.title,
+    activeEpisodeIndex,
+    state.secondaryTitle,
+    state.type,
+    activeEngine,
+    mpv.loadFile,
+    handlePlaybackError,
+    navigate,
+  ]);
+
   // Apply saved audio and subtitle track preferences once per new stream/episode
   useEffect(() => {
-    if (!mpv.isInitialized || !selectedStream?.link) return;
+    if (!mpv.isInitialized || !selectedStream?.link || !currentLoadKey || activeLoadKey !== currentLoadKey) return;
+    if (mpv.tracks.length === 0 || mpv.tracks === tracksAtLoadStartRef.current) return;
     const streamLink = selectedStream.link;
 
     // 1. Audio track matching
@@ -1784,16 +1966,19 @@ const DesktopPlayer: React.FC<any> = ({
       }
     }
   }, [
+    mpv.tracks,
     mpv.audioTracks,
     mpv.subtitleTracks,
     selectedStream?.link,
+    currentLoadKey,
+    activeLoadKey,
     mpv.isInitialized,
     state,
   ]);
 
   // Sync external subtitles dynamically as they resolve
   useEffect(() => {
-    if (!mpv.isInitialized) return;
+    if (!mpv.isInitialized || !currentLoadKey || activeLoadKey !== currentLoadKey) return;
     const allSubs = [
       ...(selectedStream?.subtitles || []),
       ...(externalSubs || []),
@@ -1810,121 +1995,11 @@ const DesktopPlayer: React.FC<any> = ({
     }
   }, [
     mpv.isInitialized,
+    currentLoadKey,
+    activeLoadKey,
     selectedStream?.subtitles,
     externalSubs,
     mpv.setExternalSubtitles,
-  ]);
-
-  useEffect(() => {
-    if (!mpv.isInitialized || streamLoading || !selectedStream?.link) return;
-    if (
-      streamData.length > 0 &&
-      !streamData.some((s: any) => s?.link === selectedStream.link)
-    ) {
-      return;
-    }
-    const episodeLink = activeEpisode?.sourceLink || activeEpisode?.link || "";
-    const episodeTitle = activeEpisode?.title || "";
-    const loadKey = JSON.stringify([
-      activeEngine,
-      selectedStream.link,
-      selectedStream.server,
-      Boolean(selectedStream.drm),
-      episodeLink,
-      episodeTitle,
-    ]);
-    if (prevStreamLinkRef.current === loadKey) return;
-    prevStreamLinkRef.current = loadKey;
-    loadedEpisodeRef.current = null;
-    let cancelled = false;
-    const consentController = new AbortController();
-
-    (async () => {
-      const allSubs = [
-        ...(selectedStream.subtitles || []),
-        ...(externalSubs || []),
-      ];
-      const seen = new Set<string>();
-      const subs = allSubs.filter((sub) => {
-        const url = sub.url || sub.uri;
-        if (!url || seen.has(url)) return false;
-        seen.add(url);
-        return true;
-      });
-      try {
-        if (isTorrentStream(selectedStream)) {
-          if (isTauriRuntime() && !settingsStorage.isTorrentEnabled()) {
-            const allowed = await ensureTorrentEnabled("play", {
-              signal: consentController.signal,
-            });
-            if (!allowed) {
-              if (cancelled) return;
-              if (prevStreamLinkRef.current === loadKey) {
-                prevStreamLinkRef.current = null;
-              }
-              if (!hasLoadedVideoRef.current) {
-                navigate(-1);
-              }
-              return;
-            }
-          }
-          if (cancelled) return;
-          toast("Connecting to torrent...", 3500);
-        }
-        const torrentEpisode = {
-          episodeLink: episodeLink || undefined,
-          episodeTitle: episodeTitle || undefined,
-          seasonTitle: state.secondaryTitle,
-        };
-        await mpv.loadFile(
-          selectedStream.link,
-          selectedStream.headers,
-          subs,
-          selectedStream.type,
-          selectedStream.localBaseDir,
-          selectedStream.drm,
-          torrentEpisode,
-        );
-      } catch (err: any) {
-        if (err instanceof TorrentDisabledError) {
-          if (!cancelled) {
-            if (prevStreamLinkRef.current === loadKey) {
-              prevStreamLinkRef.current = null;
-            }
-            if (!hasLoadedVideoRef.current) {
-              navigate(-1);
-            }
-          }
-          return;
-        }
-        console.error("loadFile failed:", err);
-        handlePlaybackError(err?.message || "Failed to load stream");
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      consentController.abort();
-    };
-  }, [
-    mpv.isInitialized,
-    streamLoading,
-    streamData,
-    selectedStream?.link,
-    selectedStream?.headers,
-    selectedStream?.subtitles,
-    selectedStream?.type,
-    selectedStream?.localBaseDir,
-    selectedStream?.drm,
-    activeEpisode?.sourceLink,
-    activeEpisode?.link,
-    activeEpisode?.title,
-    state.secondaryTitle,
-    activeEngine,
-    externalSubs,
-    mpv.loadFile,
-    handlePlaybackError,
-    navigate,
   ]);
 
   useEffect(() => {
@@ -2290,6 +2365,8 @@ const DesktopPlayer: React.FC<any> = ({
 
   const mpvRef = useRef(mpv);
   mpvRef.current = mpv;
+  const useMpvEngineRef = useRef(useMpvEngine);
+  useMpvEngineRef.current = useMpvEngine;
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
   const showControlsRef = useRef(showControls);
@@ -2329,9 +2406,10 @@ const DesktopPlayer: React.FC<any> = ({
       }
       revealControls();
       const currentVol = mpvRef.current.volume;
+      const maxVol = useMpvEngineRef.current ? 200 : 100;
       const newVol =
         e.deltaY < 0
-          ? Math.min(200, currentVol + 5)
+          ? Math.min(maxVol, currentVol + 5)
           : Math.max(0, currentVol - 5);
       mpvRef.current.setVolumeLevel(newVol);
       toast(`Volume: ${Math.round(newVol)}%`);
@@ -2476,7 +2554,8 @@ const DesktopPlayer: React.FC<any> = ({
           if (tvMode && showControlsRef.current) break;
           e.preventDefault();
           const curVol = mpvRef.current.volume;
-          const newVol = Math.min(200, curVol + 5);
+          const maxVol = useMpvEngineRef.current ? 200 : 100;
+          const newVol = Math.min(maxVol, curVol + 5);
           mpvRef.current.setVolumeLevel(newVol);
           toast(`Volume: ${Math.round(newVol)}%`);
           revealControls();
@@ -2555,6 +2634,11 @@ const DesktopPlayer: React.FC<any> = ({
         case "z":
         case "[": {
           e.preventDefault();
+          if (!mpvRef.current.supportsAudioDelay) {
+            toast("Audio sync adjustment is unavailable for this stream.");
+            revealControls();
+            break;
+          }
           const step = e.shiftKey ? 250 : 50;
           const newDelay = (mpvRef.current.audioDelay || 0) - step;
           mpvRef.current.setAudioDelay?.(newDelay);
@@ -2565,6 +2649,11 @@ const DesktopPlayer: React.FC<any> = ({
         case "x":
         case "]": {
           e.preventDefault();
+          if (!mpvRef.current.supportsAudioDelay) {
+            toast("Audio sync adjustment is unavailable for this stream.");
+            revealControls();
+            break;
+          }
           const step = e.shiftKey ? 250 : 50;
           const newDelay = (mpvRef.current.audioDelay || 0) + step;
           mpvRef.current.setAudioDelay?.(newDelay);
@@ -2758,7 +2847,9 @@ const DesktopPlayer: React.FC<any> = ({
       style={{
         // mpv draws under the webview: let it show through once playing.
         backgroundColor:
-          useMpvEngine && mpv.currentTime > 0 ? "transparent" : "#000",
+          useMpvEngine && (mpv.currentTime > 0 || mpv.videoHeight > 0 || mpv.duration > 0)
+            ? "transparent"
+            : "#000",
       }}
       {...(isPip ? { "data-tauri-drag-region": true } : {})}
     >
@@ -2955,11 +3046,14 @@ const DesktopPlayer: React.FC<any> = ({
           subtitleTracks={mpv.subtitleTracks}
           videoTracks={mpv.videoTracks}
           audioDelay={mpv.audioDelay}
-          onAudioDelayChange={(delayMs) => {
-            if(activeEngine === "libmedia"){toast("Audio sync adjustment is unavailable with Libmedia.");return;}
-            mpv.setAudioDelay?.(delayMs);
-            toast(`Audio Sync: ${delayMs > 0 ? `+${delayMs}` : delayMs}ms`);
-          }}
+          onAudioDelayChange={
+            mpv.supportsAudioDelay
+              ? (delayMs) => {
+                  mpv.setAudioDelay?.(delayMs);
+                  toast(`Audio Sync: ${delayMs > 0 ? `+${delayMs}` : delayMs}ms`);
+                }
+              : undefined
+          }
           subtitleDelay={mpv.subtitleDelay}
           onSubtitleDelayChange={(delayMs) => {
             mpv.setSubtitleDelay?.(delayMs);

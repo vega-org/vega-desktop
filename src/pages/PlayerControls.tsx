@@ -258,6 +258,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   const trackRef = useRef<HTMLDivElement>(null);
   const previewTimerRef = useRef<number | null>(null);
   const previewRequestRef = useRef(0);
+  const thumbnailEpochRef = useRef(0);
   const pendingPreviewBucketRef = useRef<number | null>(null);
   const queuedPreviewBucketRef = useRef<number | null>(null);
   const draggingTimelineRef = useRef(false);
@@ -324,11 +325,15 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   }, [visible, tvMode, focusSelf]);
 
   useEffect(() => {
+    thumbnailEpochRef.current += 1;
     thumbnailCacheRef.current.clear();
     pendingSeekRef.current = null;
     setPendingSeekTime(null);
-    if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
-    seekCommitTimerRef.current = null;
+    if (seekCommitTimerRef.current) {
+      clearTimeout(seekCommitTimerRef.current);
+      seekCommitTimerRef.current = null;
+      onScrubbingChange?.(false);
+    }
     pendingPreviewBucketRef.current = null;
     queuedPreviewBucketRef.current = null;
     previewRequestRef.current += 1;
@@ -467,9 +472,44 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
       if (pendingSeekTimerRef.current) {
         clearTimeout(pendingSeekTimerRef.current);
       }
-      if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
+      if (seekCommitTimerRef.current) {
+        clearTimeout(seekCommitTimerRef.current);
+        seekCommitTimerRef.current = null;
+        onScrubbingChange?.(false);
+      }
     };
   }, []);
+
+  const drainPreviewQueue = useCallback(() => {
+    if (!onRequestThumbnail || pendingPreviewBucketRef.current !== null) return;
+    const nextBucket = queuedPreviewBucketRef.current;
+    queuedPreviewBucketRef.current = null;
+    if (nextBucket === null || thumbnailCacheRef.current.get(nextBucket) !== undefined) return;
+    const epoch = thumbnailEpochRef.current;
+    const requestId = ++previewRequestRef.current;
+    pendingPreviewBucketRef.current = nextBucket;
+    onRequestThumbnail(nextBucket)
+      .then((img) => {
+        if (thumbnailEpochRef.current !== epoch) return;
+        thumbnailCacheRef.current.set(nextBucket, img);
+        if (previewRequestRef.current === requestId) {
+          setTimelinePreview((current) =>
+            current?.bucket === nextBucket ? { ...current, image: img } : current,
+          );
+        }
+      })
+      .catch(() => {
+        if (thumbnailEpochRef.current === epoch) {
+          thumbnailCacheRef.current.set(nextBucket, null);
+        }
+      })
+      .finally(() => {
+        if (thumbnailEpochRef.current === epoch) {
+          pendingPreviewBucketRef.current = null;
+          drainPreviewQueue();
+        }
+      });
+  }, [onRequestThumbnail]);
 
   const updateTimelinePreview = useCallback(
     (e: MouseEvent | React.MouseEvent) => {
@@ -498,54 +538,13 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
       }));
 
       if (cached === undefined && onRequestThumbnail) {
-        if (pendingPreviewBucketRef.current === null) {
-          pendingPreviewBucketRef.current = bucket;
-          const requestId = ++previewRequestRef.current;
-          onRequestThumbnail(bucket)
-            .then((img) => {
-              thumbnailCacheRef.current.set(bucket, img);
-              if (previewRequestRef.current === requestId) {
-                setTimelinePreview((current) =>
-                  current?.bucket === bucket
-                    ? { ...current, image: img }
-                    : current,
-                );
-              }
-            })
-            .finally(() => {
-              pendingPreviewBucketRef.current = null;
-              const nextBucket = queuedPreviewBucketRef.current;
-              queuedPreviewBucketRef.current = null;
-              if (
-                nextBucket !== null &&
-                thumbnailCacheRef.current.get(nextBucket) === undefined
-              ) {
-                pendingPreviewBucketRef.current = nextBucket;
-                const nextRequestId = ++previewRequestRef.current;
-                onRequestThumbnail(nextBucket)
-                  .then((img) => {
-                    thumbnailCacheRef.current.set(nextBucket, img);
-                    if (previewRequestRef.current === nextRequestId) {
-                      setTimelinePreview((current) =>
-                        current?.bucket === nextBucket
-                          ? { ...current, image: img }
-                          : current,
-                      );
-                    }
-                  })
-                  .finally(() => {
-                    pendingPreviewBucketRef.current = null;
-                  });
-              }
-            });
-        } else {
-          queuedPreviewBucketRef.current = bucket;
-        }
+        queuedPreviewBucketRef.current = bucket;
+        drainPreviewQueue();
       }
 
       return time;
     },
-    [effectiveDuration, onRequestThumbnail],
+    [effectiveDuration, onRequestThumbnail, drainPreviewQueue],
   );
 
   const handleTrackPointerDown = useCallback(
@@ -759,6 +758,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   if (seekCommitTimerRef.current) {
                     clearTimeout(seekCommitTimerRef.current);
                     seekCommitTimerRef.current = null;
+                    onScrubbingChange?.(false);
                   }
                   pendingSeekRef.current = null;
                   setPendingSeekTime(null);
