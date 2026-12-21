@@ -4,7 +4,10 @@ import {
   type ExternalListData,
   type ExternalListItem,
 } from "../library/externalListTypes";
-import { getTrackerConnection } from "../tracking/trackerAccounts";
+import {
+  getTrackerConnection,
+  supportsTrackerAccounts,
+} from "../tracking/trackerAccounts";
 import {
   defaultAniListSort,
   getCurrentAnimeSeason,
@@ -213,7 +216,11 @@ export async function fetchAniListMySequelsPage(
 ): Promise<FeedPageResult> {
   const connection = await getTrackerConnection("anilist").catch(() => undefined);
   if (!connection) {
-    throw new Error("Connect AniList in Social & Tracking to view your sequels.");
+    throw new Error(
+      supportsTrackerAccounts()
+        ? "Connect AniList in Social & Tracking to view your sequels."
+        : "Personal AniList catalogs require the installed desktop app.",
+    );
   }
   const list = await fetchConnectedList("anilist", signal);
   return fetchMySequelsPage(list, page, signal);

@@ -711,3 +711,33 @@ test("local watched progress, forgetLocalImports, and deleteLocalEpisodes behave
   await deleteLocalEpisodes(title.id, [title.episodes[1].uri], undefined, async () => {});
   assert.equal(useLocalContentStore.getState().titles.length, 0);
 });
+
+test("public list imports return web-safe messages without Social & Tracking on non-Tauri builds", async () => {
+  driver.tauri = false;
+  try {
+    await assert.rejects(
+      () =>
+        fetchImportedList({
+          id: "m-web",
+          service: "myanimelist",
+          name: "Bob",
+          createdAt: 1,
+          target: { type: "mal-user", username: "bob" },
+        }),
+      (err) => err instanceof Error && /unavailable in this web build/i.test(err.message) && !/Social & Tracking/.test(err.message),
+    );
+    await assert.rejects(
+      () =>
+        fetchImportedList({
+          id: "t-web",
+          service: "trakt",
+          name: "Alice",
+          createdAt: 1,
+          target: { type: "trakt-user", username: "alice" },
+        }),
+      (err) => err instanceof Error && /unavailable in this web build/i.test(err.message) && !/Social & Tracking/.test(err.message),
+    );
+  } finally {
+    driver.tauri = true;
+  }
+});

@@ -33,12 +33,72 @@
 }
 
 @media (min-width: 641px) and (max-width: 1024px) {
+  .web-app .layout-root.layout-sidebar-glass .layout-content {
+    padding-left: var(--spacing-gutter);
+  }
+
   .web-app .sidebar,
   .web-app .sidebar:not(.collapsed),
   .web-app .sidebar.collapsed {
     width: 76px;
     flex-basis: 76px;
     padding-inline: 6px;
+  }
+
+  .web-app .sidebar.sidebar-glass {
+    position: sticky;
+    top: 0;
+    left: auto;
+    width: 76px;
+    flex: 0 0 76px;
+    height: 100%;
+    max-height: none;
+    padding: 8px 6px 12px;
+    transform: none;
+    border: 0;
+    border-right: 1px solid var(--outline-variant);
+    border-radius: 0;
+    background: var(--surface-container-lowest);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .web-app .sidebar.sidebar-glass .sidebar-nav {
+    flex: 1;
+    padding-top: 4px;
+  }
+
+  .web-app .sidebar.sidebar-glass .nav-group {
+    gap: 4px;
+  }
+
+  .web-app .sidebar.sidebar-glass .nav-group-utility {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--outline-variant);
+  }
+
+  .web-app .sidebar.sidebar-glass .nav-item {
+    width: 100%;
+    min-height: 60px;
+    border-radius: var(--rounded-DEFAULT);
+  }
+
+  .web-app .sidebar.sidebar-glass .nav-indicator {
+    inset: 2px 0;
+    border-radius: var(--rounded-DEFAULT);
+  }
+
+  .web-app .sidebar.sidebar-glass .nav-label {
+    position: static;
+    width: 100%;
+    height: auto;
+    clip-path: none;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 14px;
+    text-overflow: ellipsis;
   }
 
   .web-app .sidebar .sidebar-brand { justify-content: center; }
@@ -105,6 +165,10 @@
 }
 
 @media (max-width: 640px) {
+  .web-app .layout-root.layout-sidebar-glass .layout-content {
+    padding-left: var(--spacing-gutter);
+  }
+
   /* The five existing destinations become a persistent touch navigation bar. */
   .web-app .layout-root { padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
   .web-app .sidebar,
@@ -118,6 +182,64 @@
     border-right: 0;
     border-top: 1px solid var(--outline-variant);
     z-index: 110;
+  }
+  .web-app .sidebar.sidebar-glass {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: calc(68px + env(safe-area-inset-bottom, 0px));
+    max-height: none;
+    padding: 4px max(6px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(6px, env(safe-area-inset-left, 0px));
+    overflow-y: visible;
+    transform: none;
+    border: 0;
+    border-top: 1px solid var(--outline-variant);
+    border-radius: 0;
+    background: var(--surface-container-lowest);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  .web-app .sidebar.sidebar-glass .sidebar-nav {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+  .web-app .sidebar.sidebar-glass .nav-group,
+  .web-app .sidebar.sidebar-glass .nav-group-utility {
+    display: contents;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .web-app .sidebar.sidebar-glass .nav-item {
+    width: 100%;
+    min-width: 0;
+    min-height: 56px;
+    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 0;
+    border-radius: var(--rounded-DEFAULT);
+    text-align: center;
+  }
+  .web-app .sidebar.sidebar-glass .nav-indicator {
+    inset: 2px;
+    border-radius: var(--rounded-DEFAULT);
+  }
+  .web-app .sidebar.sidebar-glass .nav-label {
+    position: static;
+    width: 100%;
+    height: auto;
+    clip-path: none;
+    overflow: hidden;
+    font-size: 10px;
+    line-height: 15px;
+    text-overflow: ellipsis;
   }
   .web-app .sidebar .sidebar-brand { display: none; }
   .web-app .sidebar .sidebar-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0; }

@@ -62,6 +62,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({
   const [remoteTabs, setRemoteTabs] = useState<
     Partial<Record<ExternalListService, ExternalListTab[]>>
   >({});
+  const canUseAccounts = supportsTrackerAccounts();
 
   useEffect(() => subscribeTrackerAccounts(() => setTrackingRev((r) => r + 1)), []);
 
@@ -188,7 +189,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({
                     ))}
                   </div>
 
-                  {service !== "tmdb" && (
+                  {canUseAccounts && service !== "tmdb" && (
                     <div className="feed-option-group">
                       <p className="feed-option-label">My Lists</p>
                       {connectedName && service === "anilist" && (
