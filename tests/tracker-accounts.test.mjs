@@ -93,7 +93,7 @@ const mappingsUrl = await compile("mappings.ts", {
 const manualUrl = await compile("manualTracking.ts", {
   ...adapterImports, "../storage": storageUrl, "./mappings": mappingsUrl,
   "./anime": await compile("anime.ts", adapterImports),
-  "./trakt": await compile("trakt.ts", { ...adapterImports, "../storage": storageUrl }),
+  "./trakt": await compile("trakt.ts", { ...adapterImports, "../storage": storageUrl, "./traktPoster": await compile("traktPoster.ts", {}) }),
 });
 const { convertEpisode, mappedEntry } = await import(mappingsUrl);
 const { applyTrackingWrites, earlierUnwatched, resolveManualMatch, saveMatch, setAnimeCombined, setAnimeOnly, trackerChoices } =

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LuSearch, LuX } from "react-icons/lu";
+import { LuClapperboard, LuSearch, LuX } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
 import { trackerFor } from "../../lib/tracking/manualTracking";
 import type { TrackerConnection } from "../../lib/tracking/trackerAccounts";
@@ -57,9 +57,14 @@ export function TrackingMatchSearch({
       {!results.isFetching && results.data?.length === 0 && <p className="tracking-note">No matches found.</p>}
       <div className="tracking-match-results">
         {results.data?.map(match => (
-          <FocusableButton className="tracking-match-result" key={match.id} onClick={() => onChoose(match)}>
-            <strong>{match.title}{match.year ? ` (${match.year})` : ""}</strong>
-            {match.overview && <small>{match.overview}</small>}
+          <FocusableButton className="tracking-match-result has-poster" key={match.id} onClick={() => onChoose(match)}>
+            <span className="tracking-match-poster">
+              {match.poster ? <img src={match.poster} alt="" loading="lazy" /> : <LuClapperboard size={18} />}
+            </span>
+            <span className="tracking-match-text">
+              <strong>{match.title}{match.year ? ` (${match.year})` : ""}</strong>
+              {match.overview && <small>{match.overview}</small>}
+            </span>
           </FocusableButton>
         ))}
       </div>

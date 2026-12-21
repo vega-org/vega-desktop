@@ -1,3 +1,4 @@
+import { traktPoster } from "../tracking/traktPoster";
 import { isTauriRuntime } from "../../platform/host";
 import { platformFetch } from "../../platform/network";
 import {
@@ -612,22 +613,7 @@ type TraktLikedListRaw = {
   list?: TraktListSummary;
 };
 
-export function traktPoster(media: TraktMediaRaw): string | undefined {
-  const poster = media.images?.poster?.[0]?.trim();
-  if (poster) {
-    const candidate = `https://${poster.replace(/^https?:\/\//i, "")}`;
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === "https:") return parsed.href;
-    } catch {
-      // Fall through to metahub poster.
-    }
-  }
-  if (media.ids.imdb && /^tt\d+$/.test(media.ids.imdb)) {
-    return `https://images.metahub.space/poster/small/${media.ids.imdb}/img`;
-  }
-  return undefined;
-}
+export { traktPoster };
 
 export function traktWebUrl(kind: "movie" | "series", id: number, slug?: string): string {
   if (slug) return `https://trakt.tv/${kind === "movie" ? "movies" : "shows"}/${encodeURIComponent(slug)}`;

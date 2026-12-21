@@ -1,10 +1,12 @@
 import { withTrackerConnection, type TrackerConnection } from "./trackerAccounts";
 import { requestTrackerJson, TrackerHttpError } from "./trackerAuth";
 import { cacheStorage } from "../storage";
+import { traktPoster } from "./traktPoster";
 import { InvalidTrackingUpdate, validTrackerId, type ManualTracker, type ScrobbleEvent, type TrackingAction, type TrackingEpisode, type TrackingMatch, type TrackingTitle } from "./types";
 
 type Media = {
-  ids?: { trakt?: number; slug?: string };
+  ids?: { trakt?: number; slug?: string; imdb?: string };
+  images?: { poster?: string[] };
   title: string;
   year?: number;
   overview?: string;
@@ -22,7 +24,7 @@ function matchMedia(media: Media | undefined, kind: TrackingTitle["kind"]): Trac
   if (!id || typeof media?.title !== "string") return;
   const slug = media.ids?.slug;
   return {
-    id, kind, title: media.title, year: media.year, overview: media.overview,
+    id, kind, title: media.title, year: media.year, overview: media.overview, poster: traktPoster(media),
     url: slug
       ? `https://trakt.tv/${segment(kind)}/${encodeURIComponent(slug)}`
       : `https://trakt.tv/search/trakt/${id}?id_type=${mediaType(kind)}`,
@@ -185,13 +187,13 @@ export const traktTracker: ManualTracker = {
     ] as const;
     for (const [source, id] of sources) {
       if (!id) continue;
-      const results = await traktRequest<Result[]>(connection, `search/${source}/${id}?type=${type}&extended=full`, signal);
+      const results = await traktRequest<Result[]>(connection, `search/${source}/${id}?type=${type}&extended=full,images`, signal);
       const found = matchResults(results, title.kind);
       if (found.length === 1) return found[0];
     }
   },
   async search(connection, title, query, page, signal) {
-    const params = new URLSearchParams({ query, extended: "full", limit: "10", page: String(page) });
+    const params = new URLSearchParams({ query, extended: "full,images", limit: "10", page: String(page) });
     return matchResults(await traktRequest<Result[]>(connection, `search/${mediaType(title.kind)}?${params}`, signal), title.kind);
   },
   async progress(connection, match, signal) {

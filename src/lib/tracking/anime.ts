@@ -27,6 +27,7 @@ type AniTitle = {
   seasonYear?: number;
   description?: string;
   isAdult?: boolean;
+  coverImage?: { medium?: string; large?: string };
   episodes?: number;
   mediaListEntry?: { id: number; status: string; progress: number; score?: number };
 };
@@ -35,13 +36,14 @@ type MalTitle = {
   title: string;
   start_date?: string;
   synopsis?: string;
+  main_picture?: { medium?: string; large?: string };
   media_type?: string;
   num_episodes?: number;
   my_list_status?: { status: string; is_rewatching?: boolean; num_episodes_watched: number; score?: number };
 };
 
-const mediaFields = "id idMal title{english romaji} seasonYear description(asHtml:false) isAdult";
-const malFields = "media_type,start_date,synopsis";
+const mediaFields = "id idMal title{english romaji} seasonYear description(asHtml:false) isAdult coverImage{medium}";
+const malFields = "media_type,start_date,synopsis,main_picture";
 const malBase = "https://api.myanimelist.net/v2/";
 
 function graph<T>(
@@ -80,7 +82,7 @@ function aniMatch(media: AniTitle | undefined, kind: TrackingTitle["kind"]): Tra
   const id = validTrackerId(media?.id);
   const title = media?.title?.english || media?.title?.romaji;
   if (!id || !title || media?.isAdult) return;
-  return { id, kind, title, year: media?.seasonYear, malId: validTrackerId(media?.idMal),
+  return { id, kind, title, year: media?.seasonYear, malId: validTrackerId(media?.idMal), poster: media?.coverImage?.medium,
     overview: media?.description?.replace(/<[^>]*>/g, "").slice(0, 300), url: `https://anilist.co/anime/${id}` };
 }
 
@@ -88,7 +90,7 @@ function malMatch(media: MalTitle | undefined, kind: TrackingTitle["kind"]): Tra
   const id = validTrackerId(media?.id);
   if (!id || typeof media?.title !== "string") return;
   return {
-    id, kind, title: media.title, year: Number(media.start_date?.slice(0, 4)) || undefined,
+    id, kind, title: media.title, year: Number(media.start_date?.slice(0, 4)) || undefined, poster: media.main_picture?.medium,
     overview: media.synopsis?.slice(0, 300), url: `https://myanimelist.net/anime/${id}`,
   };
 }

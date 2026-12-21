@@ -774,3 +774,32 @@
     animation: none;
   }
 }
+
+.tracking-match-result.has-poster {
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.tracking-match-poster {
+  display: grid;
+  width: 46px;
+  aspect-ratio: 2 / 3;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  color: var(--on-surface-variant);
+  background: var(--surface-container-highest);
+}
+
+.tracking-match-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tracking-match-text {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}

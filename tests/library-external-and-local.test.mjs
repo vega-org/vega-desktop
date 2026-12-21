@@ -155,6 +155,7 @@ const animeUrl = await compile("../src/lib/tracking/anime.ts", {
   "./types": trackerTypesUrl,
 });
 const traktUrl = await compile("../src/lib/tracking/trakt.ts", {
+  "./traktPoster": await compile("../src/lib/tracking/traktPoster.ts"),
   "./trackerAccounts": trackerAccountsUrl,
   "./trackerAuth": trackerAuthUrl,
   "../storage": storageModule,
@@ -184,6 +185,7 @@ const externalListCacheUrl = await compile("../src/lib/library/externalListCache
   "./externalListTypes": typesUrl,
 });
 const externalListApiUrl = await compile("../src/lib/library/externalListApi.ts", {
+  "../tracking/traktPoster": await compile("../src/lib/tracking/traktPoster.ts"),
   "../../platform/host": hostMock,
   "../../platform/network": platformNetworkMock,
   "@tauri-apps/plugin-http": tauriHttpMock,

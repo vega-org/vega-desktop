@@ -23,6 +23,8 @@ export interface TrackingMatch {
   kind: TrackingTitle["kind"];
   year?: number;
   overview?: string;
+  /** Cover art URL when the tracker supplies one. */
+  poster?: string;
   url: string;
   malId?: string;
 }
