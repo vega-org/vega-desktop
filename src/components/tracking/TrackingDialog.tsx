@@ -403,7 +403,6 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
           )}
         </section>
       )}
-      {activeTrakt && <p className="text-muted tracking-attribution">Vega uses Trakt. Trakt does not endorse or certify Vega.</p>}
       {error && <p className="tracking-error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {failures.length > 0 && (

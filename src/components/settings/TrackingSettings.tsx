@@ -322,6 +322,7 @@ function AccountRow({ service, openConnect, onAccountChanged }: {
           {account?.name ? account.needsReconnect ? `Reconnect @${account.name}` : `Connected as @${account.name}`
             : account ? "Disconnected" : error ? "Account unavailable" : "Checking account…"}
         </p>
+        {service.id === "trakt" && <p className="body-md text-muted">Vega uses Trakt. Trakt does not endorse or certify Vega.</p>}
         {pending > 0 && (
           <p className="body-md text-muted">{pending} pending {pending === 1 ? "update" : "updates"}</p>
         )}
