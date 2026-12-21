@@ -2,7 +2,6 @@ import React, { memo, useEffect, useRef, useState } from "react";
 import {
   LuChevronLeft,
   LuChevronRight,
-  LuEllipsis,
   LuPlay,
 } from "react-icons/lu";
 import {
@@ -75,7 +74,6 @@ export const FeedHero: React.FC<FeedHeroProps> = memo(function FeedHero({
   loadingPool,
   paused,
   onPressItem,
-  onMenuItem,
   onAddCatalog,
   onOpenContentSettings,
 }) {
@@ -256,15 +254,6 @@ export const FeedHero: React.FC<FeedHeroProps> = memo(function FeedHero({
             <LuPlay size={18} fill="currentColor" aria-hidden="true" />
             <span>{isExternal ? "Open" : "Watch now"}</span>
           </FocusableButton>
-          {isExternal && (
-            <FocusableButton
-              className="btn-info"
-              onClick={() => onMenuItem(resolvedFeedItem)}
-            >
-              <LuEllipsis size={18} aria-hidden="true" />
-              <span>Actions</span>
-            </FocusableButton>
-          )}
           {readyKeys.length > 1 && (
             <div className="feed-hero-nav">
               <FocusableButton
