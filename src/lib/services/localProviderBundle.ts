@@ -10,6 +10,10 @@ import { createProviderSource, isValidProviderPath } from "../utils/helpers";
 import {
   extractManifestArrayItems,
   normalizeSourceName,
+  parseLinkIdentity,
+  parseProviderCapabilities,
+  requiredProviderModules,
+  type ProviderCapability,
 } from "../providers/providerSources";
 import { validateProviderModuleSet } from "./providerVersion";
 
@@ -185,6 +189,7 @@ const validateModulesObject = (
   rawModules: unknown,
   providerValue: string,
   version: string,
+  capabilities?: readonly ProviderCapability[],
 ): ProviderModulesMap => {
   if (
     !rawModules ||
@@ -215,7 +220,7 @@ const validateModulesObject = (
     modules[key] = value;
   }
 
-  const missing = REQUIRED_MODULE_FILES.filter((key) => !modules[key]);
+  const missing = requiredProviderModules(capabilities).filter((key) => !modules[key]);
   if (missing.length > 0) {
     throw new Error(
       `Provider "${providerValue}" is missing required modules: ${missing.join(", ")}`,
@@ -273,9 +278,10 @@ const normalizeProviderEntry = (
 
   const rawModules =
     item.modules !== undefined ? item.modules : fallbackModules;
+  const capabilities = parseProviderCapabilities(item.capabilities);
   const modules =
     rawModules !== undefined
-      ? validateModulesObject(rawModules, value, version)
+      ? validateModulesObject(rawModules, value, version, capabilities)
       : undefined;
 
   const extension: ProviderExtension = {
@@ -283,6 +289,8 @@ const normalizeProviderEntry = (
     display_name: displayName,
     disabled: Boolean(item.disabled),
     adult: item.adult === true,
+    capabilities,
+    linkIdentity: parseLinkIdentity(item.linkIdentity),
     source: { author: source.author, url: source.url },
     version,
     icon: typeof item.icon === "string" ? item.icon : "",
@@ -474,7 +482,8 @@ export const readLocalBundledModules = (
     return null;
   }
   try {
-    validateModulesObject(entry.modules, providerValue, entry.version);
+    const provider = bundle.providers.find(item => item.value === providerValue);
+    validateModulesObject(entry.modules, providerValue, entry.version, provider?.capabilities);
   } catch {
     return null;
   }

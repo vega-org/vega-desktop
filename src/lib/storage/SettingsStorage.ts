@@ -63,6 +63,8 @@ export enum SettingsKeys {
   AMBIENT_INTENSITY = "ambientIntensity",
   AMBIENT_SPREAD = "ambientSpread",
   AMBIENT_RESPONSE = "ambientResponseMs",
+  DISCORD_PRESENCE_ENABLED = "discordPresenceEnabled",
+  DISCORD_PRESENCE_DETAILS = "discordPresenceDetails",
 
   // Quality settings
   EXCLUDED_QUALITIES = "excludedQualities",
@@ -233,6 +235,9 @@ export class SettingsStorage {
       SettingsKeys.TMDB_API_KEY_REVISION,
       this.getTmdbApiKeyRevision() + 1,
     );
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-tmdb-key-change"));
+    }
   }
 
   getDefaultVlcPath(): string {
@@ -851,6 +856,30 @@ export class SettingsStorage {
       Math.round(Math.max(16, Math.min(1000, value))),
     );
     this.notifyAmbientSettingsChanged();
+  }
+
+  private notifyDiscordSettingsChanged(): void {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega-discord-settings-change"));
+    }
+  }
+
+  isDiscordPresenceEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.DISCORD_PRESENCE_ENABLED, false);
+  }
+
+  setDiscordPresenceEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.DISCORD_PRESENCE_ENABLED, enabled);
+    this.notifyDiscordSettingsChanged();
+  }
+
+  isDiscordPresenceDetailsEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.DISCORD_PRESENCE_DETAILS, false);
+  }
+
+  setDiscordPresenceDetailsEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.DISCORD_PRESENCE_DETAILS, enabled);
+    this.notifyDiscordSettingsChanged();
   }
 }
 

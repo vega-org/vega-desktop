@@ -69,6 +69,7 @@
     "hls.js": "^1.7.2",
     "ipaddr.js": "2.3.0",
     "jassub": "^2.5.14",
+    "qrcode-generator": "^2.0.4",
     "quickjs-emscripten": "0.32.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

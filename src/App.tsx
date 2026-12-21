@@ -59,12 +59,26 @@ import {
   setPendingSourceToken,
   subscribeSourceIntent,
 } from "./lib/services/sourceIntent";
+import { drainAll as drainAllPending } from "./lib/tracking/queue";
+import { registerTrackerDisconnectHook, supportsTrackerAccounts } from "./lib/tracking/trackerAccounts";
+import { clearPersonalFeedCache } from "./lib/feed/feedCache";
+import {
+  clearDiscordPresence,
+  isDiscordPresenceSupported,
+  setExploringPresence,
+} from "./lib/discord/discordPresence";
 
 let isNavInitialized = false;
 
 // The player and its media engines are only needed after playback starts.
 const PlayerPage = lazy(() => import("./pages/PlayerPage").then(module => ({
   default: module.PlayerPage,
+})));
+const FeedPage = lazy(() => import("./pages/FeedPage").then(module => ({
+  default: module.FeedPage,
+})));
+const FeedCatalogPage = lazy(() => import("./pages/FeedCatalogPage").then(module => ({
+  default: module.FeedCatalogPage,
 })));
 
 // Opens Extensions with the add source dialog prefilled from the Android add
@@ -91,6 +105,13 @@ function SourceIntentHandler() {
 export default function App() {
   initDownloadListeners();
   useAppUpdater();
+  // Disconnect can happen before the lazy Feed route is ever opened.
+  useEffect(() => registerTrackerDisconnectHook(service => {
+    clearPersonalFeedCache(service);
+    client.removeQueries({ queryKey: ["feed-catalog", "personal", service] });
+    client.removeQueries({ queryKey: ["feed-account-scopes"] });
+    client.removeQueries({ queryKey: ["tracking", service] });
+  }), []);
   useGamepadNavigation();
 
   const { primary } = useThemeStore();
@@ -127,11 +148,25 @@ export default function App() {
     initializeSyncService().catch((error) =>
       console.warn("[VegaSync] Startup sync failed:", error),
     );
+    if (supportsTrackerAccounts()) {
+      void drainAllPending().catch(() => {});
+    }
+    if (isDiscordPresenceSupported() && settingsStorage.isDiscordPresenceEnabled()) {
+      void setExploringPresence();
+    }
+    const handleOnline = () => {
+      if (supportsTrackerAccounts()) {
+        void drainAllPending().catch(() => {});
+      }
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         syncFromSharedFolder().catch((error) =>
           console.warn("[VegaSync] Foreground sync failed:", error),
         );
+        if (supportsTrackerAccounts()) {
+          void drainAllPending().catch(() => {});
+        }
       } else {
         publishSyncManifest().catch((error) =>
           console.warn("[VegaSync] Background publish failed:", error),
@@ -139,6 +174,7 @@ export default function App() {
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", handleOnline);
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         syncFromSharedFolder().catch((error) =>
@@ -147,12 +183,14 @@ export default function App() {
       }
     }, 30000);
     const handleBeforeUnload = () => {
+      void clearDiscordPresence();
       cleanupAllStreamTorrents().catch(() => {});
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.clearInterval(interval);
     };
@@ -273,6 +311,25 @@ export default function App() {
             } />
             <Route path="/" element={<Layout />}>
               <Route index element={<HomePage />} />
+              <Route path="feed" element={
+                <Suspense fallback={
+                  <div role="status" aria-label="Loading feed" style={{display:'grid',placeItems:'center',minHeight:'50vh'}}>
+                    <AnimatedHourglass />
+                  </div>
+                }>
+                  <FeedPage />
+                </Suspense>
+              } />
+              <Route path="/feed/catalog/:catalogId" element={
+                <Suspense fallback={
+                  <div role="status" aria-label="Loading catalog" style={{display:'grid',placeItems:'center',minHeight:'50vh'}}>
+                    <AnimatedHourglass />
+                  </div>
+                }>
+                  <FeedCatalogPage />
+                </Suspense>
+              } />
+              <Route path="/feed/content/:url" element={<MetaPage />} />
               <Route path="content/:url" element={<MetaPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/search" element={<SearchPage />} />

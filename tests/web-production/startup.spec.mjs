@@ -1,5 +1,37 @@
 import {test, expect} from '@playwright/test';
 
+test('Feed ignores cached titles after the provider or imported list is removed', async ({page}) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const catalogs = [
+      { id: 'missing%', name: 'Unavailable catalog', service: 'provider', source: {
+        categoryType: 'catalog', filter: 'all', hero: true, kind: 'provider-catalog',
+        providerName: 'Removed', providerValue: 'removed',
+      } },
+      { id: 'removed-list', name: 'Old list', service: 'library', source: {
+        importedListId: 'missing', kind: 'library-imported',
+      } },
+    ];
+    localStorage.setItem('feed-config-v1', JSON.stringify({ version: 1, catalogs, showHero: true }));
+    for (const {id, service, source} of catalogs) {
+      const key = `cache_feed-cache:v1:pub:${id}:${service}:${JSON.stringify(source)}:public:default:p1`;
+      const item = { key: id, title: 'Stale title', service: 'anilist', kind: 'series', remoteId: '42' };
+      localStorage.setItem(key, JSON.stringify({
+        updatedAt: Date.now(), items: [{ kind: 'external', key: id, item }], hasNextPage: false,
+      }));
+    }
+  });
+  await page.goto('/feed');
+  await expect(page.getByText(/Install or enable Removed in Extensions/)).toBeVisible();
+  await expect(page.getByText('This imported list was removed from Library.')).toBeVisible();
+  await expect(page.getByText('Stale title')).toHaveCount(0);
+  await page.getByRole('region', {name: 'Unavailable catalog'}).getByText('View all').click();
+  await expect(page.getByRole('heading', {name: 'Could not load catalog'})).toBeVisible();
+  await expect(page.getByText('Stale title')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('production web build boots and serves shared routes without native APIs', async ({page}) => {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
@@ -29,6 +61,10 @@ test('production web build boots and serves shared routes without native APIs', 
   expect(await page.evaluate(()=>window.evalBlocked)).toBe(true);
   const navigation = page.getByRole('navigation', {name: 'Main navigation'});
   await expect(navigation.getByRole('button', {name: 'Downloads', exact: true})).toHaveCount(0);
+  await navigation.getByRole('button', {name: 'Feed', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Feed', exact: true})).toBeVisible();
+  expect(await page.evaluate(() => ['installedProviders', 'providerSources'].map(key =>
+    JSON.parse(localStorage.getItem(key) || '[]')))).toEqual([[], []]);
   await navigation.getByRole('button', {name: 'Settings', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Libmedia', exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Built-in', exact: true})).toHaveCount(0);

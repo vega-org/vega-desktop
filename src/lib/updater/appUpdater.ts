@@ -15,6 +15,11 @@ import {
   normalizeVersion,
 } from './releaseNotes';
 import { selectUpdate, type AppRelease } from './appUpdateReleases';
+import {
+  fetchDesktopUpdatePolicy,
+  getCurrentDesktopDistribution,
+  getMatchingDesktopMandatoryUpdate,
+} from './desktopUpdatePolicy';
 
 export function getWebosUpdateVersion(): string | undefined {
   return import.meta.env?.VITE_TV_HOST === 'webos'
@@ -25,6 +30,7 @@ export function getWebosUpdateVersion(): string | undefined {
 let pendingUpdate: Update | null = null;
 let activeAttemptId = 0;
 let activeCheckPromise: Promise<void> | null = null;
+let policyCheck: Promise<boolean> | null = null;
 
 async function closeUpdateHandle(update: Update | null): Promise<void> {
   if (!update) return;
@@ -348,8 +354,9 @@ export const checkAppUpdates = async (
   const webosVersion = getWebosUpdateVersion();
   if (!webosVersion && !isTauriRuntime()) return;
 
-  const currentStage = useAppUpdateStore.getState().stage;
-  if (currentStage === 'downloading' || currentStage === 'installing') {
+  if (policyCheck) await policyCheck;
+  const { stage, mandatory } = useAppUpdateStore.getState();
+  if (mandatory || stage === 'downloading' || stage === 'installing' || stage === 'installed') {
     return;
   }
 
@@ -411,6 +418,7 @@ export const startAppUpdate = async (): Promise<void> => {
     !pendingUpdate
   ) {
     await openExternalUrl(releaseUrl);
+    if (useAppUpdateStore.getState().mandatory) return;
     await closeUpdateHandle(pendingUpdate);
     useAppUpdateStore.getState().reset();
     return;
@@ -420,12 +428,24 @@ export const startAppUpdate = async (): Promise<void> => {
 };
 
 export const cancelOrDismissAppUpdate = (): void => {
-  const { stage } = useAppUpdateStore.getState();
+  const { stage, mandatory } = useAppUpdateStore.getState();
   if (stage === 'installing') return;
+  if (mandatory && stage === 'available') return;
 
   if (stage === 'downloading') {
     activeAttemptId++;
+    if (mandatory) {
+      pendingUpdate = null;
+      const store = useAppUpdateStore.getState();
+      store.showAvailable({ ...store, canAutoDownload: false });
+      return;
+    }
     useAppUpdateStore.getState().reset();
+    return;
+  }
+  if (mandatory && stage === 'error') {
+    const store = useAppUpdateStore.getState();
+    store.showAvailable({ ...store, canAutoDownload: Boolean(pendingUpdate) });
     return;
   }
 
@@ -434,12 +454,64 @@ export const cancelOrDismissAppUpdate = (): void => {
 };
 
 export const skipAppUpdateVersion = (): void => {
-  const { targetVersion } = useAppUpdateStore.getState();
+  const { targetVersion, mandatory } = useAppUpdateStore.getState();
+  if (mandatory) return;
   if (targetVersion) {
     settingsStorage.setSkippedUpdateVersion(targetVersion);
   }
   cancelOrDismissAppUpdate();
 };
+
+export function checkDesktopMandatoryPolicy(fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!policyCheck) {
+    policyCheck = runPolicyCheck(fetchImpl).finally(() => { policyCheck = null; });
+  }
+  return policyCheck;
+}
+
+async function runPolicyCheck(fetchImpl: typeof fetch): Promise<boolean> {
+  const webosVersion = getWebosUpdateVersion();
+  if (!webosVersion && !isTauriRuntime()) return false;
+  const installedVersion = (webosVersion || await getVersion().catch(() => '')).trim();
+  if (!installedVersion) return false;
+  const distribution = getCurrentDesktopDistribution();
+  const payload = await fetchDesktopUpdatePolicy(fetchImpl);
+  const policy = getMatchingDesktopMandatoryUpdate(payload, installedVersion, distribution);
+  if (!policy) return false;
+
+  // Finish an earlier manual check before replacing its prompt. Never take
+  // the installer away from a download or installation already in progress.
+  if (activeCheckPromise) await activeCheckPromise;
+  const busy = () => !['idle', 'available'].includes(useAppUpdateStore.getState().stage);
+  if (busy()) return false;
+  let candidate: Update | null = null;
+  if (distribution === 'github' && isTauriRuntime()) {
+    try {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      const update = await check();
+      if (update && update.version && !isNewerVersion(policy.minVersion, update.version)) candidate = update;
+      else await closeUpdateHandle(update);
+    } catch {
+      // The required release page remains available when the updater is offline.
+    }
+  }
+  if (busy()) {
+    await closeUpdateHandle(candidate);
+    return false;
+  }
+  const previous = pendingUpdate;
+  pendingUpdate = candidate;
+  useAppUpdateStore.getState().showAvailable({
+    currentVersion: installedVersion,
+    targetVersion: candidate?.version || policy.minVersion,
+    releaseNotes: policy.message,
+    releaseUrl: policy.releaseUrl,
+    canAutoDownload: Boolean(candidate),
+    mandatory: true,
+  });
+  if (previous !== candidate) await closeUpdateHandle(previous);
+  return true;
+}
 
 export const retryAppUpdate = async (): Promise<void> => {
   if (pendingUpdate) {
@@ -451,6 +523,12 @@ export const retryAppUpdate = async (): Promise<void> => {
     useAppUpdateStore.getState().setDownloading();
     const { check } = await import('@tauri-apps/plugin-updater');
     const update = await check();
+    const store = useAppUpdateStore.getState();
+    if (store.mandatory && (!update?.version || isNewerVersion(store.targetVersion, update.version))) {
+      await closeUpdateHandle(update);
+      store.showAvailable({ ...store, canAutoDownload: false });
+      return;
+    }
     if (!update) {
       useAppUpdateStore.getState().reset();
       toast({

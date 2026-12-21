@@ -223,13 +223,22 @@ canvas.JASSUB {
 }
 
 .player-controls-wrapper.visible .controls-gradient-top,
-.player-controls-wrapper.visible .controls-gradient-bottom,
+.player-controls-wrapper.visible .controls-gradient-bottom {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .player-controls-wrapper.visible .player-top-bar,
 .player-controls-wrapper.visible .player-center-controls,
 .player-controls-wrapper.visible .player-bottom-bar,
 .player-controls-wrapper.visible .player-skip-btn {
-  opacity: 1;
+  opacity: var(--player-control-opacity, 1);
   pointer-events: auto;
+}
+
+.player-controls-wrapper .player-top-bar,
+.player-controls-wrapper .player-bottom-bar {
+  background: rgba(0, 0, 0, calc(var(--player-control-bg-opacity, 0) * 0.72));
 }
 
 .controls-gradient-top {

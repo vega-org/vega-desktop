@@ -293,7 +293,7 @@ export function markEpisodesWatched<T extends EpisodeLink>(
 
   if (next && next !== existing) {
     if (existing && existing.id !== next.id) {
-      watchHistoryStorage.removeFromWatchHistory(existing.id);
+      watchHistoryStorage.removeFromWatchHistory(existing.id, existing);
     }
     watchHistoryStorage.addToWatchHistory(next);
     useWatchHistoryStore.setState({

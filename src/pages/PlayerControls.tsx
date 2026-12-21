@@ -719,6 +719,10 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
         <div
           ref={containerRef}
         className={`player-controls-wrapper ${visible ? "visible" : controlsPresent ? "exiting" : ""}`}
+        style={{
+          "--player-control-opacity": String(controlStyle.controlOpacity),
+          "--player-control-bg-opacity": String(controlStyle.backgroundOpacity),
+        } as React.CSSProperties}
         aria-hidden={!visible}
         inert={!visible}
         onClick={onClickBackground}

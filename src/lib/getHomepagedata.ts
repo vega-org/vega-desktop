@@ -18,6 +18,7 @@ export const getHomePageDataOptimized = async (
 
   const catalogs = await providerManager.getCatalog({
     providerValue: activeProvider.value,
+    signal,
   });
 
   // Use Promise.allSettled for partial success

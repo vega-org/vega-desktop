@@ -4,6 +4,7 @@ import { providerManager } from "../services/ProviderManager";
 import { Post } from "../providers/types";
 import { settingsStorage } from "../storage";
 import useContentStore from "../zustand/contentStore";
+import { hasProviderCapability } from "../providers/providerSources";
 import {
   SEARCH_GC_TIME,
   SEARCH_STALE_TIME,
@@ -46,7 +47,11 @@ export const useGlobalSearch = (query: string) => {
 
   const searchableProviders = useMemo(
     () =>
-      installedProviders.filter((item) => !hideAdult || item.adult !== true),
+      installedProviders.filter(item =>
+        (!hideAdult || item.adult !== true) &&
+        hasProviderCapability(item, "search") &&
+        hasProviderCapability(item, "stream"),
+      ),
     [installedProviders, hideAdult],
   );
 

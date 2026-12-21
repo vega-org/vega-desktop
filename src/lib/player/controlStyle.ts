@@ -1,6 +1,9 @@
 export type PlayerControlLabels = "full" | "short" | "hidden";
 export type PlayerControlAlignment = "distributed" | "center" | "left" | "right";
 
+export const CONTROL_OPACITY_MIN = 0.2;
+export const CONTROL_OPACITY_MAX = 1;
+
 const LABEL_OPTIONS: PlayerControlLabels[] = ["full", "short", "hidden"];
 const ALIGNMENT_OPTIONS: PlayerControlAlignment[] = [
   "distributed",
@@ -14,6 +17,8 @@ export type PlayerControlStyle = {
   labels: PlayerControlLabels;
   rightLabels: PlayerControlLabels;
   alignment: PlayerControlAlignment;
+  controlOpacity: number;
+  backgroundOpacity: number;
 };
 
 export const defaultPlayerControlStyle = (): PlayerControlStyle => ({
@@ -21,7 +26,14 @@ export const defaultPlayerControlStyle = (): PlayerControlStyle => ({
   labels: "full",
   rightLabels: "full",
   alignment: "distributed",
+  controlOpacity: 1,
+  backgroundOpacity: 0,
 });
+
+const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(min, Math.min(max, value))
+    : fallback;
 
 export function normalizePlayerControlStyle(
   value: unknown,
@@ -46,5 +58,17 @@ export function normalizePlayerControlStyle(
     )
       ? saved.alignment!
       : defaults.alignment,
+    controlOpacity: clamp(
+      saved.controlOpacity,
+      CONTROL_OPACITY_MIN,
+      CONTROL_OPACITY_MAX,
+      defaults.controlOpacity,
+    ),
+    backgroundOpacity: clamp(
+      saved.backgroundOpacity,
+      0,
+      1,
+      defaults.backgroundOpacity,
+    ),
   };
 }

@@ -18,6 +18,8 @@ interface BackupExportDialogProps {
 const BACKUP_SECTION_OPTIONS = [
   ["settings", "Settings", "Preferences, appearance and player settings"],
   ["library", "Library", "Saved titles, categories and assignments"],
+  ["externalLists", "External lists & links", "Imported list URLs and provider links; excludes accounts and caches"],
+  ["feed", "Feed", "Catalogs, ordering, filters and display settings"],
   ["providers", "Providers", "Installed providers, sources and provider code"],
   ["history", "Watch history", "Continue watching titles and resume positions"],
   ["progress", "Watch progress", "Watched and partly watched episodes"],

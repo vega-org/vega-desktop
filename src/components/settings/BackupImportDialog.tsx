@@ -198,6 +198,16 @@ export const BackupImportDialog: React.FC<BackupImportDialogProps> = ({
                   <span className="backup-import-status-badge">Restore</span>
                 </div>
               )}
+
+              {inspection.unsupportedSections.map((section) => (
+                <div key={`unsupported:${section.key}`} className="backup-export-row backup-import-row">
+                  <div className="backup-export-row-info">
+                    <h3>{section.title}</h3>
+                    <p>{section.reason}</p>
+                  </div>
+                  <span className="backup-import-status-badge">Skipped</span>
+                </div>
+              ))}
             </div>
 
             <div className="extensions-dialog-actions">

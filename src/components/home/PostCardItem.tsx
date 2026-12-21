@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useRef, useState } from "react";
-import { LuX as X } from "react-icons/lu";
+import { LuCheck as Check, LuEllipsisVertical as MoreVertical, LuX as X } from "react-icons/lu";
 import { useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
 import { settingsStorage } from "../../lib/storage";
@@ -57,6 +57,11 @@ interface PostCardItemProps {
   onRemove?: (post: Post, e: React.MouseEvent) => void;
   /** Tooltip of the remove button. */
   removeLabel?: string;
+  onMenu?: (post: Post, e: React.MouseEvent) => void;
+  menuLabel?: string;
+  onContextMenu?: (post: Post, e: React.MouseEvent) => void;
+  selected?: boolean;
+  selectionMode?: boolean;
   focusKey?: string;
   onFocus?: () => void;
 }
@@ -100,12 +105,51 @@ function PostRemoveButton({post, onRemove, label, cardFocusKey, tvMode, onFocusC
   );
 }
 
+function PostMenuButton({post, onMenu, label, cardFocusKey, tvMode, onFocusChange}: {
+  post: Post;
+  onMenu: NonNullable<PostCardItemProps['onMenu']>;
+  label: string;
+  cardFocusKey: string;
+  tvMode: boolean;
+  onFocusChange: (focused: boolean) => void;
+}) {
+  const {ref, focused} = useFocusable({
+    focusKey: `${cardFocusKey}_MENU`,
+    focusable: tvMode,
+    onEnterPress: () => onMenu(post, {
+      stopPropagation: () => {}, preventDefault: () => {},
+    } as any),
+    onArrowPress: direction => {
+      if (direction === 'down') { setFocus(cardFocusKey); return false; }
+      return true;
+    },
+    onFocus: layout => {
+      onFocusChange(true);
+      layout.node.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'nearest'});
+    },
+    onBlur: () => onFocusChange(false),
+  });
+  return (
+    <button ref={ref as any} type="button"
+      className={cn('post-remove-btn post-menu-btn', focused && 'tv-focus focused')}
+      onClick={e => {e.stopPropagation(); onMenu(post, e);}}
+      title={label} aria-label={`${label}: ${post.title}`} tabIndex={tvMode ? -1 : 0}>
+      <MoreVertical size={17} />
+    </button>
+  );
+}
+
 export const PostCardItem = memo(function PostCardItem({
   post,
   onClick,
   href,
   onRemove,
   removeLabel = "Remove from history",
+  onMenu,
+  menuLabel = "Title actions",
+  onContextMenu,
+  selected = false,
+  selectionMode = false,
   focusKey: customFocusKey,
   onFocus: customOnFocus,
 }: PostCardItemProps) {
@@ -134,6 +178,8 @@ export const PostCardItem = memo(function PostCardItem({
 
   const cardFocusKey = customFocusKey || `POST_CARD_${post.link.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const removeFocusKey = `${cardFocusKey}_REMOVE`;
+  const menuFocusKey = `${cardFocusKey}_MENU`;
+  const cornerButtonKey = onRemove ? removeFocusKey : onMenu ? menuFocusKey : undefined;
 
   const {
     ref: cardRef,
@@ -143,8 +189,8 @@ export const PostCardItem = memo(function PostCardItem({
     focusable: tvMode,
     onEnterPress: () => onClick(post),
     onArrowPress: (direction) => {
-      if (direction === "up" && onRemove) {
-        setFocus(removeFocusKey);
+      if (direction === "up" && cornerButtonKey && !selectionMode) {
+        setFocus(cornerButtonKey);
         return false;
       }
       return true;
@@ -174,8 +220,16 @@ export const PostCardItem = memo(function PostCardItem({
         isLandscape && "post-card-landscape",
         isSquare && "post-card-square",
         cardFocused && "tv-focus",
-        onRemove && removeFocused && "child-focused",
+        selectionMode && "selection-mode",
+        selected && "selected",
+        (onRemove || onMenu) && removeFocused && "child-focused",
       )}
+      onContextMenu={(event) => {
+        if (!onContextMenu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onContextMenu(post, event);
+      }}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'mouse') return;
         clearTimeout(paletteTimer.current);
@@ -280,8 +334,20 @@ export const PostCardItem = memo(function PostCardItem({
             onError={() => setImageFailed(true)}
           />
         )}
-        {onRemove && (
+        {selectionMode && (
+          <span
+            className={cn("post-select-badge", selected && "checked")}
+            aria-hidden="true"
+          >
+            {selected && <Check size={14} />}
+          </span>
+        )}
+        {!selectionMode && onRemove && (
           <PostRemoveButton post={post} onRemove={onRemove} label={removeLabel}
+            cardFocusKey={cardFocusKey} tvMode={tvMode} onFocusChange={setRemoveFocused} />
+        )}
+        {!selectionMode && !onRemove && onMenu && (
+          <PostMenuButton post={post} onMenu={onMenu} label={menuLabel}
             cardFocusKey={cardFocusKey} tvMode={tvMode} onFocusChange={setRemoveFocused} />
         )}
         {post.progress !== undefined && (

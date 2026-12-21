@@ -20,9 +20,10 @@ type NavigationDestinationConfig = {
   focusKey?: string;
 };
 
-type NavigationRoot = "/" | "/search" | "/watchlist" | "/downloads" | "/extensions" | "/settings";
+type NavigationRoot = "/" | "/feed" | "/search" | "/watchlist" | "/downloads" | "/extensions" | "/settings";
 
 const getNavigationRoot = (pathname: string): NavigationRoot => {
+  if (pathname.startsWith("/feed")) return "/feed";
   if (pathname.startsWith("/search")) return "/search";
   if (pathname.startsWith("/watchlist")) return "/watchlist";
   if (pathname.startsWith("/downloads")) return "/downloads";
@@ -33,6 +34,7 @@ const getNavigationRoot = (pathname: string): NavigationRoot => {
 
 const primaryDestinations: NavigationDestinationConfig[] = [
   { to: "/", label: "Home", icon: "home", focusKey: "SIDEBAR_HOME" },
+  { to: "/feed", label: "Feed", icon: "feed", focusKey: "SIDEBAR_FEED" },
   { to: "/search", label: "Search", icon: "search" },
   { to: "/watchlist", label: "Library", icon: "watchlist" },
   { to: "/downloads", label: "Downloads", icon: "download" },

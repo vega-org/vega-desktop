@@ -14,7 +14,7 @@ const modules = {
   posts: `exports.getPosts=async({providerContext})=>(await providerContext.axios.get('${base}/api/posts')).data;exports.getSearchPosts=exports.getPosts;`,
   meta: `exports.getMeta=async({providerContext})=>(await providerContext.axios.get('${base}/api/meta')).data;`,
   episodes: `exports.getEpisodes=async({providerContext})=>(await providerContext.axios.get('${base}/api/episodes')).data;`,
-  stream: `exports.getStream=async({providerContext})=>(await providerContext.axios.get('${base}/api/stream')).data;`,
+  stream: `exports.getStream=async({providerContext,link})=>(await providerContext.axios.get('${base}/api/stream?episode='+encodeURIComponent(link))).data;`,
   settings: 'exports.getSettingsSchema=async()=>[];',
 };
 
@@ -29,9 +29,14 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
   expect(fixture.status, fixture.stderr).toBe(0);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const reached = new Set();
+  const requestedEpisodes = [];
+  // Exercise a cold title page even if Home starts prefetching metadata.
+  let releaseMetadata;
+  const metadataReady = new Promise(resolve => { releaseMetadata = resolve; });
   await page.route(`${base}/**`, async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (!downloadOnly && path === '/api/meta') await metadataReady;
     let value;
     if (path === '/manifest.json') value = [{value: 'fixture', display_name: 'Browser Test Provider', version: '1.0.0', type: 'global'}];
     else if (path.startsWith('/dist/fixture/')) {
@@ -39,8 +44,14 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
       await route.fulfill({contentType: 'application/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: modules[name]}); return;
     } else if (path === '/api/posts') value = [{title: 'Browser Test Series', link: `${base}/series`, image: `${base}/poster.svg`}];
     else if (path === '/api/meta') value = {title: 'Browser Test Series', image: '', synopsis: 'Shared browser provider test.', type: 'series', imdbId: '', linkList: [{title: 'Season 1', episodesLink: `${base}/season/1`}]};
-    else if (path === '/api/episodes') value = [{title: 'Episode 1: Browser Playback', link: `${base}/episode/1`, type: 'series'}];
-    else if (path === '/api/stream') value = [{server: 'Browser fixture', type: 'mp4', link: `${base}/video.mp4`}];
+    else if (path === '/api/episodes') value = [
+      {id: 'shared', title: 'Episode 1: Browser Playback', link: `${base}/episode/1`, type: 'series'},
+      {id: 'shared', title: 'Episode 2: Reused ID', link: `${base}/episode/2`, type: 'series'},
+    ];
+    else if (path === '/api/stream') {
+      requestedEpisodes.push(url.searchParams.get('episode'));
+      value = [{server: 'Browser fixture', type: 'mp4', link: `${base}/video.mp4`}];
+    }
     else if (path === '/video.mp4') {
       await route.fulfill({contentType: 'video/mp4', headers: {'Access-Control-Allow-Origin': '*'}, body: readFileSync(videoPath)}); return;
     } else if (path === '/poster.svg') {
@@ -65,7 +76,14 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
   await expect(page.getByRole('button', {name: 'Open Browser Test Series', exact: true}).first()).toBeVisible({timeout: 15_000});
   await page.getByRole('button', {name: 'Open Browser Test Series', exact: true}).first().click();
   await expect(page).toHaveURL(/\/content\//);
-  await expect(page.getByRole('heading', {name: 'Browser Test Series', exact: true, level: 1})).toBeVisible();
+  if (!downloadOnly) {
+    try {
+      await expect(page.getByRole('main', {name: 'Loading content details'})).toBeVisible();
+    } finally {
+      releaseMetadata();
+    }
+  }
+  await expect(page.locator('.content-hero').getByRole('heading', {name: 'Browser Test Series', exact: true, level: 1})).toBeVisible();
   const episode = page.locator('.content-episode-row').filter({hasText: 'Episode 1: Browser Playback'});
   await expect(episode).toBeVisible();
   await expect(episode.locator('.content-episode-download')).toHaveCount(1);
@@ -83,9 +101,14 @@ test(downloadOnly ? 'browser downloads open the selected source in a new tab wit
     return Object.keys(persisted?.state?.downloads||{});
   })).toEqual([]);
   if(downloadOnly){expect(errors).toEqual([]);return;}
-  await episode.locator('.episode-play-area').click();
+  const secondEpisode = page.locator('.content-episode-row').filter({hasText: 'Episode 2: Reused ID'});
+  await episode.getByTitle('Mark as watched', {exact: true}).click();
+  await expect(episode.getByTitle('Mark as unwatched', {exact: true})).toHaveCount(1);
+  await expect(secondEpisode.getByTitle('Mark as watched', {exact: true})).toHaveCount(1);
+  await expect(page.locator('.content-resume-button')).toContainText('Episode 2: Reused ID');
+  await secondEpisode.locator('.episode-play-area').click();
   await expect(page).toHaveURL(/\/player$/);
-  await expect.poll(() => reached.has('/api/stream')).toBe(true);
+  await expect.poll(() => requestedEpisodes.at(-1)).toBe(`${base}/episode/2`);
   await expect(page.locator('.libmedia-surface')).toHaveCount(1);
   await expect(page.locator('.libmedia-surface canvas').first()).toBeVisible();
   await expect.poll(async () => Number((await page.locator('.timeline-time').first().textContent()).split(':').at(-1))).toBeGreaterThan(1);

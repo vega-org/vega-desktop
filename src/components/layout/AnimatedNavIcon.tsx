@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 export type AnimatedNavIconName =
   | "home"
+  | "feed"
   | "search"
   | "watchlist"
   | "download"
@@ -27,6 +28,15 @@ const FilledNavIcon = ({ name }: IconLayerProps) => {
           fillRule="evenodd"
           clipRule="evenodd"
           d="M11.025 3.63a1.5 1.5 0 0 1 1.95 0l7.6 6.515a1 1 0 0 1-1.3 1.52L19 11.43V19a2.25 2.25 0 0 1-2.25 2.25h-9.5A2.25 2.25 0 0 1 5 19v-7.57l-.275.235a1 1 0 1 1-1.3-1.52l7.6-6.515ZM9.25 21.25v-5.5A1.75 1.75 0 0 1 11 14h2a1.75 1.75 0 0 1 1.75 1.75v5.5h-5.5Z"
+        />
+      );
+    case "feed":
+      return (
+        <path
+          fill="currentColor"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M12 2.25a9.75 9.75 0 1 0 0 19.5 9.75 9.75 0 0 0 0-19.5Zm4.28 6.47a.75.75 0 0 0-.96-.96l-5.25 1.875a.75.75 0 0 0-.455.455L7.74 15.34a.75.75 0 0 0 .96.96l5.25-1.875a.75.75 0 0 0 .455-.455l1.875-5.25ZM12 13.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z"
         />
       );
     case "search":
@@ -95,6 +105,21 @@ const OutlineNavIcon = ({ name }: IconLayerProps) => {
           <path
             className="nav-icon-stroke nav-icon-stroke-slow"
             d="M9.5 20.5v-5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5"
+          />
+        </>
+      );
+    case "feed":
+      return (
+        <>
+          <circle
+            className="nav-icon-stroke nav-icon-stroke-medium"
+            cx="12"
+            cy="12"
+            r="8.75"
+          />
+          <polygon
+            className="nav-icon-stroke nav-icon-stroke-slow"
+            points="15.5 8.5 13.75 13.75 8.5 15.5 10.25 10.25 15.5 8.5"
           />
         </>
       );

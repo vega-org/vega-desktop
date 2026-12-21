@@ -24,7 +24,7 @@ for (const width of [320, 390, 768, 1280]) {
       await page.goto(baseURL);
       await expect(page.getByRole('heading',{name:'Welcome to Vega'})).toBeVisible();
       const navigation=page.getByRole('navigation',{name:'Main navigation'});
-      for (const name of ['Home','Search','Library','Extensions','Settings']) {
+      for (const name of ['Home','Feed','Search','Library','Extensions','Settings']) {
         await fitsViewport(navigation.getByRole('button',{name,exact:true}),page);
       }
       if(width<=640)expect((await page.locator('.layout-main').boundingBox()).x).toBe(0);
@@ -84,7 +84,8 @@ test('Android web playback keeps touch controls and menus reachable in portrait 
       if(!await page.locator('.player-controls-wrapper.visible').count())await page.locator('.player-video-wrapper').tap();
       await expect(page.locator('.player-controls-wrapper.visible')).toBeVisible();
       for(const button of await page.locator('.player-actions-row [role="button"]').all())await fitsViewport(button,page);
-      const speed=page.getByRole('button',{name:'1.0x',exact:true});
+      const speed=page.getByRole('button',{name:'Playback speed',exact:true});
+      await expect(speed).toHaveText('1.0x');
       await speed.tap();
       await fitsViewport(page.locator('.inline-menu'),page);
       await page.screenshot({path:testInfo.outputPath(`player-${viewport.width}.png`)});

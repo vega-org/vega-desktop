@@ -165,8 +165,8 @@ export const ContentPrivacySettings: React.FC = () => {
             <div className="settings-info">
               <h3 className="label-lg">TMDB API Key</h3>
               <p className="body-md text-muted">
-                Optional custom key for Story metadata. It overrides the bundled
-                environment key.
+                Optional custom key for Feed discovery and Story metadata. It
+                overrides the bundled environment key.
               </p>
             </div>
             <div className="tmdb-key-control">

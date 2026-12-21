@@ -19,6 +19,18 @@ import useContentStore from "../lib/zustand/contentStore";
 import useWatchHistoryStore from "../lib/zustand/watchHistrory";
 import { useDownloadStore } from "../lib/zustand/downloadStore";
 import { cacheStorage, mainStorage } from "../lib/storage";
+import { findProviderHistory, installedLinkIdentity, providerTitleIdentity } from "../lib/providers/linkIdentity";
+import { usePlaybackTracking } from "../components/tracking/usePlaybackTracking";
+import { buildLocalTrackingScope, buildProviderTrackingScope } from "../lib/tracking/manualTracking";
+import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
+import type { TrackingTitle } from "../lib/tracking/types";
+import { localContentId } from "../lib/localContent/library";
+import useLocalContentStore from "../lib/zustand/localContentStore";
+import {
+  clearDiscordPresence,
+  leavePlayerPresence,
+  setWatchingPresence,
+} from "../lib/discord/discordPresence";
 import { PlayerControls } from "./PlayerControls";
 import { PlayerInitError } from "./PlayerInitError";
 import type { SkipInterval } from "../lib/providers/types";
@@ -69,6 +81,8 @@ interface PlayerLocationState {
   infoUrl: string;
   doNotTrack?: boolean;
   localContent?: boolean;
+  trackingTitle?: TrackingTitle;
+  disableTracking?: boolean;
 }
 
 interface MediaTrackPreference {
@@ -355,13 +369,13 @@ const PlayerInner: React.FC<PlayerInnerProps> = ({ state }) => {
       type: state.type,
       primaryTitle: state.primaryTitle,
       secondaryTitle: state.secondaryTitle,
-      providerValue: state.providerValue,
+      providerValue: state.providerValue || provider?.value,
       infoUrl: state.infoUrl,
       doNotTrack: state.doNotTrack,
       localContent: state.localContent,
       poster: state.poster,
     }),
-    [state, activeEpisodeIndex],
+    [state, activeEpisodeIndex, provider?.value],
   );
 
   const {
@@ -487,6 +501,10 @@ const TvPlayer: React.FC<any> = ({
     const timer = setTimeout(() => focusSelf(), 50);
     return () => clearTimeout(timer);
   }, [focusSelf, streamLoading, streamError]);
+
+  useEffect(() => () => {
+    void clearDiscordPresence();
+  }, []);
 
   useEffect(() => {
     // Save to watch history when opened
@@ -870,15 +888,21 @@ const DesktopPlayer: React.FC<any> = ({
 }) => {
   const navigate = useNavigate();
   const { history, addItem, updatePlaybackInfo } = useWatchHistoryStore();
-  const { provider } = useContentStore();
+  const { provider, installedProviders } = useContentStore();
+  const localTitles = useLocalContentStore((store) => store.titles);
+  const trackingPromptOpenRef = useRef(false);
+  const playbackTrackingRef = useRef<ReturnType<typeof usePlaybackTracking> | null>(null);
 
   const [showControls, setShowControls] = useState(true);
+  const currentHistoryEntry = useMemo(() => findProviderHistory(history, {
+    id: activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link,
+    link: state.infoUrl || "",
+    provider: state.providerValue || provider?.value,
+    seasonTitle: state.secondaryTitle,
+    episode: activeEpisode,
+  }), [history, activeEpisode, state.infoUrl, state.providerValue, state.secondaryTitle, provider?.value]);
   const [playbackRate, setPlaybackRate] = useState<number>(() => {
-    const historyKey =
-      activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link;
-    const saved = historyKey
-      ? history.find((item) => item.id === historyKey)?.playbackRate
-      : undefined;
+    const saved = currentHistoryEntry?.playbackRate;
     return typeof saved === "number" && saved > 0 ? saved : 1.0;
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -909,6 +933,7 @@ const DesktopPlayer: React.FC<any> = ({
   const isScrubbingRef = useRef(false);
   const prevStreamLinkRef = useRef<string | null>(null);
   const hasLoadedVideoRef = useRef(false);
+  const loadedEpisodeRef = useRef<number | null>(null);
   const appliedAudioForStreamRef = useRef<string | null>(null);
   const appliedSubtitleForStreamRef = useRef<string | null>(null);
   const failedStreamsRef = useRef<Set<string>>(new Set());
@@ -1115,6 +1140,9 @@ const DesktopPlayer: React.FC<any> = ({
 
   const openInVlc = useCallback(async () => {
     if (!supportsVlcLaunch() || !selectedStream?.link || selectedStream.drm) return;
+    if (!mpvRef.current.isPaused) {
+      mpvRef.current.togglePause();
+    }
     try {
       let playUrl = selectedStream.link;
       if (isTorrentStream(selectedStream)) {
@@ -1165,13 +1193,24 @@ const DesktopPlayer: React.FC<any> = ({
     }
   }, [selectedStream?.link, toast]);
 
+  const leavePlayer = useCallback(() => {
+    const leave = playbackTrackingRef.current?.leave;
+    if (leave) leave(() => navigate(-1));
+    else navigate(-1);
+  }, [navigate]);
+
   const handleNextEpisode = useCallback(() => {
     if (activeEpisodeIndex < state.episodeList.length - 1) {
-      prevStreamLinkRef.current = null;
-      appliedAudioForStreamRef.current = null;
-      appliedSubtitleForStreamRef.current = null;
-      setActiveEpisodeIndex((prev: number) => prev + 1);
-      toast("Playing next episode");
+      const proceed = () => {
+        prevStreamLinkRef.current = null;
+        appliedAudioForStreamRef.current = null;
+        appliedSubtitleForStreamRef.current = null;
+        setActiveEpisodeIndex((prev: number) => prev + 1);
+        toast("Playing next episode");
+      };
+      const leave = playbackTrackingRef.current?.leave;
+      if (leave) leave(proceed);
+      else proceed();
     }
   }, [
     activeEpisodeIndex,
@@ -1182,11 +1221,16 @@ const DesktopPlayer: React.FC<any> = ({
 
   const handlePrevEpisode = useCallback(() => {
     if (activeEpisodeIndex > 0) {
-      prevStreamLinkRef.current = null;
-      appliedAudioForStreamRef.current = null;
-      appliedSubtitleForStreamRef.current = null;
-      setActiveEpisodeIndex((prev: number) => prev - 1);
-      toast("Playing previous episode");
+      const proceed = () => {
+        prevStreamLinkRef.current = null;
+        appliedAudioForStreamRef.current = null;
+        appliedSubtitleForStreamRef.current = null;
+        setActiveEpisodeIndex((prev: number) => prev - 1);
+        toast("Playing previous episode");
+      };
+      const leave = playbackTrackingRef.current?.leave;
+      if (leave) leave(proceed);
+      else proceed();
     }
   }, [activeEpisodeIndex, toast, setActiveEpisodeIndex]);
 
@@ -1322,14 +1366,20 @@ const DesktopPlayer: React.FC<any> = ({
   const useMpvEngine = activeEngine === "mpv";
   const engineOptions: Parameters<typeof usePlayerEngine>[1] = {
     onError: handlePlaybackError,
+    onEof: () => {
+      if (loadedEpisodeRef.current !== activeEpisodeIndex) return;
+      const dur = mpvRef.current.duration;
+      if (!selectedStreamRef.current?.isLive && !mpvRef.current.isLive && Number.isFinite(dur) && dur > 0) {
+        playbackTrackingRef.current?.progress(dur, dur);
+      }
+    },
     onFileLoaded: () => {
       hasLoadedVideoRef.current = true;
+      loadedEpisodeRef.current = activeEpisodeIndex;
       if (playbackRateRef.current && playbackRateRef.current !== 1.0) {
         mpv.setPlaybackSpeed(playbackRateRef.current);
       }
-      const historyKey =
-        activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link;
-      const historyEntry = history.find((item) => item.id === historyKey);
+      const historyEntry = currentHistoryEntry;
       const historyTime = historyEntry
         ? historyEntry.timestamp || historyEntry.lastPlayed || 0
         : 0;
@@ -1359,6 +1409,82 @@ const DesktopPlayer: React.FC<any> = ({
   );
   const mpvPlayer = useMpvPlayer(engineOptions);
   const mpv = useMpvEngine ? mpvPlayer : builtinPlayer;
+  const resolvedTrackingTitle = useMemo<TrackingTitle | undefined>(() => {
+    if (state.trackingTitle) return state.trackingTitle;
+    if (!state.primaryTitle || !state.infoUrl) return undefined;
+    if (state.localContent) {
+      const id = localContentId(state.infoUrl);
+      if (!id) return undefined;
+      const local = localTitles.find((item) => item.id === id);
+      return {
+        scope: buildLocalTrackingScope(id),
+        title: local?.metadata?.title || state.primaryTitle,
+        kind: (local?.metadata?.type || state.type) === "movie" ? "movie" : "series",
+        isAnime: Boolean(local?.metadata?.genres?.some((genre) => /^anime$/i.test(genre))),
+        imdbId: local?.metadata?.imdbId,
+      };
+    }
+    const providerValue = state.providerValue || provider?.value || "";
+    if (!providerValue) return undefined;
+    const selectedProvider = installedProviders.find((item) => item.value === providerValue);
+    const linkIdentity = installedLinkIdentity(providerValue);
+    return {
+      scope: buildProviderTrackingScope(
+        selectedProvider?.source?.author,
+        providerValue,
+        providerTitleIdentity(state.infoUrl, linkIdentity),
+      ),
+      title: state.primaryTitle,
+      kind: state.type === "movie" ? "movie" : "series",
+      isAnime: selectedProvider?.type === "anime",
+    };
+  }, [
+    state.trackingTitle,
+    state.primaryTitle,
+    state.infoUrl,
+    state.localContent,
+    state.type,
+    state.providerValue,
+    provider?.value,
+    installedProviders,
+    localTitles,
+  ]);
+  const isLiveStream = Boolean(selectedStream?.isLive || mpv.isLive);
+  const trackingDisabled =
+    !supportsTrackerAccounts() ||
+    Boolean(state.disableTracking) ||
+    (!state.localContent && Boolean(state.doNotTrack)) ||
+    isLiveStream ||
+    !resolvedTrackingTitle;
+  const playbackTracking = usePlaybackTracking({
+    title: resolvedTrackingTitle,
+    item: activeEpisode,
+    group: state.secondaryTitle,
+    disabled: trackingDisabled,
+    pausePlayer: () => {
+      if (!mpvRef.current.isPaused) mpvRef.current.togglePause();
+      setShowControls(true);
+    },
+  });
+  playbackTrackingRef.current = playbackTracking;
+  trackingPromptOpenRef.current = playbackTracking.isPromptOpen;
+  useEffect(() => {
+    if (playbackTracking.isPromptOpen) setShowControls(true);
+  }, [playbackTracking.isPromptOpen]);
+  const prevPausedRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    prevPausedRef.current = null;
+  }, [activeEpisodeIndex]);
+  useEffect(() => {
+    const prev = prevPausedRef.current;
+    prevPausedRef.current = mpv.isPaused;
+    if (prev === mpv.isPaused) return;
+    if (mpv.isPaused) {
+      playbackTracking.pause();
+    } else {
+      playbackTracking.resume();
+    }
+  }, [activeEpisodeIndex, mpv.isPaused, playbackTracking.pause, playbackTracking.resume]);
 
   const [ambientConfig, setAmbientConfig] = useState(() => ({
     enabled: settingsStorage.isAmbientVideoEnabled(),
@@ -1419,9 +1545,22 @@ const DesktopPlayer: React.FC<any> = ({
       ),
     [state.poster?.background, state.poster?.poster],
   );
+  const handleMediaSeek = useCallback(
+    (position: number) => {
+      mpv.seek(position);
+      playbackTrackingRef.current?.seek(position, mpv.duration);
+    },
+    [mpv.seek, mpv.duration],
+  );
   const handleMediaSeekRelative = useCallback(
-    (offset: number) => mpv.seek(offset, "relative"),
-    [mpv.seek],
+    (offset: number) => {
+      mpv.seek(offset, "relative");
+      playbackTrackingRef.current?.seek(
+        Math.max(0, mpv.currentTime + offset),
+        mpv.duration,
+      );
+    },
+    [mpv.seek, mpv.currentTime, mpv.duration],
   );
 
   useMediaSession({
@@ -1439,7 +1578,7 @@ const DesktopPlayer: React.FC<any> = ({
     duration: mpv.duration,
     playbackRate,
     onTogglePause: mpv.togglePause,
-    onSeek: mpv.seek,
+    onSeek: handleMediaSeek,
     onSeekRelative: handleMediaSeekRelative,
     onNext:
       activeEpisodeIndex < state.episodeList.length - 1
@@ -1696,6 +1835,7 @@ const DesktopPlayer: React.FC<any> = ({
     ]);
     if (prevStreamLinkRef.current === loadKey) return;
     prevStreamLinkRef.current = loadKey;
+    loadedEpisodeRef.current = null;
     let cancelled = false;
     const consentController = new AbortController();
 
@@ -1789,6 +1929,7 @@ const DesktopPlayer: React.FC<any> = ({
 
   useEffect(() => {
     if (
+      loadedEpisodeRef.current === activeEpisodeIndex &&
       !streamLoading &&
       selectedStream?.link &&
       !mpv.isLive &&
@@ -1801,8 +1942,44 @@ const DesktopPlayer: React.FC<any> = ({
         currentTime: mpv.currentTime,
         seekableDuration: mpv.duration,
       });
+      playbackTracking.progress(mpv.currentTime, mpv.duration);
     }
   }, [Math.floor(mpv.currentTime), streamLoading, selectedStream?.link]);
+
+  useEffect(() => {
+    if (!state.primaryTitle) return;
+    void setWatchingPresence({
+      providerValue: state.providerValue || provider?.value,
+      title: state.primaryTitle,
+      seasonTitle: state.secondaryTitle,
+      episodeTitle: activeEpisode?.title,
+      posterUrl: state.poster?.poster || state.poster?.background,
+      mediaType: state.type,
+      isLive: isLiveStream,
+      paused: mpv.isPaused,
+      positionSeconds: mpv.currentTime,
+      durationSeconds: mpv.duration,
+      playbackRate,
+    });
+  }, [
+    state.primaryTitle,
+    state.secondaryTitle,
+    state.providerValue,
+    state.type,
+    state.poster?.poster,
+    state.poster?.background,
+    provider?.value,
+    activeEpisode?.title,
+    isLiveStream,
+    mpv.isPaused,
+    Math.floor(mpv.currentTime),
+    mpv.duration,
+    playbackRate,
+  ]);
+
+  useEffect(() => () => {
+    void leavePlayerPresence(true);
+  }, []);
 
   useEffect(() => {
     if (!state.primaryTitle || state.doNotTrack) return;
@@ -1835,6 +2012,7 @@ const DesktopPlayer: React.FC<any> = ({
       !showEpisodeSidebar &&
       !isScrubbingRef.current &&
       !playerMenuOpenRef.current &&
+      !trackingPromptOpenRef.current &&
       !mpv.playbackError
     ) {
       setShowControls(false);
@@ -2140,10 +2318,11 @@ const DesktopPlayer: React.FC<any> = ({
       .catch(() => { });
 
     const handleWheel = (e: WheelEvent) => {
+      if (trackingPromptOpenRef.current) return;
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(
-          ".inline-menu, .inline-menu-container, .player-shortcuts-overlay, .player-shortcuts-dialog, .search-subtitles-modal, .search-subtitles-container, .player-episode-sidebar, .player-episode-sidebar-list, [data-prevent-wheel-volume]",
+          ".inline-menu, .inline-menu-container, .player-shortcuts-overlay, .player-shortcuts-dialog, .search-subtitles-modal, .search-subtitles-container, .player-episode-sidebar, .player-episode-sidebar-list, .playback-tracking-dialog, .playback-tracking-overlay, [data-prevent-wheel-volume]",
         )
       ) {
         return;
@@ -2166,6 +2345,7 @@ const DesktopPlayer: React.FC<any> = ({
     };
 
     const onKey = (e: KeyboardEvent) => {
+      if (trackingPromptOpenRef.current) return;
       if (e.key === "F11") {
         e.preventDefault();
         if (!e.repeat) void toggleFullscreen();
@@ -2214,6 +2394,7 @@ const DesktopPlayer: React.FC<any> = ({
       if (key === "mediafastforward") {
         e.preventDefault();
         mpvRef.current.seek(10, "relative");
+        playbackTrackingRef.current?.seek(Math.max(0, mpvRef.current.currentTime + 10), mpvRef.current.duration);
         toast("+10s");
         revealControls();
         return;
@@ -2221,6 +2402,7 @@ const DesktopPlayer: React.FC<any> = ({
       if (key === "mediarewind") {
         e.preventDefault();
         mpvRef.current.seek(-10, "relative");
+        playbackTrackingRef.current?.seek(Math.max(0, mpvRef.current.currentTime - 10), mpvRef.current.duration);
         toast("-10s");
         revealControls();
         return;
@@ -2237,7 +2419,7 @@ const DesktopPlayer: React.FC<any> = ({
       }
       if (key === "mediastop") {
         e.preventDefault();
-        navigate(-1);
+        leavePlayer();
         return;
       }
 
@@ -2255,7 +2437,7 @@ const DesktopPlayer: React.FC<any> = ({
         else if (showShortcutsRef.current) setShowShortcuts(false);
         else if (isFullscreenRef.current) toggleFullscreen();
         else if (showControlsRef.current) setShowControls(false);
-        else navigate(-1);
+        else leavePlayer();
         return;
       }
 
@@ -2275,6 +2457,7 @@ const DesktopPlayer: React.FC<any> = ({
           if (tvMode && showControlsRef.current && key === "arrowleft") break;
           e.preventDefault();
           mpvRef.current.seek(-10, "relative");
+          playbackTrackingRef.current?.seek(Math.max(0, mpvRef.current.currentTime - 10), mpvRef.current.duration);
           toast("-10s");
           revealControls();
           break;
@@ -2284,6 +2467,7 @@ const DesktopPlayer: React.FC<any> = ({
           if (tvMode && showControlsRef.current && key === "arrowright") break;
           e.preventDefault();
           mpvRef.current.seek(10, "relative");
+          playbackTrackingRef.current?.seek(Math.max(0, mpvRef.current.currentTime + 10), mpvRef.current.duration);
           toast("+10s");
           revealControls();
           break;
@@ -2466,6 +2650,7 @@ const DesktopPlayer: React.FC<any> = ({
             );
             if (nextChapter) {
               mpvRef.current.seek(nextChapter.time);
+              playbackTrackingRef.current?.seek(nextChapter.time, mpvRef.current.duration);
               toast(`Chapter: ${nextChapter.title || "Next"}`);
             } else {
               toast("No next chapter");
@@ -2477,6 +2662,7 @@ const DesktopPlayer: React.FC<any> = ({
             );
             if (activeSkip) {
               mpvRef.current.seek(activeSkip.to);
+              playbackTrackingRef.current?.seek(activeSkip.to, mpvRef.current.duration);
               const title = activeSkip.title
                 ? activeSkip.title.toLowerCase().startsWith("skip")
                   ? activeSkip.title
@@ -2533,7 +2719,7 @@ const DesktopPlayer: React.FC<any> = ({
     toggleFullscreen,
     togglePip,
     tvMode,
-    navigate,
+    leavePlayer,
   ]);
 
   const showNextBtn = useMemo(() => {
@@ -2725,14 +2911,15 @@ const DesktopPlayer: React.FC<any> = ({
           primaryTitle={state.primaryTitle}
           secondaryTitle={activeEpisode?.title || state.secondaryTitle}
           nextEpisodeTitle={nextEpisodeTitle}
-          showNextEpisode={showNextBtn}
-          onBack={() => navigate(-1)}
+          showNextEpisode={showNextBtn && !playbackTracking.isPromptOpen}
+          onBack={leavePlayer}
           onTogglePause={() => {
             mpv.togglePause();
             revealControls();
           }}
           onSeek={(t) => {
             mpv.seek(t);
+            playbackTrackingRef.current?.seek(t, mpv.duration);
             revealControls();
           }}
           onRequestThumbnail={mpv.requestThumbnail}
@@ -2939,13 +3126,20 @@ const DesktopPlayer: React.FC<any> = ({
                       focusable={showEpisodeSidebar && tvMode}
                       onSelect={() => {
                         if (index !== activeEpisodeIndex) {
-                          prevStreamLinkRef.current = null;
-                          appliedAudioForStreamRef.current = null;
-                          appliedSubtitleForStreamRef.current = null;
-                          setActiveEpisodeIndex(index);
-                          toast(`Playing: ${epTitle}`);
+                          const proceed = () => {
+                            prevStreamLinkRef.current = null;
+                            appliedAudioForStreamRef.current = null;
+                            appliedSubtitleForStreamRef.current = null;
+                            setActiveEpisodeIndex(index);
+                            toast(`Playing: ${epTitle}`);
+                          };
+                          setShowEpisodeSidebar(false);
+                          const leave = playbackTrackingRef.current?.leave;
+                          if (leave) leave(proceed);
+                          else proceed();
+                        } else {
+                          setShowEpisodeSidebar(false);
                         }
-                        setShowEpisodeSidebar(false);
                       }}
                     />
                   );
@@ -2956,6 +3150,7 @@ const DesktopPlayer: React.FC<any> = ({
         </>
       )}
 
+      {playbackTracking.dialog}
       {toastMessage && <div className="player-toast">{toastMessage}</div>}
     </div>
   );

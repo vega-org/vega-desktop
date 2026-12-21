@@ -13,6 +13,9 @@ jobs:
     env:
       VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY || secrets.TMDB_API_KEY }}
       VITE_PROXY_API_URL: ${{ secrets.VITE_PROXY_API_URL || secrets.PROXY_API_URL }}
+      VITE_TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID || secrets.TRAKT_CLIENT_ID }}
+      VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID || secrets.ANILIST_CLIENT_ID }}
+      VITE_MAL_CLIENT_ID: ${{ vars.MAL_CLIENT_ID || secrets.MAL_CLIENT_ID }}
     strategy:
       fail-fast: false
       matrix:

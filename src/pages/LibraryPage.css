@@ -92,6 +92,104 @@
   opacity: 0.65;
 }
 
+.library-source-trigger {
+  display: inline-flex;
+  max-width: min(100%, 420px);
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 4px 4px;
+  border: 0;
+  border-radius: var(--rounded-DEFAULT);
+  color: var(--on-surface);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+
+.library-source-trigger:hover {
+  background: var(--surface-container-high);
+}
+
+.library-source-trigger .page-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-search-field {
+  display: flex;
+  height: 34px;
+  min-width: 170px;
+  max-width: 260px;
+  flex: 1 1 190px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--rounded-DEFAULT);
+  color: var(--on-surface-variant);
+  background: var(--surface-container-high);
+}
+
+.library-search-field:focus-within {
+  border-color: var(--outline);
+}
+
+.library-search-field input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: var(--on-surface);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+}
+
+.library-search-clear {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  color: var(--on-surface-variant);
+  background: transparent;
+  cursor: pointer;
+}
+
+.library-search-clear:hover {
+  color: var(--on-surface);
+  background: var(--surface-container-highest);
+}
+
+.library-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  background: var(--surface-container-high);
+}
+
+.library-selection-count {
+  margin-right: auto;
+  color: var(--on-surface);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.library-action-button.danger {
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  color: var(--error);
+  background: color-mix(in srgb, var(--error-container, var(--error)) 28%, transparent);
+}
+
 .library-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -116,6 +214,12 @@
 
   .library-header-actions {
     width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .library-search-field {
+    max-width: none;
+    flex-basis: 100%;
   }
 
   .library-action-button span {

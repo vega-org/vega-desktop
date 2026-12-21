@@ -6,6 +6,7 @@ export type SettingsSubspaceId =
   | "downloads"
   | "network"
   | "content"
+  | "tracking"
   | "data"
   | "advanced";
 
@@ -15,6 +16,7 @@ export const SETTINGS_SUBSPACE_IDS: readonly SettingsSubspaceId[] = [
   "downloads",
   "network",
   "content",
+  "tracking",
   "data",
   "advanced",
 ];
@@ -70,6 +72,8 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "Player Controls Alignment", subspace: "player", section: "Player Controls", keywords: "alignment distributed center left right" },
   { label: "Left Controls Labels", subspace: "player", targets: ["Left Controls Labels", "Control Labels"], section: "Player Controls", keywords: "full short hidden icon labels" },
   { label: "Right Controls Labels", subspace: "player", targets: ["Right Controls Labels", "Split Player Control Row"], section: "Player Controls", keywords: "full short hidden icon labels split" },
+  { label: "Controls Opacity", subspace: "player", section: "Player Controls", keywords: "opacity transparency fade buttons timeline" },
+  { label: "Controls Backdrop Opacity", subspace: "player", section: "Player Controls", keywords: "background opacity backdrop bar contrast" },
   { label: "Ambient lighting", subspace: "player", section: "Player Controls", keywords: "ambient glow light black bars letterbox mpv builtin" },
   { label: "Ambient intensity", subspace: "player", targets: ["Ambient intensity", "Ambient lighting"], section: "Player Controls", keywords: "ambient brightness glow strength" },
   { label: "Ambient spread", subspace: "player", targets: ["Ambient spread", "Ambient lighting"], section: "Player Controls", keywords: "ambient edge spread glow radius" },
@@ -104,6 +108,20 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "Hide NSFW from Continue Watching", subspace: "content", section: "Content & Privacy", keywords: "adult 18+ nsfw history privacy" },
   { label: "Excluded Qualities", subspace: "content", section: "Content & Privacy", keywords: "hide 360p 480p 720p 1080p 4k uhd" },
   { label: "TMDB API Key", subspace: "content", section: "Content & Privacy", keywords: "story metadata key" },
+  { label: "Trakt", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "connect account device code" },
+  { label: "AniList", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "connect account anime" },
+  { label: "MyAnimeList", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "connect account mal anime" },
+  { label: "Combine MAL & AniList", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "combined anime tracking sync" },
+  { label: "Playback tracking", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "automatic scrobble watched playback" },
+  { label: "Automatic tracking", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "auto scrobble trakt anilist mal" },
+  { label: "Require per-title opt-in", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "opt in info page enable" },
+  { label: "Confirm guessed episodes", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "guess confirm episode prompt" },
+  { label: "Always confirm episodes", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "always ask confirm episode" },
+  { label: "Mark earlier episodes", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "trakt catch up earlier episodes" },
+  { label: "Show toast on automatic update", subspace: "tracking", targets: ["Playback tracking", "Social & Tracking"], section: "Social & Tracking", tauriOnly: true, keywords: "toast notification auto update" },
+  { label: "Discord activity", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "discord rich presence rpc status" },
+  { label: "Show what I'm watching", subspace: "tracking", targets: ["Discord activity", "Discord Rich Presence"], section: "Social & Tracking", tauriOnly: true, keywords: "discord details title episode poster" },
+  { label: "Anime episode mapping", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "anibridge match database episodes seasons" },
 
   // Subspace: Data & Storage
   { label: "Backup", subspace: "data", section: "Data & Storage", tauriOnly: true, keywords: "export import restore backup json" },

@@ -1,6 +1,7 @@
 import {getEpisodeLabel, naturalCompare, type LocalTitle} from './model';
 import {localContentInfo, localContentLink} from './library';
 import {settingsStorage} from '../storage/SettingsStorage';
+import {buildLocalTrackingScope} from '../tracking/manualTracking';
 
 export interface LocalPlayback {
   episodeUri: string;
@@ -61,16 +62,31 @@ export function getLocalPlayerParams(title: LocalTitle, uri: string) {
   const episode = title.episodes.find(item => item.uri === uri);
   if (!episode) return null;
   const episodes = title.episodes.filter(item => item.folder === episode.folder);
+  const type = localContentInfo(title).type || 'series';
   return {
     localContent: true,
     providerValue: 'local',
     infoUrl: localContentLink(title.id),
     primaryTitle: title.metadata?.title || title.name,
     secondaryTitle: episode.folder,
-    type: localContentInfo(title).type || 'series',
+    type,
     linkIndex: episodes.findIndex(item => item.uri === uri),
-    episodeList: episodes.map(item => ({id: item.uri, link: item.uri, localFile: true, title: getEpisodeLabel(item, title)})),
+    episodeList: episodes.map(item => ({
+      id: item.uri,
+      link: item.uri,
+      localFile: true,
+      title: getEpisodeLabel(item, title),
+      seasonNumber: item.season,
+      episodeNumber: item.episode,
+    })),
     poster: {poster: title.metadata?.poster, background: title.metadata?.background, logo: title.metadata?.logo},
+    trackingTitle: {
+      scope: buildLocalTrackingScope(title.id),
+      title: title.metadata?.title || title.name,
+      kind: type === 'movie' ? 'movie' as const : 'series' as const,
+      isAnime: Boolean(title.metadata?.genres?.some(genre => /^anime$/i.test(genre))),
+      imdbId: title.metadata?.imdbId,
+    },
   };
 }
 

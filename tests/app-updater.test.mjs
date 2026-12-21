@@ -19,7 +19,7 @@ async function compileModule(relative, imports = {}) {
       .replaceAll(`'${name}'`, JSON.stringify(value))
       .replaceAll(`"${name}"`, JSON.stringify(value));
   }
-  if (relative.endsWith("/appUpdater.ts")) {
+  if (relative.endsWith("/appUpdater.ts") || relative.endsWith("/desktopUpdatePolicy.ts")) {
     js = js.replaceAll("import.meta.env", "globalThis.__vegaUpdaterTest.env");
   }
   return moduleUrl(js);
@@ -136,6 +136,9 @@ const appUpdaterUrl = await compileModule("../src/lib/updater/appUpdater.ts", {
   "../zustand/toastStore": toastMockUrl,
   "./releaseNotes": releaseNotesUrl,
   "./appUpdateReleases": appUpdateReleasesUrl,
+  "./desktopUpdatePolicy": await compileModule("../src/lib/updater/desktopUpdatePolicy.ts", {
+    "./releaseNotes": releaseNotesUrl,
+  }),
 });
 
 const { settingsStorage } = await import(settingsStorageUrl);
@@ -152,6 +155,7 @@ const { useAppUpdateStore } = await import(appUpdateStoreUrl);
 const {
   cancelOrDismissAppUpdate,
   checkAppUpdates,
+  checkDesktopMandatoryPolicy,
   openExternalUrl,
   resetAppUpdaterForTest,
   restartAfterUpdate,
@@ -171,6 +175,43 @@ beforeEach(async () => {
     invokes.push(cmd);
   };
   await resetAppUpdaterForTest();
+});
+
+test("a required update rejects older installers and stays visible after opening its release page", async () => {
+  let closed = 0;
+  mockUpdaterCheck = async () => ({ version: "2.4.0", close: async () => { closed++; } });
+  const releaseUrl = "https://github.com/vega-org/vega-desktop/releases/latest";
+  const required = await checkDesktopMandatoryPolicy(async () => Response.json({
+    desktopMandatoryUpdate: { minVersion: "3.0.0", distributions: ["github"], releaseUrl },
+  }));
+  assert.equal(required, true);
+  assert.equal(closed, 1);
+  assert.equal(useAppUpdateStore.getState().canAutoDownload, false);
+  await startAppUpdate();
+  assert.deepEqual(openedUrls, [releaseUrl]);
+  assert.equal(useAppUpdateStore.getState().mandatory, true);
+  assert.equal(useAppUpdateStore.getState().stage, "available");
+});
+
+test("routine startup cannot replace the required update or close its installer", async () => {
+  let checks = 0;
+  let closed = 0;
+  mockUpdaterCheck = async () => {
+    checks++;
+    return { version: "3.1.0", close: async () => { closed++; } };
+  };
+  await Promise.all([
+    checkDesktopMandatoryPolicy(async () => Response.json({
+      desktopMandatoryUpdate: { minVersion: "3.0.0", distributions: ["github"] },
+    })),
+    checkAppUpdates(false),
+  ]);
+  await checkAppUpdates(false);
+  cancelOrDismissAppUpdate();
+  assert.equal(checks, 1);
+  assert.equal(closed, 0);
+  assert.equal(useAppUpdateStore.getState().targetVersion, "3.1.0");
+  assert.equal(useAppUpdateStore.getState().mandatory, true);
 });
 
 test("SettingsStorage defaults both auto-check and auto-download updates to true", () => {

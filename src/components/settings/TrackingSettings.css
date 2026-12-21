@@ -1,0 +1,77 @@
+.tracking-account {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tracking-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tracking-actions .theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tracking-dialog-footer {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.tracking-client,
+.tracking-client label {
+  display: grid;
+  gap: 8px;
+}
+
+.tracking-client {
+  gap: 12px;
+}
+
+.tracking-client code {
+  display: block;
+  margin-block-start: 4px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.tracking-client input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 8px;
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.tracking-activation {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.tracking-activation code {
+  font-size: 1.3rem;
+  letter-spacing: 0.16em;
+  user-select: text;
+}
+
+.tracking-activation .tracking-actions {
+  justify-content: center;
+}
+
+.tracking-qr {
+  width: min(144px, 40vw);
+  aspect-ratio: 1;
+  background: white;
+  shape-rendering: crispEdges;
+}
+
+.tracking-error {
+  margin-block: 8px 0;
+  color: var(--error);
+}

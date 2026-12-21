@@ -21,9 +21,11 @@ export const Layout: React.FC = () => {
     contentRef.current?.scrollTo({top: 0, left: 0, behavior: 'instant'});
   }, [location.pathname, location.search]);
   const isHomePage = location.pathname === "/";
+  const isFeedPage = location.pathname === "/feed";
   const isContentPage =
     location.pathname.startsWith("/content/") ||
-    location.pathname.startsWith("/watchlist/content/");
+    location.pathname.startsWith("/watchlist/content/") ||
+    location.pathname.startsWith("/feed/content/");
   const tvMode = settingsStorage.isTvModeEnabled();
 
   const { ref, focusKey, focusSelf } = useFocusable({
@@ -66,7 +68,7 @@ export const Layout: React.FC = () => {
     };
   }, [tvMode, focusSelf, location.pathname, location.search]);
 
-  const needsTopPadding = !isHomePage && !isContentPage;
+  const needsTopPadding = !isHomePage && !isFeedPage && !isContentPage;
 
   return (
     <FocusContext.Provider value={focusKey}>

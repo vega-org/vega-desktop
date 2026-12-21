@@ -2,6 +2,7 @@ mod hls_playlist;
 #[macro_use]
 mod app_log;
 mod byedpi_relay;
+mod discord_rpc;
 mod nat64;
 mod cookie_manager;
 mod doh_client;
@@ -16,6 +17,9 @@ mod stream_server;
 mod subtitle_encoding;
 mod sync_manifest;
 mod torrent;
+mod tracker_credentials;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod anime_mapping;
 pub mod process_guard;
 
 use std::{
@@ -57,6 +61,7 @@ fn greet(name: &str) -> String {
 
 #[tauri::command]
 async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    discord_rpc::shutdown_discord_rpc();
     stream_server::kill_all_active_sessions();
     media_probe::cancel_all_active_extractions();
     proxy_manager::stop_all_proxies().await;
@@ -864,6 +869,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 if window.label() == "main" {
+                    discord_rpc::shutdown_discord_rpc();
                     stream_server::kill_all_active_sessions();
                     media_probe::cancel_all_active_extractions();
                     tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
@@ -965,6 +971,8 @@ pub fn run() {
             get_local_stream_url,
             generate_video_thumbnail,
             local_content::list_local_directory,
+            local_content::check_local_paths,
+            local_content::delete_local_video_file,
             get_torrent_api_port,
             set_torrent_config,
             download_manager::start_download,
@@ -985,6 +993,21 @@ pub fn run() {
             sync_manifest::read_sync_manifests,
             sync_manifest::write_sync_manifest,
             sync_manifest::resolve_sync_media_path,
+            tracker_credentials::read_tracker_credential,
+            tracker_credentials::write_tracker_credential,
+            tracker_credentials::delete_tracker_credential,
+            discord_rpc::discord_set_activity,
+            discord_rpc::discord_clear_activity,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            anime_mapping::anime_mapping_status,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            anime_mapping::refresh_anime_mapping,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            anime_mapping::clear_anime_mapping,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            anime_mapping::anime_mapping_rows,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            anime_mapping::anime_mapping_tmdb_id,
             probe_media_info,
             extract_subtitles,
             extract_subtitle_window,
@@ -1002,6 +1025,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                discord_rpc::shutdown_discord_rpc();
                 stream_server::kill_all_active_sessions();
                 media_probe::cancel_all_active_extractions();
                 tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());

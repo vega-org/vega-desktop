@@ -26,6 +26,7 @@ import {
   type LocalMetadata,
 } from "../../lib/localContent/model";
 import { fetchLocalMetadata } from "../../lib/localContent/metadata";
+import type { ExternalListRouteContext } from "../../lib/library/externalListTypes";
 import {
   fetchIMDbSuggestions,
   type IMDbSuggestion,
@@ -39,6 +40,8 @@ interface Props {
   title?: LocalTitle;
   collectionId?: string;
   themeStyle?: CSSProperties;
+  attachExternalItem?: ExternalListRouteContext;
+  onSavedTitles?: (titles: LocalTitle[]) => void;
 }
 
 export function MetadataPicker({
@@ -251,6 +254,8 @@ export function LocalContentDialog({
   title,
   collectionId,
   themeStyle,
+  attachExternalItem,
+  onSavedTitles,
 }: Props) {
   const collections = useWatchListStore((state) => state.collections);
   const [review, setReview] = useState<LocalTitle[]>([]);
@@ -341,12 +346,25 @@ export function LocalContentDialog({
       items.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
   const advance = (save: boolean) => {
-    if (save && current) accepted.current.push({ ...current, inLibrary: true });
+    if (save && current) {
+      accepted.current.push({
+        ...current,
+        inLibrary: title
+          ? collections.length > 0
+            ? (current.collections?.length ?? 0) > 0
+            : current.inLibrary
+          : true,
+      });
+    }
     if (index + 1 < review.length) {
       setIndex(index + 1);
       return;
     }
-    useLocalContentStore.getState().saveTitles(accepted.current);
+    const saved = [...accepted.current];
+    if (saved.length > 0) {
+      useLocalContentStore.getState().saveTitles(saved);
+      onSavedTitles?.(saved);
+    }
     close();
   };
   const selected = current?.collections || [];
@@ -398,9 +416,11 @@ export function LocalContentDialog({
             <Dialog.Description className="local-content-hint">
               {picker
                 ? "Match your files to a title for artwork, synopsis and episode names."
-                : title
-                  ? "Update metadata and display preferences for this folder."
-                  : "Add movies and series from this device to your library."}
+                : attachExternalItem
+                  ? `Select a folder to import and link to ${attachExternalItem.title}.`
+                  : title
+                    ? "Update metadata and display preferences for this folder."
+                    : "Add movies and series from this device to your library."}
             </Dialog.Description>
             {picker && current ? (
               <MetadataPicker
@@ -552,7 +572,7 @@ export function LocalContentDialog({
                   )}
                   <FocusableButton
                     className="dialog-primary-button"
-                    disabled={collections.length > 0 && selected.length === 0}
+                    disabled={!title && collections.length > 0 && selected.length === 0}
                     onClick={() => advance(true)}
                   >
                     {index + 1 < review.length

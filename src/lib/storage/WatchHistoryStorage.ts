@@ -1,4 +1,5 @@
 import { mainStorage } from "./StorageService";
+import { findProviderHistory } from "../providers/linkIdentity";
 
 /**
  * Storage keys for watch history
@@ -33,6 +34,8 @@ export interface WatchHistoryItem {
     title: string;
     link: string;
     sourceLink?: string;
+    seasonNumber?: number;
+    episodeNumber?: number;
     description?: string;
     image?: string;
   };
@@ -70,7 +73,8 @@ export class WatchHistoryStorage {
     const history = this.getWatchHistory();
 
     // Check if the item already exists
-    const existingIndex = history.findIndex((i) => i.id === item.id);
+    const existing = findProviderHistory(history, item);
+    const existingIndex = existing ? history.indexOf(existing) : -1;
 
     if (existingIndex !== -1) {
       // Update existing item
@@ -98,11 +102,13 @@ export class WatchHistoryStorage {
   /**
    * Remove an item from watch history
    */
-  removeFromWatchHistory(identity: string): void {
+  removeFromWatchHistory(identity: string, context?: WatchHistoryItem): void {
     const history = this.getWatchHistory();
-    const filteredHistory = history.filter(
-      (item) => item.id !== identity && item.link !== identity,
-    );
+    const filteredHistory = history.filter(item => {
+      if (!context) return item.id !== identity && item.link !== identity;
+      if (item.provider !== context.provider || item.link !== context.link) return true;
+      return identity !== context.link && item.id !== identity;
+    });
     mainStorage.setArray(WatchHistoryKeys.WATCH_HISTORY, filteredHistory);
   }
 

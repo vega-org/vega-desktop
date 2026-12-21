@@ -43,6 +43,7 @@ export const AppUpdateDialog: React.FC = () => {
     targetVersion,
     releaseNotes,
     canAutoDownload,
+    mandatory,
     progress,
     errorMessage,
     restoreFocusKey,
@@ -51,7 +52,7 @@ export const AppUpdateDialog: React.FC = () => {
   const isOpen = stage !== 'idle';
   const canDirectUpdate =
     canAutoDownload && settingsStorage.isAutoDownloadEnabled();
-  const isBusyStage = stage === 'downloading' || stage === 'installing';
+  const isBusyStage = stage === 'downloading' || stage === 'installing' || (mandatory && stage === 'available');
 
   const preferredChildFocusKey =
     stage === 'available'
@@ -141,7 +142,7 @@ export const AppUpdateDialog: React.FC = () => {
                   {renderStageIcon()}
                 </span>
                 <div className="app-update-heading">
-                  <Dialog.Title>{STAGE_TITLES[stage]}</Dialog.Title>
+                  <Dialog.Title>{mandatory && stage === 'available' ? 'Update required' : STAGE_TITLES[stage]}</Dialog.Title>
                   {versionSummary && (
                     <span className="app-update-version-pill">
                       {versionSummary}
@@ -149,7 +150,7 @@ export const AppUpdateDialog: React.FC = () => {
                   )}
                 </div>
               </div>
-              {stage !== 'installing' && (
+              {stage !== 'installing' && !(mandatory && stage === 'available') && (
                 <FocusableButton
                   className="extensions-dialog-close"
                   focusKey="APP_UPDATE_CLOSE"
@@ -166,27 +167,31 @@ export const AppUpdateDialog: React.FC = () => {
                 <Dialog.Description className="app-update-subtitle">
                   {canDirectUpdate
                     ? 'A new version of Vega is ready to install.'
-                    : 'A new version of Vega is available on GitHub.'}
+                    : 'Open the release page to update Vega.'}
                 </Dialog.Description>
                 <div className="app-update-notes-label">What&apos;s New</div>
                 <div className="app-update-notes" tabIndex={0}>
                   <ReleaseNotesMarkdown markdown={releaseNotes} />
                 </div>
                 <div className="extensions-dialog-actions">
-                  <FocusableButton
-                    className="dialog-text-button"
-                    focusKey="APP_UPDATE_SKIP"
-                    onClick={skipAppUpdateVersion}
-                  >
-                    Skip this version
-                  </FocusableButton>
-                  <FocusableButton
-                    className="dialog-text-button"
-                    focusKey="APP_UPDATE_LATER"
-                    onClick={cancelOrDismissAppUpdate}
-                  >
-                    Later
-                  </FocusableButton>
+                  {!mandatory && (
+                    <>
+                      <FocusableButton
+                        className="dialog-text-button"
+                        focusKey="APP_UPDATE_SKIP"
+                        onClick={skipAppUpdateVersion}
+                      >
+                        Skip this version
+                      </FocusableButton>
+                      <FocusableButton
+                        className="dialog-text-button"
+                        focusKey="APP_UPDATE_LATER"
+                        onClick={cancelOrDismissAppUpdate}
+                      >
+                        Later
+                      </FocusableButton>
+                    </>
+                  )}
                   <FocusableButton
                     className="dialog-primary-button"
                     focusKey="APP_UPDATE_CONFIRM"

@@ -1,7 +1,26 @@
 import {ProviderMetadataDialog} from '../components/content/ProviderMetadataDialog';
+import {LocalMetadataMenuDialog} from '../components/content/LocalMetadataMenuDialog';
+import {ExternalTitleAttachDialog} from '../components/library/ExternalTitleAttachDialog';
+import {LocalContentDialog} from '../components/library/LocalContentDialog';
 import useMetadataOverrideStore, {metadataOverrideKey} from '../lib/zustand/metadataOverrideStore';
 import {applyProviderEpisodeMetadata} from '../lib/providerEpisodeMetadata';
+import { resolveEpisodeIds } from "../lib/utils/episodeIdentity";
 import {LocalSeasonList} from '../components/content/LocalSeasonList';
+import {forgetLocalImports} from '../lib/localContent/forget';
+import {localContentLink} from '../lib/localContent/library';
+import {
+  canonicalAttachmentKeys,
+  externalServiceLabel,
+  importedForProvider,
+  resolveExternalAttachment,
+  type ExternalListRouteContext,
+} from '../lib/library/externalListTypes';
+import {safeExternalUrl} from '../lib/library/externalTitleHelpers';
+import useExternalListStore, {linkExternalItemToTracker} from '../lib/zustand/externalListStore';
+import {buildLocalTrackingScope, buildProviderTrackingScope} from '../lib/tracking/manualTracking';
+import type {TrackerId} from '../lib/tracking/trackerAuth';
+import {useQueryClient} from '@tanstack/react-query';
+import {toast} from '../lib/zustand/toastStore';
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { openExternalUrl as openUrl } from "../platform/externalLinks";
 import {isTauriRuntime, supportsMediaDownloads} from "../platform/host";
@@ -15,6 +34,7 @@ import { ContentOverview } from "../components/content/ContentOverview";
 import { EpisodeDetailsDialog, type EpisodeDetails } from "../components/content/EpisodeDetailsDialog";
 import { EpisodeRow } from "../components/content/EpisodeRow";
 import { InfoStoryDialog } from "../components/content/InfoStoryDialog";
+import { TrackingDialog } from "../components/tracking/TrackingDialog";
 import { ResumeButton, type ResumeTarget } from "../components/content/ResumeButton";
 import {LocalResumeButton} from '../components/content/LocalResumeButton';
 import { LibraryCollectionDialog } from "../components/library/LibraryCollectionDialog";
@@ -27,6 +47,10 @@ import { useContentDetails } from "../lib/hooks/useContentInfo";
 import { useEpisodes } from "../lib/hooks/useEpisodes";
 import { useHeroImageLayout } from "../lib/hooks/useImageIsPortrait";
 import type { EpisodeLink, Link, Stream, SkipInterval } from "../lib/providers/types";
+import { installedLinkIdentity, providerTitleIdentity, sameProviderEpisode, sameProviderTitle } from "../lib/providers/linkIdentity";
+import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
+import type { TrackingTitle } from "../lib/tracking/types";
+import type { LinkIdentity } from "../lib/providers/providerSources";
 import { providerManager } from "../lib/services/ProviderManager";
 import { cacheStorage, type WatchHistoryItem } from "../lib/storage";
 import { settingsStorage } from "../lib/storage/SettingsStorage";
@@ -58,16 +82,14 @@ import "./MetaPage.css";
 
 const EPISODE_SORT_ORDER_KEY_PREFIX = "episodeSortOrder";
 
-type EpisodeIdentity = { id?: string; sourceLink?: string; link?: string };
+type EpisodeIdentity = Partial<Pick<EpisodeLink, "id" | "sourceLink" | "link" | "seasonNumber" | "episodeNumber">>;
 
 // Downloads play from a file path; sourceLink then holds the provider link.
 const episodeKeys = (episode?: EpisodeIdentity) =>
   [episode?.id, episode?.sourceLink, episode?.link].filter((key): key is string => Boolean(key));
 
-const findEpisodeIndex = (rows: EpisodeIdentity[], episode?: EpisodeIdentity) => {
-  const keys = episodeKeys(episode);
-  return rows.findIndex((row) => episodeKeys(row).some((key) => keys.includes(key)));
-};
+const findEpisodeIndex = (rows: EpisodeIdentity[], episode?: EpisodeIdentity, rule?: LinkIdentity) =>
+  episode ? rows.findIndex(row => sameProviderEpisode(row, episode, rule)) : -1;
 
 const seasonRows = (season: Link | null, episodeList: EpisodeLink[] | undefined, fallbackType?: string) => ({
   rows: (season?.episodesLink ? episodeList || [] : season?.directLinks || []) as EpisodeLink[],
@@ -227,13 +249,33 @@ export const MetaPage: React.FC = () => {
   const { ref: focusRef, focusKey } = useFocusable({ focusable: tvMode, trackChildren: true });
 
   const link = url || "";
+  const queryClient = useQueryClient();
   const activeProviderValue = searchParams.get("provider") || provider?.value || "";
+  const attachments = useExternalListStore((state) => state.attachments);
+  const routeExternalItem = (location.state as { externalItem?: ExternalListRouteContext } | null)?.externalItem;
+  const externalItem = useMemo(
+    () => routeExternalItem ?? importedForProvider(attachments, activeProviderValue, link),
+    [routeExternalItem, attachments, activeProviderValue, link],
+  );
+  const externalAttachment = useMemo(
+    () => (externalItem ? resolveExternalAttachment(attachments, externalItem) : undefined),
+    [attachments, externalItem],
+  );
+  const [externalAttachOpen, setExternalAttachOpen] = useState(false);
+  const [importLocalAttachOpen, setImportLocalAttachOpen] = useState(false);
   const episodeSortOrderKey = `${EPISODE_SORT_ORDER_KEY_PREFIX}:${activeProviderValue}:${link}`;
-  const { info, meta, localTitle, isLoading, error, refetch } = useContentDetails(link, activeProviderValue);
+  const { info, meta, localTitle, isLoading, error, refetch } = useContentDetails(link, activeProviderValue, externalItem);
   const [metadataOpen, setMetadataOpen] = useState(false);
   const manualMetadata = useMetadataOverrideStore(state => state.overrides[metadataOverrideKey(activeProviderValue, link)]);
   const [providerSeason, setActiveSeason] = useState<Link | null>(null);
-  const activeSeason = useMemo(() => providerSeason ? {...providerSeason, directLinks: providerSeason.directLinks?.map(episode => applyProviderEpisodeMetadata(episode, providerSeason.title, manualMetadata))} : null, [providerSeason, manualMetadata]);
+  const activeSeason = useMemo(() => {
+    if (!providerSeason?.directLinks) return providerSeason;
+    return {
+      ...providerSeason,
+      directLinks: resolveEpisodeIds(providerSeason.directLinks).map(episode =>
+        applyProviderEpisodeMetadata(episode, providerSeason.title, manualMetadata)),
+    };
+  }, [providerSeason, manualMetadata]);
   const [dialogStreams, setDialogStreams] = useState<Stream[]>([]);
   const [dialogEpisodeTitle, setDialogEpisodeTitle] = useState("");
   const [dialogContext, setDialogContext] = useState<DialogContext | null>(null);
@@ -285,6 +327,8 @@ export const MetaPage: React.FC = () => {
 
   const [episodeDetails, setEpisodeDetails] = useState<EpisodeDetails | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
+  const [trackOpen, setTrackOpen] = useState(false);
+  useEffect(() => setTrackOpen(false), [link, activeProviderValue]);
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">(() =>
     localStorage.getItem(episodeSortOrderKey) === "desc" ? "desc" : "asc",
   );
@@ -330,7 +374,9 @@ export const MetaPage: React.FC = () => {
     activeProviderValue,
     !!activeSeason?.episodesLink,
   );
-  const episodeList = useMemo(() => providerEpisodeList?.map(episode => applyProviderEpisodeMetadata(episode, activeSeason?.title || "", manualMetadata)), [providerEpisodeList, activeSeason?.title, manualMetadata]);
+  const episodeList = useMemo(() => providerEpisodeList && resolveEpisodeIds(providerEpisodeList)
+    .map(episode => applyProviderEpisodeMetadata(episode, activeSeason?.title || "", manualMetadata)),
+    [providerEpisodeList, activeSeason?.title, manualMetadata]);
 
 
   const cachedPosterImage = searchParams.get("poster") || "";
@@ -378,12 +424,16 @@ export const MetaPage: React.FC = () => {
   // Newest history entry for this title. History syncs between devices, so
   // episodes played in the mobile app count too.
   const watchHistory = useWatchHistoryStore((state) => state.history);
+  const linkIdentity = useMemo(
+    () => installedLinkIdentity(activeProviderValue),
+    [activeProviderValue, installedProviders],
+  );
   const lastWatched = useMemo(
     () =>
       watchHistory
         .filter(
           (item) =>
-            item.link === link &&
+            sameProviderTitle(item.link, link, item.provider ? linkIdentity : undefined) &&
             item.episode &&
             (!item.provider || item.provider === activeProviderValue),
         )
@@ -391,11 +441,37 @@ export const MetaPage: React.FC = () => {
           const time = item.timestamp || item.lastPlayed || 0;
           return !latest || time > (latest.timestamp || latest.lastPlayed || 0) ? item : latest;
         }, undefined),
-    [watchHistory, link, activeProviderValue],
+    [watchHistory, link, activeProviderValue, linkIdentity],
   );
   const [pendingResume, setPendingResume] = useState<{ season: string; episode: EpisodeIdentity } | null>(null);
 
-  const play = (items: Array<{ title: string; link: string }>, index: number, type: string) => {
+  const selectedProvider = installedProviders.find(item => item.value === activeProviderValue);
+  const trackedEpisode = lastWatched?.episode;
+  const preferredTracker: TrackerId | undefined =
+    externalItem?.service === "trakt" || externalItem?.service === "anilist" || externalItem?.service === "myanimelist"
+      ? externalItem.service
+      : undefined;
+  const trackable: TrackingTitle | undefined = info && supportsTrackerAccounts() ? {
+    scope: localTitle
+      ? buildLocalTrackingScope(localTitle.id)
+      : buildProviderTrackingScope(selectedProvider?.source?.author, activeProviderValue, providerTitleIdentity(link, linkIdentity)),
+    title,
+    kind: info.type === "movie" ? "movie" : "series",
+    isAnime: info.isAnime === true || (!localTitle && selectedProvider?.type === "anime") ||
+      externalItem?.service === "anilist" || externalItem?.service === "myanimelist" ||
+      Boolean([...(info.tags ?? []), ...(meta?.genre ?? [])].some(genre => /^anime$/i.test(genre))),
+    imdbId: info.imdbId || info.ids?.imdb || meta?.imdbId || externalItem?.imdbId,
+    tmdbId: info.tmdbId || info.ids?.tmdb || externalItem?.tmdbId,
+    ids: {
+      trakt: externalItem?.service === "trakt" ? externalItem.remoteId : undefined,
+      anilist: info.ids?.anilist ?? (externalItem?.service === "anilist" ? externalItem.remoteId : externalItem?.anilistId),
+      myanimelist: info.ids?.mal ?? (externalItem?.service === "myanimelist" ? externalItem.remoteId : externalItem?.malId),
+    },
+    episode: trackedEpisode?.seasonNumber !== undefined && trackedEpisode.episodeNumber !== undefined
+      ? { season: trackedEpisode.seasonNumber, episode: trackedEpisode.episodeNumber } : undefined,
+  } : undefined;
+
+  const play = (items: EpisodeLink[], index: number, type: string) => {
     navigate("/player", {
       state: {
         episodeList: items,
@@ -404,24 +480,30 @@ export const MetaPage: React.FC = () => {
         secondaryTitle: activeSeason?.title || "",
         type,
         poster: { poster: posterImage, logo: meta?.logo || info?.logo, background: bgImage },
+        trackingTitle: trackable,
         providerValue: activeProviderValue,
         infoUrl: link,
       },
     });
   };
 
+  const { rows, type: rowType } = seasonRows(activeSeason, episodeList, info?.type);
+  const chronologicalRows = useMemo(
+    () => toChronologicalEpisodes(rows, activeSeason?.title || ""),
+    [rows, activeSeason?.title],
+  );
+
   // After switching season for a resume, play once its episodes arrive.
   useEffect(() => {
     if (!pendingResume || !lastWatched || activeSeason?.title !== pendingResume.season) return;
     if (activeSeason.episodesLink && episodeLoading) return;
     setPendingResume(null);
-    const { rows: seasonItems, type } = seasonRows(activeSeason, episodeList, info?.type); const chronologicalItems = toChronologicalEpisodes(seasonItems, activeSeason.title);
-    const index = findEpisodeIndex(chronologicalItems, pendingResume.episode);
+    const index = findEpisodeIndex(chronologicalRows, pendingResume.episode, linkIdentity);
     if (index < 0) return;
-    const { position, duration } = readWatched(lastWatched, pendingResume.episode);
+    const { position, duration } = readWatched(lastWatched, chronologicalRows[index]);
     const watched = duration > 0 && position / duration > settingsStorage.getWatchedFraction();
-    play(chronologicalItems, watched && chronologicalItems[index + 1] ? index + 1 : index, type);
-  }, [pendingResume, activeSeason, episodeList, episodeLoading]);
+    play(chronologicalRows, watched && chronologicalRows[index + 1] ? index + 1 : index, rowType);
+  }, [pendingResume, activeSeason, chronologicalRows, rowType, episodeLoading, linkIdentity]);
 
   const downloadList = useMemo(() => Object.values(downloads), [downloads]);
 
@@ -747,18 +829,12 @@ export const MetaPage: React.FC = () => {
     setDialogError(null);
   };
 
-  const { rows, type: rowType } = seasonRows(activeSeason, episodeList, info.type);
-  const chronologicalRows = useMemo(
-    () => toChronologicalEpisodes(rows, activeSeason?.title || ""),
-    [rows, activeSeason?.title],
-  );
   const displayedRows = rows
     .map((episode: any, sourceIndex: number) => ({ episode, sourceIndex }))
     .filter(({ episode }) =>
       !episodeSearch.trim() || episode.title?.toLowerCase().includes(episodeSearch.trim().toLowerCase()),
     );
   if (sortOrder === "desc") displayedRows.reverse();
-  const playableRows = chronologicalRows;
   const runSelectedEpisodes = async (action: "copy" | "download") => {
     if (batchController.current || !selectedEpisodes.size) return;
     const controller = new AbortController();
@@ -899,7 +975,7 @@ export const MetaPage: React.FC = () => {
       title: lastWatched.episode.title || lastWatched.episodeTitle || "Last episode",
     };
   } else {
-    const index = lastWatched ? findEpisodeIndex(chronologicalRows, lastWatched.episode) : -1;
+    const index = lastWatched ? findEpisodeIndex(chronologicalRows, lastWatched.episode, linkIdentity) : -1;
     const episodeTitle = (i: number) => chronologicalRows[i].title?.trim() || `Episode ${i + 1}`;
     if (lastWatched && index >= 0) {
       const { position, duration } = readWatched(lastWatched, chronologicalRows[index]);
@@ -948,6 +1024,29 @@ export const MetaPage: React.FC = () => {
     </FocusableButton>
   ) : null;
   const resumeButton = localTitle ? <LocalResumeButton title={localTitle} /> : resumeTarget ? <ResumeButton target={resumeTarget} onPress={handleResume} /> : null;
+  const safeExtUrl = safeExternalUrl(externalItem?.url);
+  const extServiceName = externalItem ? externalServiceLabel(externalItem.service) : undefined;
+  const handleUnlinkSource = () => {
+    if (!externalItem) return;
+    useExternalListStore.getState().detachItem(externalItem.key, canonicalAttachmentKeys(externalItem));
+    handleBack();
+  };
+  const openAttachedReplacement = (draft: { provider: string; link: string; poster?: string }) => {
+    if (!externalItem) return;
+    useExternalListStore.getState().attachItem(
+      externalItem.key,
+      { ...draft, title, imported: externalItem },
+      canonicalAttachmentKeys(externalItem),
+    );
+    void linkExternalItemToTracker(externalItem, draft, installedProviders);
+    const params = new URLSearchParams();
+    params.set("provider", draft.provider);
+    if (draft.poster || externalItem.poster) params.set("poster", draft.poster || externalItem.poster || "");
+    navigate(`/watchlist/content/${encodeURIComponent(draft.link)}?${params.toString()}`, {
+      replace: true,
+      state: { externalItem },
+    });
+  };
 
   return (
     <FocusContext.Provider value={focusKey}>
@@ -962,7 +1061,7 @@ export const MetaPage: React.FC = () => {
           genres={meta?.genre}
           tags={info.tags}
           onBack={handleBack}
-          onMore={localTitle ? undefined : () => setMetadataOpen(true)}
+          onMore={() => setMetadataOpen(true)}
           isPortrait={isPortrait}
           posterContain={heroLayout.containPoster}
           posterAspectRatio={heroLayout.posterAspectRatio}
@@ -977,6 +1076,7 @@ export const MetaPage: React.FC = () => {
                 onOpenWeb={webUrl ? () => void openUrl(webUrl) : undefined}
                 onOpenStory={info.tmdbId || info.imdbId ? () => setStoryOpen(true) : undefined}
                 onOpenTrailer={trailerUrl ? () => void openUrl(trailerUrl) : undefined}
+                onTrack={trackable ? () => setTrackOpen(true) : undefined}
                 primaryAction={resumeButton}
               />
             ) : undefined
@@ -994,11 +1094,12 @@ export const MetaPage: React.FC = () => {
               onOpenWeb={webUrl ? () => void openUrl(webUrl) : undefined}
               onOpenStory={info.tmdbId || info.imdbId ? () => setStoryOpen(true) : undefined}
               onOpenTrailer={trailerUrl ? () => void openUrl(trailerUrl) : undefined}
+              onTrack={trackable ? () => setTrackOpen(true) : undefined}
               primaryAction={resumeButton}
             />
           )}
 
-          {localTitle ? <LocalSeasonList title={localTitle} themeStyle={paletteStyle} /> : <section className="content-episodes-section" aria-label="Available links">
+          {localTitle ? <LocalSeasonList title={localTitle} themeStyle={paletteStyle} onForgotten={handleBack} /> : <section className="content-episodes-section" aria-label="Available links">
             {/* Without the search field, the sort button sits beside the season picker. */}
             <div className="season-row">
               <SeasonSelector
@@ -1136,7 +1237,6 @@ export const MetaPage: React.FC = () => {
                         ? activeSeason.title
                         : "Play"
                       : `${activeSeason?.title || "Episode"} ${sourceIndex + 1}`);
-                  const playIndex = Math.max(0, findEpisodeIndex(playableRows, episode));
                   return (
                     <EpisodeRow
                       key={`${episode.link}-${index}`}
@@ -1164,7 +1264,7 @@ export const MetaPage: React.FC = () => {
                             else next.add(episode.link);
                             return next;
                           });
-                        } else play(playableRows, playIndex, rowType);
+                        } else play(chronologicalRows, chronologicalRows.indexOf(episode), rowType);
                       }}
                       onDownload={(e) => {
                         const isLongPress = Boolean(e?.ctrlKey || e?.metaKey);
@@ -1236,7 +1336,78 @@ export const MetaPage: React.FC = () => {
           details={episodeDetails}
           onClose={() => setEpisodeDetails(null)}
         />
-        {!localTitle && <ProviderMetadataDialog open={metadataOpen} onOpenChange={setMetadataOpen} info={info} provider={activeProviderValue} link={link} themeStyle={paletteStyle} />}
+        {localTitle ? (
+          <LocalMetadataMenuDialog
+            open={metadataOpen}
+            onOpenChange={setMetadataOpen}
+            title={localTitle}
+            themeStyle={paletteStyle}
+            onRescan={isTauriRuntime() ? () => {
+              void refetch().catch((reason) => {
+                toast({
+                  message: reason instanceof Error ? reason.message : String(reason),
+                  type: "error",
+                });
+              });
+            } : undefined}
+            externalServiceLabel={extServiceName}
+            onOpenExternal={safeExtUrl ? () => void openUrl(safeExtUrl) : undefined}
+            onChangeLinkedSource={externalItem ? () => setExternalAttachOpen(true) : undefined}
+            onUnlinkSource={externalItem ? handleUnlinkSource : undefined}
+            onForget={() => {
+              forgetLocalImports(new Set([localContentLink(localTitle.id)]), queryClient);
+              handleBack();
+            }}
+          />
+        ) : (
+          <ProviderMetadataDialog
+            open={metadataOpen}
+            onOpenChange={setMetadataOpen}
+            info={info}
+            provider={activeProviderValue}
+            link={link}
+            themeStyle={paletteStyle}
+            externalServiceLabel={extServiceName}
+            onOpenExternal={safeExtUrl ? () => void openUrl(safeExtUrl) : undefined}
+            onChangeLinkedSource={externalItem ? () => setExternalAttachOpen(true) : undefined}
+            onUnlinkSource={externalItem ? handleUnlinkSource : undefined}
+          />
+        )}
+        {externalItem && (
+          <>
+            <ExternalTitleAttachDialog
+              open={externalAttachOpen}
+              item={externalItem}
+              currentAttachment={externalAttachment}
+              onClose={() => setExternalAttachOpen(false)}
+              onImportLocalFolder={() => {
+                setExternalAttachOpen(false);
+                setImportLocalAttachOpen(true);
+              }}
+              onManageProviders={() => navigate("/extensions")}
+              onAttach={(draft) => {
+                setExternalAttachOpen(false);
+                openAttachedReplacement(draft);
+              }}
+            />
+            <LocalContentDialog
+              open={importLocalAttachOpen}
+              attachExternalItem={externalItem}
+              onOpenChange={setImportLocalAttachOpen}
+              onSavedTitles={(titles) => {
+                const saved = titles[0];
+                if (!saved) return;
+                openAttachedReplacement({
+                  provider: "local",
+                  link: localContentLink(saved.id),
+                  poster: saved.metadata?.poster || externalItem.poster,
+                });
+              }}
+            />
+          </>
+        )}
+        {trackable && <TrackingDialog open={trackOpen} title={trackable} preferredService={preferredTracker} onClose={() => setTrackOpen(false)}
+          onSetup={service => navigate(service ? `/settings/tracking?tracker=${service}` : "/settings/tracking")} />}
         <InfoStoryDialog
           open={storyOpen}
           onClose={() => setStoryOpen(false)}

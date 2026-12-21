@@ -11,7 +11,7 @@ test('shared app boots and navigates without Tauri, providers or extension', asy
   await expect(page.locator('.layout-root')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Minimize', exact: true})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Downloads', exact: true})).toHaveCount(0);
-  for (const [name, pathname] of [['Search', '/search'], ['Library', '/watchlist'], ['Extensions', '/extensions'], ['Settings', '/settings'], ['Home', '/']]) {
+  for (const [name, pathname] of [['Feed', '/feed'], ['Search', '/search'], ['Library', '/watchlist'], ['Extensions', '/extensions'], ['Settings', '/settings'], ['Home', '/']]) {
     await page.getByRole('navigation', {name: 'Main navigation'}).getByRole('button', {name, exact: true}).click();
     await expect(page).toHaveURL(new RegExp(`${pathname === '/' ? '/$' : pathname}`));
     await expect(page.locator('.layout-content')).toBeVisible();
@@ -51,6 +51,8 @@ test('shared TV mode supports arrow and Enter navigation in the browser shell', 
   await page.goto('/');
   const navigation = page.getByRole('navigation', {name: 'Main navigation'});
   await expect(navigation.getByRole('button', {name: 'Home', exact: true})).toHaveClass(/tv-focus/);
+  await page.keyboard.press('ArrowDown');
+  await expect(navigation.getByRole('button', {name: 'Feed', exact: true})).toHaveClass(/tv-focus/);
   await page.keyboard.press('ArrowDown');
   await expect(navigation.getByRole('button', {name: 'Search', exact: true})).toHaveClass(/tv-focus/);
   await page.keyboard.press('Enter');

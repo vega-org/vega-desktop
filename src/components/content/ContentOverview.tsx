@@ -5,6 +5,7 @@ import {
   LuBookOpen as BookOpen,
   LuClapperboard as Clapperboard,
   LuGlobe as Globe,
+  LuListChecks as ListChecks,
   LuSearch as Search,
 } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
@@ -18,6 +19,7 @@ interface ContentOverviewProps {
   onOpenWeb?: () => void;
   onOpenStory?: () => void;
   onOpenTrailer?: () => void;
+  onTrack?: () => void;
   /** Leading button of the action row, such as Resume. */
   primaryAction?: React.ReactNode;
 }
@@ -31,6 +33,7 @@ export const ContentOverview: React.FC<ContentOverviewProps> = ({
   onOpenWeb,
   onOpenStory,
   onOpenTrailer,
+  onTrack,
   primaryAction,
 }) => {
   const [readMore, setReadMore] = useState(false);
@@ -82,6 +85,12 @@ export const ContentOverview: React.FC<ContentOverviewProps> = ({
             <span>Trailer</span>
           </FocusableButton>
         ) : null}
+        {onTrack && (
+          <FocusableButton className="content-info-action" onClick={onTrack} focusKey="CONTENT_TRACK">
+            <ListChecks size={18} />
+            <span>Track</span>
+          </FocusableButton>
+        )}
         <FocusableButton
           className={`content-info-action ${isSaved ? "active" : ""}`}
           onClick={onToggleSaved}
