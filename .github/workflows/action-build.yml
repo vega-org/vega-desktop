@@ -1,0 +1,301 @@
+name: Action build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platforms to build for the Action build draft'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos
+          - linux
+          - windows
+
+concurrency:
+  group: action-build-main
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: macOS
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos' || inputs.platform == '')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY || secrets.TMDB_API_KEY }}
+      VITE_PROXY_API_URL: ${{ secrets.VITE_PROXY_API_URL || secrets.PROXY_API_URL }}
+      VITE_TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID || secrets.TRAKT_CLIENT_ID }}
+      VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID || secrets.ANILIST_CLIENT_ID }}
+      VITE_MAL_CLIENT_ID: ${{ vars.MAL_CLIENT_ID || secrets.MAL_CLIENT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Bundle native FFmpeg sidecars
+        run: node scripts/setup-ffmpeg.mjs
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Build Tauri app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: npm run tauri -- build --target universal-apple-darwin
+
+      - name: Collect macOS installer
+        shell: bash
+        run: node scripts/collect-action-build.cjs macos "$RUNNER_TEMP/action-build-files"
+
+      - name: Update the Action build draft
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const path = require('node:path');
+            await require('./scripts/update-action-build-release.cjs')({
+              github,
+              context,
+              core,
+              artifactDirectory: path.join(process.env.RUNNER_TEMP, 'action-build-files'),
+              platform: 'macos',
+            });
+
+  build-linux:
+    name: Linux
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux' || inputs.platform == '')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY || secrets.TMDB_API_KEY }}
+      VITE_PROXY_API_URL: ${{ secrets.VITE_PROXY_API_URL || secrets.PROXY_API_URL }}
+      VITE_TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID || secrets.TRAKT_CLIENT_ID }}
+      VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID || secrets.ANILIST_CLIENT_ID }}
+      VITE_MAL_CLIENT_ID: ${{ vars.MAL_CLIENT_ID || secrets.MAL_CLIENT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (ubuntu only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf binutils
+          sudo apt-get install -y gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Bundle native FFmpeg sidecars
+        run: node scripts/setup-ffmpeg.mjs
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Build Tauri app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: npm run tauri -- build
+
+      - name: Collect Linux packages
+        shell: bash
+        run: node scripts/collect-action-build.cjs linux "$RUNNER_TEMP/action-build-files"
+
+      - name: Update the Action build draft
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const path = require('node:path');
+            await require('./scripts/update-action-build-release.cjs')({
+              github,
+              context,
+              core,
+              artifactDirectory: path.join(process.env.RUNNER_TEMP, 'action-build-files'),
+              platform: 'linux',
+            });
+
+  build-windows:
+    name: Windows (${{ matrix.platform }})
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == '')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x64
+            rust_target: ''
+            tauri_args: --bundles nsis
+            msix_script: build:msix
+          - runner: windows-11-arm
+            platform: windows-arm64
+            rust_target: aarch64-pc-windows-msvc
+            tauri_args: --target aarch64-pc-windows-msvc --bundles nsis
+            msix_script: build:msix:arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY || secrets.TMDB_API_KEY }}
+      VITE_PROXY_API_URL: ${{ secrets.VITE_PROXY_API_URL || secrets.PROXY_API_URL }}
+      VITE_TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID || secrets.TRAKT_CLIENT_ID }}
+      VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID || secrets.ANILIST_CLIENT_ID }}
+      VITE_MAL_CLIENT_ID: ${{ vars.MAL_CLIENT_ID || secrets.MAL_CLIENT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Bundle native FFmpeg sidecars
+        run: node scripts/setup-ffmpeg.mjs
+
+      - name: Bundle libmpv (Windows only)
+        shell: bash
+        run: |
+          node scripts/setup-libmpv.mjs
+          ls -la src-tauri/lib/libmpv-2.dll src-tauri/lib/libmpv-wrapper.dll src-tauri/resources/windows/vc_redist.exe
+
+      - name: Verify Windows binary architectures
+        run: node scripts/verify-windows-binaries.mjs
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Build Tauri app
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: npm run tauri -- build ${{ matrix.tauri_args }}
+
+      - name: Collect Windows installer
+        shell: bash
+        run: node scripts/collect-action-build.cjs ${{ matrix.platform }} "$RUNNER_TEMP/action-build-files"
+
+      - name: Build MSIX
+        run: npm run ${{ matrix.msix_script }}
+
+      # Short-lived artifact solely for combining x64 and ARM64 MSIX packages.
+      - name: Stage MSIX for Store bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-msix-${{ runner.arch }}
+          path: src-tauri/target/msix/*.msix
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Update the Action build draft
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const path = require('node:path');
+            await require('./scripts/update-action-build-release.cjs')({
+              github,
+              context,
+              core,
+              artifactDirectory: path.join(process.env.RUNNER_TEMP, 'action-build-files'),
+              platform: '${{ matrix.platform }}',
+            });
+
+  build-windows-store:
+    name: Combine Windows Store packages
+    needs: build-windows
+    if: needs.build-windows.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == '')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download Windows MSIX packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-msix-*
+          path: store-packages
+
+      - name: Test multi-architecture bundling
+        shell: pwsh
+        run: ./scripts/tests/windows-msix-bundle.test.ps1
+
+      - name: Build combined Store bundle
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/bundle-windows-msix.ps1 -InputDirectory store-packages -OutputPath "store-bundle/Vega_${version}_x64_arm64.msixbundle"
+
+      - name: Collect Windows Store bundle
+        shell: pwsh
+        run: node scripts/collect-action-build.cjs windows-store (Join-Path $env:RUNNER_TEMP 'action-build-files')
+
+      - name: Update the Action build draft
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const path = require('node:path');
+            await require('./scripts/update-action-build-release.cjs')({
+              github,
+              context,
+              core,
+              artifactDirectory: path.join(process.env.RUNNER_TEMP, 'action-build-files'),
+              platform: 'windows-store',
+            });
