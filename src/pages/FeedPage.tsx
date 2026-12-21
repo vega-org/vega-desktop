@@ -18,7 +18,6 @@ import {
   FeedSearchResults,
 } from "../components/feed/FeedSearchSection";
 import { ManageFeedDialog } from "../components/feed/ManageFeedDialog";
-import { TmdbAttribution } from "../components/feed/TmdbAttribution";
 import { useFeedTitleActions } from "../components/feed/useFeedTitleActions";
 import { useFeedTmdbSearch } from "../components/feed/useFeedTmdbSearch";
 import { FocusableButton } from "../components/layout/FocusableButton";
@@ -306,8 +305,6 @@ export const FeedPage: React.FC = () => {
             ))}
           </div>
         )}
-
-        <TmdbAttribution />
 
         <AddCatalogDialog
           open={addOpen}
