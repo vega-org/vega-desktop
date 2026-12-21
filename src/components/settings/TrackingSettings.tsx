@@ -20,6 +20,7 @@ import { openExternalUrl } from "../../platform/externalLinks";
 import { FocusableButton } from "../layout/FocusableButton";
 import { DiscordPresenceSection } from "./DiscordPresenceSection";
 import { TrackingPreferences } from "./TrackingPreferences";
+import { TrackerLogo } from "../tracking/TrackerLogo";
 import "./TrackingSettings.css";
 
 type TrackerService = typeof TRACKER_SERVICES[number];
@@ -316,7 +317,7 @@ function AccountRow({ service, openConnect, onAccountChanged }: {
   return (
     <div className="settings-row tracking-account">
       <div className="settings-info">
-        <h3 className="label-lg">{service.name}</h3>
+        <h3 className="label-lg tracking-account-title"><TrackerLogo id={service.id} size={20} />{service.name}</h3>
         <p className="body-md text-muted">
           {account?.name ? account.needsReconnect ? `Reconnect @${account.name}` : `Connected as @${account.name}`
             : account ? "Disconnected" : error ? "Account unavailable" : "Checking account…"}
