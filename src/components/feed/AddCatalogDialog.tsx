@@ -6,7 +6,6 @@ import {
   LuChevronRight,
   LuListPlus,
   LuPuzzle,
-  LuUserPlus,
   LuX,
 } from "react-icons/lu";
 import { feedServiceLabel, type FeedCatalogDraft } from "../../lib/feed/feedTypes";
@@ -238,7 +237,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({
                             onOpenSocialTracking();
                           }}
                         >
-                          <LuUserPlus size={18} aria-hidden="true" />
+                          <TrackerLogo id={service} size={18} />
                           <div className="feed-option-copy">
                             <div className="feed-option-title">
                               <span>Connect {feedServiceLabel(service)}</span>

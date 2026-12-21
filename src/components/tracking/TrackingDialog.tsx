@@ -24,6 +24,7 @@ import { openExternalUrl } from "../../platform/externalLinks";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
 import { TrackingMatchSearch } from "./TrackingMatchSearch";
+import { TrackerLogo } from "./TrackerLogo";
 import "./TrackingDialog.css";
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "The tracker could not complete the action.";
@@ -478,7 +479,8 @@ function TrackingPicker({ title, preferredService, onSetup, onBusy }: {
           {choices.map(value => (
             <FocusableButton key={value} className={`theme-toggle-btn${selected === value ? " active" : ""}`}
               disabled={busy} onClick={() => hasAccounts ? setChoice(value) : onSetup(value === "combined" ? undefined : value)}>
-              {hasAccounts ? choiceName(value) : `Connect ${choiceName(value)}`}
+              <TrackerLogo id={value === "combined" ? "combined-anime" : value} size={18} />
+              <span>{hasAccounts ? choiceName(value) : `Connect ${choiceName(value)}`}</span>
             </FocusableButton>
           ))}
         </div>
