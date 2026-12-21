@@ -4,12 +4,23 @@
   color: var(--on-surface);
 }
 
+/* Keep button labels on one line; wrap whole buttons when space runs out. */
+.library-header-actions {
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
+}
+
 .library-action-button {
   display: inline-flex;
   height: 34px;
+  flex: 0 0 auto;
   align-items: center;
   gap: 7px;
   padding: 0 14px;
+  white-space: nowrap;
   border: 1px solid var(--outline-variant);
   border-radius: var(--rounded-DEFAULT);
   color: var(--on-surface);
