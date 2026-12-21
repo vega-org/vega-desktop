@@ -46,6 +46,7 @@ export const networkUrl = await sourceModule('platform/network.ts', {
   './publicNetworkPolicy':publicNetworkUrl,
   axios: pathToFileURL(path.join(path.dirname(require.resolve('axios/package.json')), 'dist/browser/axios.cjs')).href,
   './host': hostUrl,
+  './proxyHost': proxyHostUrl,
   '../lib/providers/providerCookieJar': cookieUrl,
   '../lib/providers/tauriAxiosAdapter': nativeUrl,
   '@tauri-apps/plugin-http': nativeUrl,

@@ -109,3 +109,90 @@ test('production web build boots and serves shared routes without native APIs', 
   await expect(page.getByRole('heading', {name: 'No providers available'})).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+async function mockTmdbHostedProxy(page) {
+  const proxiedUrls = [];
+  await page.route('https://api.themoviedb.org/**', route => route.abort('timedout'));
+  await page.route('**/api/proxy/session', route =>
+    route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({ok: true})}),
+  );
+  await page.route('**/api/proxy/request', route => {
+    const req = route.request().postDataJSON();
+    proxiedUrls.push(req.url);
+    const isDetail = /\/3\/(movie|tv)\/99901/.test(req.url);
+    const payload = isDetail
+      ? {
+          id: 99901,
+          title: 'Proxy Trending Film',
+          overview: 'Loaded through hosted proxy',
+          genres: [{name: 'Action'}],
+        }
+      : {
+          page: 1,
+          total_pages: 1,
+          results: [
+            {
+              id: 99901,
+              media_type: 'movie',
+              title: 'Proxy Trending Film',
+              release_date: '2026-01-01',
+              vote_average: 8.1,
+            },
+          ],
+        };
+    const body = [...new TextEncoder().encode(JSON.stringify(payload))];
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        url: req.url,
+        status: 200,
+        headers: [['content-type', 'application/json']],
+        body,
+      }),
+    });
+  });
+  return proxiedUrls;
+}
+
+test('Feed loads TMDB catalogs through the hosted web proxy when direct TMDB access fails', async ({page}) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const proxiedUrls = await mockTmdbHostedProxy(page);
+  await page.goto('/feed');
+  await expect(page.getByText('Proxy Trending Film').first()).toBeVisible();
+  await expect(page.getByText('Failed to fetch')).toHaveCount(0);
+  await expect(page.getByText('Request timed out. Try again.')).toHaveCount(0);
+  expect(proxiedUrls.some(url => url.startsWith('https://api.themoviedb.org/3/'))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Feed loads TMDB catalogs through the hosted web proxy even when an extension host fails on TMDB', async ({page}) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.__vegaBrowserBridge = true;
+    window.vegaPlatformHost = {
+      version: 1,
+      kind: 'browser-extension',
+      capabilities: {
+        publicDestinationChecks: true,
+        restrictedHeaders: true,
+        isolatedCookies: true,
+        manualRedirects: true,
+        mediaDelivery: true,
+      },
+      request: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+      prepareMediaSource: async source => source,
+    };
+  });
+  const proxiedUrls = await mockTmdbHostedProxy(page);
+  await page.goto('/feed');
+  await expect(page.getByText('Proxy Trending Film').first()).toBeVisible();
+  await expect(page.getByText('Failed to fetch')).toHaveCount(0);
+  await expect(page.getByText('Request timed out. Try again.')).toHaveCount(0);
+  expect(proxiedUrls.some(url => url.startsWith('https://api.themoviedb.org/3/'))).toBe(true);
+  expect(errors).toEqual([]);
+});

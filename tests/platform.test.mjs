@@ -340,3 +340,125 @@ test('Tauri retains its existing provider/Axios implementation and loopback medi
   assert.equal(new URL(disk.source).pathname, '/local/test-token/movie.mkv');
   assert.deepEqual(native.calls.slice(0, 2), [['provider', 'source-a'], 'axios']);
 });
+
+test('hosted web routes unscoped TMDB requests through the hosted proxy first, with dev fallback and immediate verification errors', async () => {
+  window.location = {origin: 'https://web.vega-app.in'};
+  const proxyPaths = [];
+  globalThis.fetch = async (path, init) => {
+    proxyPaths.push(String(path));
+    if (String(path).endsWith('/session')) return Response.json({ok: true});
+    const input = JSON.parse(init.body);
+    assert.equal(input.url, 'https://api.themoviedb.org/3/trending/all/week');
+    return Response.json(reply(input.url, '{"via":"proxy"}', [['content-type', 'application/json']]));
+  };
+  assert.deepEqual(await (await platformFetch('https://api.themoviedb.org/3/trending/all/week')).json(), {via: 'proxy'});
+  assert.deepEqual(proxyPaths, ['/api/proxy/session', '/api/proxy/request']);
+
+  let extensionCalls = 0;
+  window.vegaPlatformHost = {
+    version: 1,
+    kind: 'browser-extension',
+    capabilities,
+    request: async input => {
+      extensionCalls++;
+      return reply(input.url, '{"via":"extension"}', [['content-type', 'application/json']]);
+    },
+  };
+  proxyPaths.length = 0;
+  assert.deepEqual(await (await platformFetch('https://api.themoviedb.org/3/trending/all/week')).json(), {via: 'proxy'});
+  assert.deepEqual(proxyPaths, ['/api/proxy/session', '/api/proxy/request']);
+  assert.equal(extensionCalls, 0);
+
+  globalThis.fetch = async () => new Response('<html>vite preview</html>', {status: 404, headers: {'content-type': 'text/html'}});
+  assert.deepEqual(await (await platformFetch('https://api.themoviedb.org/3/trending/all/week')).json(), {via: 'extension'});
+  assert.equal(extensionCalls, 1);
+
+  delete window.vegaPlatformHost;
+  globalThis.fetch = async url => {
+    if (String(url).startsWith('/api/proxy/')) {
+      return new Response('<html>vite preview</html>', {status: 404, headers: {'content-type': 'text/html'}});
+    }
+    return Response.json({via: 'direct'});
+  };
+  assert.deepEqual(await (await platformFetch('https://api.themoviedb.org/3/trending/all/week')).json(), {via: 'direct'});
+
+  globalThis.fetch = async url => {
+    if (String(url).startsWith('/api/proxy/')) {
+      return new Response('<html>challenge</html>', {status: 403, headers: {'cf-mitigated': 'challenge', 'content-type': 'text/html'}});
+    }
+    throw new Error('Direct fetch must not run after proxy verification challenge');
+  };
+  await assert.rejects(
+    platformFetch('https://api.themoviedb.org/3/trending/all/week'),
+    /Reload Vega to complete verification/,
+  );
+});
+
+test('hosted web proxies MAL first without a host and falls back for Trakt and AniList POST bodies on network errors', async () => {
+  window.location = {origin: 'https://web.vega-app.in'};
+  const calls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    calls.push(url);
+    if (url.endsWith('/api/proxy/session')) return Response.json({ok: true});
+    if (url.endsWith('/api/proxy/request')) {
+      const payload = JSON.parse(init.body);
+      if (payload.url.includes('graphql.anilist.co')) {
+        const text = new TextDecoder().decode(Uint8Array.from(payload.body || []));
+        assert.deepEqual(JSON.parse(text), {query: '{ Page { media { id } } }'});
+      }
+      return Response.json(reply(payload.url, JSON.stringify({proxied: payload.url}), [['content-type', 'application/json']]));
+    }
+    throw new TypeError('Failed to fetch');
+  };
+
+  assert.deepEqual(
+    await (await platformFetch('https://api.myanimelist.net/v2/anime/ranking?ranking_type=all')).json(),
+    {proxied: 'https://api.myanimelist.net/v2/anime/ranking?ranking_type=all'},
+  );
+  assert.deepEqual(calls, ['/api/proxy/session', '/api/proxy/request']);
+
+  calls.length = 0;
+  assert.deepEqual(
+    await (await platformFetch('https://api.trakt.tv/movies/trending')).json(),
+    {proxied: 'https://api.trakt.tv/movies/trending'},
+  );
+  assert.deepEqual(calls, ['https://api.trakt.tv/movies/trending', '/api/proxy/session', '/api/proxy/request']);
+
+  calls.length = 0;
+  assert.deepEqual(
+    await (await platformFetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: '{ Page { media { id } } }'}),
+    })).json(),
+    {proxied: 'https://graphql.anilist.co/'},
+  );
+  assert.deepEqual(calls, ['https://graphql.anilist.co/', '/api/proxy/session', '/api/proxy/request']);
+});
+
+test('scoped provider requests to TMDB still obey extension host and permission rules without hosted proxy fallback', async () => {
+  window.location = {origin: 'https://web.vega-app.in'};
+  let proxyCalled = false;
+  globalThis.fetch = async () => {
+    proxyCalled = true;
+    throw new Error('Hosted proxy must not handle scoped provider traffic');
+  };
+
+  window.vegaPlatformHost = {
+    version: 1,
+    kind: 'browser-extension',
+    capabilities,
+    request: async input => reply(input.url, 'extension-scoped'),
+  };
+  assert.equal(await (await providerFetch('source-a', 'https://api.themoviedb.org/3/test')).text(), 'extension-scoped');
+  assert.equal(proxyCalled, false);
+
+  delete window.vegaPlatformHost;
+  window.__vegaBrowserBridge = true;
+  await assert.rejects(
+    providerFetch('source-a', 'https://api.themoviedb.org/3/test'),
+    {code: 'HOST_REQUIRED', message: /Allow all websites/},
+  );
+  assert.equal(proxyCalled, false);
+});
