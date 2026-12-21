@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { LuSearch, LuX } from "react-icons/lu";
 import { FocusableButton } from "../layout/FocusableButton";
 import { trackerFor } from "../../lib/tracking/manualTracking";
 import type { TrackerConnection } from "../../lib/tracking/trackerAccounts";
@@ -25,22 +26,25 @@ export function TrackingMatchSearch({
 
   return (
     <div className="tracking-match-search">
-      <form className="tracking-actions" onSubmit={event => {
+      <form className="tracking-search-form" onSubmit={event => {
         event.preventDefault();
         setPage(1);
         if (input.trim() === query && page === 1) void results.refetch();
         else setQuery(input.trim());
       }}>
-        <label className="tracking-field">
-          Title to match
-          <input value={input} onChange={event => setInput(event.target.value)} maxLength={200} />
+        <label className="tracking-search-input">
+          <LuSearch size={16} aria-hidden="true" />
+          <input aria-label="Title to match" placeholder="Search for the right title" value={input}
+            onChange={event => setInput(event.target.value)} maxLength={200} />
         </label>
-        <button className="theme-toggle-btn active" type="submit" disabled={!input.trim()}>Search</button>
-        <FocusableButton className="theme-toggle-btn" onClick={onClose}>Close search</FocusableButton>
+        <button className="tracking-secondary-btn" type="submit" disabled={!input.trim()}>Search</button>
+        <FocusableButton className="tracking-icon-btn" aria-label="Close search" title="Close search" onClick={onClose}>
+          <LuX size={17} />
+        </FocusableButton>
       </form>
-      {results.isFetching && <p role="status">Searching…</p>}
+      {results.isFetching && <p className="tracking-note" role="status">Searching…</p>}
       {results.isError && <p className="tracking-error" role="alert">{results.error.message}</p>}
-      {!results.isFetching && results.data?.length === 0 && <p className="text-muted">No matches found.</p>}
+      {!results.isFetching && results.data?.length === 0 && <p className="tracking-note">No matches found.</p>}
       <div className="tracking-match-results">
         {results.data?.map(match => (
           <FocusableButton className="tracking-match-result" key={match.id} onClick={() => onChoose(match)}>
@@ -50,11 +54,11 @@ export function TrackingMatchSearch({
         ))}
       </div>
       {(page > 1 || results.data?.length === 10) && (
-        <div className="tracking-actions">
-          <FocusableButton className="theme-toggle-btn" disabled={page === 1 || results.isFetching}
+        <div className="tracking-search-pages">
+          <FocusableButton className="tracking-link-btn" disabled={page === 1 || results.isFetching}
             onClick={() => setPage(value => value - 1)}>Previous</FocusableButton>
           <span className="text-muted">Page {page}</span>
-          <FocusableButton className="theme-toggle-btn" disabled={results.data?.length !== 10 || results.isFetching}
+          <FocusableButton className="tracking-link-btn" disabled={results.data?.length !== 10 || results.isFetching}
             onClick={() => setPage(value => value + 1)}>Next</FocusableButton>
         </div>
       )}

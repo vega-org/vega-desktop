@@ -1406,7 +1406,8 @@ export const MetaPage: React.FC = () => {
             />
           </>
         )}
-        {trackable && <TrackingDialog open={trackOpen} title={trackable} preferredService={preferredTracker} onClose={() => setTrackOpen(false)}
+        {trackable && <TrackingDialog open={trackOpen} title={trackable} artwork={{ poster: posterImage, backdrop: bgImage }}
+          preferredService={preferredTracker} onClose={() => setTrackOpen(false)}
           onSetup={service => navigate(service ? `/settings/tracking?tracker=${service}` : "/settings/tracking")} />}
         <InfoStoryDialog
           open={storyOpen}

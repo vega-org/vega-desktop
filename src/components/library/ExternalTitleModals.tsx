@@ -144,6 +144,7 @@ export const ExternalTitleModals: React.FC<ExternalTitleModalsProps> = ({
         <TrackingDialog
           open={Boolean(trackTarget)}
           title={tracking.title}
+          artwork={{ poster: trackTarget?.poster, backdrop: trackTarget?.background }}
           preferredService={tracking.preferredService}
           onClose={onCloseTrack}
           onSetup={(service) => {

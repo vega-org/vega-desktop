@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { LuExternalLink } from "react-icons/lu";
+import { LuClapperboard, LuExternalLink, LuMinus, LuPencil, LuPlus, LuRefreshCw, LuSearch, LuStar, LuTrash2, LuUnlink, LuX } from "react-icons/lu";
 import { useDialogFocusBoundary } from "../../lib/hooks/useDialogFocusBoundary";
 import { findAniListFromMal } from "../../lib/tracking/anime";
 import {
@@ -32,15 +32,67 @@ const choiceName = (choice: ManualChoice) => choice === "combined" ? "MAL & AniL
 const parseNumber = (value: string, minimum: number) =>
   /^\d{1,6}$/.test(value) && Number(value) >= minimum ? Number(value) : undefined;
 
-function NumberField({ label, value, onChange, min, max, disabled }: {
-  label: string; value: string; onChange: (value: string) => void; min: number; max?: number; disabled?: boolean;
+function Stepper({ label, value, onChange, min, max, disabled, suffix }: {
+  label: string; value: string; onChange: (value: string) => void; min: number; max?: number; disabled?: boolean; suffix?: string;
+}) {
+  const number = parseNumber(value, min);
+  const limit = max ?? 100_000;
+  const step = (delta: number) => onChange(String(Math.min(limit, Math.max(min, (number ?? min - delta) + delta))));
+  return (
+    <div className="tracking-stepper">
+      <span className="tracking-stepper-label">{label}{suffix && <span className="text-muted">{suffix}</span>}</span>
+      <div className="tracking-stepper-control">
+        <FocusableButton className="tracking-stepper-btn" aria-label={`Decrease ${label.toLowerCase()}`}
+          disabled={disabled || number === undefined || number <= min} onClick={() => step(-1)}>
+          <LuMinus size={16} />
+        </FocusableButton>
+        <input aria-label={label} inputMode="numeric" value={value} placeholder="–" disabled={disabled}
+          onChange={event => onChange(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+        <FocusableButton className="tracking-stepper-btn" aria-label={`Increase ${label.toLowerCase()}`}
+          disabled={disabled || (number !== undefined && number >= limit)} onClick={() => step(1)}>
+          <LuPlus size={16} />
+        </FocusableButton>
+      </div>
+    </div>
+  );
+}
+
+function IconButton({ label, onClick, disabled, danger, children }: {
+  label: string; onClick: () => void; disabled?: boolean; danger?: boolean; children: React.ReactNode;
 }) {
   return (
-    <label className="tracking-field tracking-number">
-      {label}
-      <input type="number" min={min} max={max ?? 100_000} step={1} value={value}
-        disabled={disabled} onChange={event => onChange(event.target.value)} />
-    </label>
+    <FocusableButton className={`tracking-icon-btn${danger ? " danger" : ""}`} aria-label={label} title={label}
+      disabled={disabled} onClick={onClick}>
+      {children}
+    </FocusableButton>
+  );
+}
+
+function RatingStars({ value, disabled, pending, onRate, onClear }: {
+  value?: number; disabled: boolean; pending: boolean; onRate: (score: number) => void; onClear: () => void;
+}) {
+  const [hover, setHover] = useState<number>();
+  const shown = hover ?? value ?? 0;
+  return (
+    <div className="tracking-rating">
+      <div className="tracking-rating-head">
+        <span>Your rating</span>
+        <span className="text-muted">{pending ? "Saving…" : value !== undefined ? `${value}/10` : "Not rated"}</span>
+        {value !== undefined && (
+          <FocusableButton className="tracking-link-btn" disabled={disabled} onClick={onClear}>Clear</FocusableButton>
+        )}
+      </div>
+      <div className="tracking-stars" role="group" aria-label="Rating out of 10" onMouseLeave={() => setHover(undefined)}>
+        {Array.from({ length: 10 }, (_, index) => index + 1).map(score => (
+          <FocusableButton key={score} className={`tracking-star${score <= shown ? " filled" : ""}`}
+            aria-label={`Rate ${score} out of 10`} aria-pressed={value === score} disabled={disabled}
+            onMouseEnter={() => setHover(score)} onFocus={() => setHover(score)} onBlur={() => setHover(undefined)}
+            onClick={() => onRate(score)}>
+            <LuStar size={22} />
+          </FocusableButton>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -64,7 +116,6 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [searching, setSearching] = useState<TrackerId>();
   const [matchVersion, setMatchVersion] = useState(0);
-  const [rating, setRating] = useState("");
   const [status, setStatus] = useState<ListStatus | "">("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pending, setPending] = useState<string>();
@@ -221,11 +272,19 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
   const movieWatched = ready && entries.every(entry => entry.progress!.movieWatched);
   const savingLabel = (key: string, label: string) => pending === key ? "Updating…" : label;
 
+  const currentScore = entries.find(entry => entry.progress?.score !== undefined)?.progress?.score;
+  const currentStatus = status || (entries[0].progress?.status as ListStatus | undefined) || "";
+  const canDelete = entries.some(entry => entry.progress?.hasEntry);
+  const listName = entries.map(entry => serviceName(entry.connection.service)).join(" and ");
+
   return (
     <div className="tracking-workspace">
       {autoConnections.length > 0 && (
         <div className="tracking-auto-toggle">
-          <span>Track automatically</span>
+          <div>
+            <span>Track automatically</span>
+            <p className="text-muted">Update {listName} while you watch.</p>
+          </div>
           <Switch
             aria-label="Track automatically"
             checked={autoTitleEnabled}
@@ -239,178 +298,193 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
         </div>
       )}
       {series && currentRows.length > 0 && (
-        <div className="tracking-actions tracking-source">
-          <NumberField label="Source season" min={0} value={sourceSeason} onChange={setSourceSeason} disabled={Boolean(pending)} />
-          <NumberField label="Source episode" min={1} value={sourceEpisode} onChange={setSourceEpisode} disabled={Boolean(pending)} />
-          <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending) ||
-            parseNumber(sourceSeason, 0) === undefined || parseNumber(sourceEpisode, 1) === undefined}
-            onClick={() => {
-              setSource({ season: Number(sourceSeason), episode: Number(sourceEpisode) });
-              setDrafts({});
-              setFailures([]);
-              setConfirmDelete(false);
-            }}>Use episode mapping</FocusableButton>
-        </div>
+        <section className="tracking-panel">
+          <p className="tracking-panel-label">Episode mapping</p>
+          <div className="tracking-stepper-row">
+            <Stepper label="Source season" min={0} value={sourceSeason} onChange={setSourceSeason} disabled={Boolean(pending)} />
+            <Stepper label="Source episode" min={1} value={sourceEpisode} onChange={setSourceEpisode} disabled={Boolean(pending)} />
+            <FocusableButton className="tracking-secondary-btn" disabled={Boolean(pending) ||
+              parseNumber(sourceSeason, 0) === undefined || parseNumber(sourceEpisode, 1) === undefined}
+              onClick={() => {
+                setSource({ season: Number(sourceSeason), episode: Number(sourceEpisode) });
+                setDrafts({});
+                setFailures([]);
+                setConfirmDelete(false);
+              }}>Apply</FocusableButton>
+          </div>
+        </section>
       )}
-      {hasDifferences && <p className="text-muted">Progress differs between the lists.</p>}
+      {hasDifferences && <p className="tracking-note">Progress differs between the lists.</p>}
       {entries.map(({ connection, query, match, progress }, index) => {
         const service = connection.service;
         const name = serviceName(service);
         const mapping = mappedEntry(rows, service, title.kind, source);
         const key = match ? targetKey(service, match) : service;
         const partner = combined ? entries[1 - index].match : undefined;
+        const total = progress?.total;
+        const percent = progress && total ? Math.min(100, Math.round(100 * progress.count / total)) : 0;
+        const canPair = !match && partner && (service === "anilist" || partner.malId);
+        const failed = query.isError || query.data?.progressError;
         return (
           <section key={service} className="tracking-entry">
-            <div className="tracking-entry-heading">
-              <div>
+            <header className="tracking-entry-heading">
+              <TrackerLogo id={service} size={30} />
+              <div className="tracking-entry-account">
                 <h3>{name}</h3>
-                <p className="text-muted">@{connection.name}</p>
+                <p>@{connection.name}</p>
               </div>
-              {combined && (
-                <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending)} onClick={() => onChoose(service)}>
-                  Manage {service === "myanimelist" ? "MAL" : name}
-                </FocusableButton>
-              )}
-            </div>
-            {query.isPending && <p role="status">Looking up the title…</p>}
+              <div className="tracking-icon-actions">
+                {combined && (
+                  <FocusableButton className="tracking-link-btn" disabled={Boolean(pending)} onClick={() => onChoose(service)}>
+                    Manage {service === "myanimelist" ? "MAL" : name}
+                  </FocusableButton>
+                )}
+                {match && (
+                  <IconButton label={`Open on ${name}`} onClick={() => {
+                    void openExternalUrl(match.url).catch(reason => setError(messageOf(reason)));
+                  }}><LuExternalLink size={17} /></IconButton>
+                )}
+                <IconButton label={match ? "Change match" : "Find title"} disabled={Boolean(pending)}
+                  onClick={() => setSearching(searching === service ? undefined : service)}>
+                  {match ? <LuPencil size={17} /> : <LuSearch size={17} />}
+                </IconButton>
+                {match && (
+                  <IconButton label="Unlink match" disabled={Boolean(pending)} onClick={() => changeMatch(connection, null)}>
+                    <LuUnlink size={17} />
+                  </IconButton>
+                )}
+              </div>
+            </header>
+            {query.isPending && <p className="tracking-note" role="status">Looking up the title…</p>}
             {query.isError && <p className="tracking-error" role="alert">{query.error.message}</p>}
             {query.data?.progressError && <p className="tracking-error" role="alert">{query.data.progressError}</p>}
             {match ? (
-              <>
-                <h4>{match.title}{match.year ? ` (${match.year})` : ""}</h4>
-                {progress && <p className="text-muted">
-                  {series ? `${progress.count}/${progress.total ?? "?"} watched` : progress.movieWatched ? "Watched" : "Unwatched"}
-                  {progress.status ? ` · ${progress.status}` : ""}
-                  {progress.score !== undefined ? ` · ${progress.score}/10` : ""}
-                </p>}
+              <div className="tracking-match">
+                <p className="tracking-match-title">{match.title}{match.year ? ` (${match.year})` : ""}</p>
+                {progress && (
+                  <div className="tracking-progress">
+                    <div className="tracking-progress-text">
+                      <span>{series ? `${progress.count} of ${total ?? "–"} episodes watched` : progress.movieWatched ? "Watched" : "Not watched yet"}</span>
+                      <span className="text-muted">
+                        {[progress.status, series && total ? `${percent}%` : undefined].filter(Boolean).join(" · ")}
+                      </span>
+                    </div>
+                    {series && (
+                      <div className="tracking-progress-bar" aria-hidden="true"><span style={{ width: `${percent}%` }} /></div>
+                    )}
+                  </div>
+                )}
                 {series && progress && service !== "trakt" && (
-                  <NumberField label="Episodes watched" min={0} max={progress.total}
+                  <Stepper label="Episodes watched" suffix={total ? ` of ${total}` : undefined} min={0} max={total}
                     value={useDraft(key, "count", String(draftCount(service, match, progress) ?? progress.count))}
                     disabled={Boolean(pending)} onChange={value => changeDraft(key, "count", value)} />
                 )}
-              </>
-            ) : !query.isPending && !query.isError && <p className="text-muted">No title matched.</p>}
+              </div>
+            ) : !query.isPending && !query.isError && <p className="tracking-note">No title matched. Search to pick one.</p>}
             {mapping?.id === match?.id && mapping?.episode !== undefined && series && (
-              <p className="text-muted">
+              <p className="tracking-note">
                 Mapped to episode {mapping.episode}.{mapping.review ? " Review the episode number before updating." : ""}
               </p>
             )}
-            <div className="tracking-actions">
-              <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending)} onClick={() => setSearching(service)}>
-                {match ? "Change match" : "Find title"}
-              </FocusableButton>
-              {match && (
-                <>
-                  <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending)}
-                    onClick={() => changeMatch(connection, null)}>Unlink match</FocusableButton>
-                  <FocusableButton className="theme-toggle-btn" onClick={() => {
-                    void openExternalUrl(match.url).catch(reason => setError(messageOf(reason)));
-                  }} aria-label={`Open on ${name}`}><LuExternalLink size={16} /></FocusableButton>
-                </>
-              )}
-              {savedMatch(connection, title) !== undefined && (
-                <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending)}
-                  onClick={() => changeMatch(connection, undefined)}>Use automatic match</FocusableButton>
-              )}
-              {!match && partner && (service === "anilist" || partner.malId) && (
-                <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending)} onClick={() => void usePair(connection, partner)}>
-                  {savingLabel(`pair-${service}`, "Use corresponding entry")}
-                </FocusableButton>
-              )}
-              {(query.isError || query.data?.progressError) && (
-                <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending) || query.isFetching}
-                  onClick={() => void query.refetch()}>Retry lookup</FocusableButton>
-              )}
-            </div>
+            {(savedMatch(connection, title) !== undefined || canPair || failed) && (
+              <div className="tracking-inline-actions">
+                {savedMatch(connection, title) !== undefined && (
+                  <FocusableButton className="tracking-link-btn" disabled={Boolean(pending)}
+                    onClick={() => changeMatch(connection, undefined)}>Use automatic match</FocusableButton>
+                )}
+                {canPair && (
+                  <FocusableButton className="tracking-link-btn" disabled={Boolean(pending)} onClick={() => void usePair(connection, partner)}>
+                    {savingLabel(`pair-${service}`, "Use corresponding entry")}
+                  </FocusableButton>
+                )}
+                {failed && (
+                  <FocusableButton className="tracking-link-btn" disabled={Boolean(pending) || query.isFetching}
+                    onClick={() => void query.refetch()}><LuRefreshCw size={14} /> Retry lookup</FocusableButton>
+                )}
+              </div>
+            )}
             {searching === service && <TrackingMatchSearch connection={connection} title={title}
               onChoose={result => changeMatch(connection, result)} onClose={() => setSearching(undefined)} />}
           </section>
         );
       })}
       {ready && (
-        <section className="tracking-edit">
-          {series && activeTrakt ? (
-            <div className="tracking-actions">
-              <NumberField label="Season" min={0} value={seasonText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "season", value)} />
-              <NumberField label="Episode" min={1} value={episodeText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "episode", value)} />
-              <FocusableButton className="theme-toggle-btn active" disabled={actionBlocked || !traktEpisode} onClick={() =>
-                apply("episode", () => traktEpisode && ({ type: "episodes", episodes: [traktEpisode], watched: !traktWatched }))}>
-                {savingLabel("episode", traktWatched ? "Mark unwatched" : "Mark watched")}
-              </FocusableButton>
-              <FocusableButton className="theme-toggle-btn" disabled={actionBlocked || !earlier.length || !currentProgress?.available?.length}
-                onClick={() => apply("earlier", () => ({ type: "episodes", episodes: earlier, watched: true }))}>
-                {savingLabel("earlier", "Mark through episode")}
-              </FocusableButton>
+        <section className="tracking-panel tracking-edit">
+          {series && activeTrakt && (
+            <div className="tracking-stepper-row">
+              <Stepper label="Season" min={0} value={seasonText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "season", value)} />
+              <Stepper label="Episode" min={1} value={episodeText} disabled={Boolean(pending)} onChange={value => changeDraft(traktKey, "episode", value)} />
             </div>
-          ) : (
-            <div className="tracking-actions">
-              <FocusableButton className="theme-toggle-btn active" disabled={actionBlocked} onClick={() => {
+          )}
+          {!activeTrakt && (
+            <label className="tracking-select">
+              <span>List status</span>
+              <select value={currentStatus} disabled={actionBlocked} onChange={event => {
+                const value = event.target.value as ListStatus;
+                setStatus(value);
+                if (value) apply("status", () => ({ type: "status", status: value }));
+              }}>
+                <option value="">Choose status</option>
+                {LIST_STATUSES.map(value => <option key={value}>{value}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="tracking-primary-row">
+            {series && activeTrakt ? (
+              <>
+                <FocusableButton className="tracking-primary-btn" disabled={actionBlocked || !traktEpisode} onClick={() =>
+                  apply("episode", () => traktEpisode && ({ type: "episodes", episodes: [traktEpisode], watched: !traktWatched }))}>
+                  {savingLabel("episode", traktWatched ? "Mark unwatched" : "Mark watched")}
+                </FocusableButton>
+                {earlier.length > 0 && Boolean(currentProgress?.available?.length) && (
+                  <FocusableButton className="tracking-secondary-btn" disabled={actionBlocked}
+                    onClick={() => apply("earlier", () => ({ type: "episodes", episodes: earlier, watched: true }))}>
+                    {savingLabel("earlier", `Mark ${earlier.length} earlier watched`)}
+                  </FocusableButton>
+                )}
+              </>
+            ) : (
+              <FocusableButton className="tracking-primary-btn" disabled={actionBlocked} onClick={() => {
                 if (!series) apply("progress", () => ({ type: "movie", watched: !movieWatched }),
                   progress => progress.movieWatched === movieWatched);
                 else apply("progress", (service, match, progress) => {
                   const count = draftCount(service, match, progress);
                   return count !== undefined && count <= (progress.total ?? 100_000) ? { type: "progress", count } : undefined;
                 });
-              }}>{savingLabel("progress", series ? "Set progress" : movieWatched ? "Mark unwatched" : "Mark watched")}</FocusableButton>
-            </div>
-          )}
-          <div className="tracking-actions">
-            {!activeTrakt && (
-              <>
-                <label className="tracking-field">
-                  List status
-                  <select value={status} disabled={actionBlocked} onChange={event => setStatus(event.target.value as ListStatus)}>
-                    <option value="">Choose status</option>
-                    {LIST_STATUSES.map(value => <option key={value}>{value}</option>)}
-                  </select>
-                </label>
-                <FocusableButton className="theme-toggle-btn" disabled={actionBlocked || !status}
-                  onClick={() => apply("status", () => status ? { type: "status", status } : undefined)}>
-                  {savingLabel("status", "Set status")}
-                </FocusableButton>
-              </>
+              }}>{savingLabel("progress", series ? "Save progress" : movieWatched ? "Mark unwatched" : "Mark watched")}</FocusableButton>
             )}
-            <label className="tracking-field tracking-number">
-              Rating (1–10)
-              <input type="number" min={1} max={10} step={entries.some(entry => entry.connection.service === "myanimelist") ? "1" : "0.5"}
-                disabled={actionBlocked} value={rating} onChange={event => setRating(event.target.value)} />
-            </label>
-            <FocusableButton className="theme-toggle-btn" disabled={actionBlocked || !rating.trim()} onClick={() =>
-              apply("rating", service => {
-                const score = Number(rating);
-                const scale = service === "myanimelist" ? 1 : 2;
-                return Number.isInteger(score * scale) && score >= 1 && score <= 10 ? { type: "rating", score } : undefined;
-              })}>{savingLabel("rating", "Save rating")}</FocusableButton>
-            <FocusableButton className="theme-toggle-btn" disabled={actionBlocked || !entries.some(entry => entry.progress?.score)}
-              onClick={() => apply("remove-rating", () => ({ type: "rating" }), progress => progress.score !== undefined)}>
-              {savingLabel("remove-rating", "Clear rating")}
-            </FocusableButton>
           </div>
-          {confirmDelete ? (
-            <div className="tracking-delete">
-              <p>{activeTrakt ? "Remove this title’s watch history from Trakt?" : "Delete this title’s entry from the selected lists?"}</p>
-              <div className="tracking-actions">
-                <FocusableButton className="theme-toggle-btn" onClick={() => setConfirmDelete(false)}>Cancel</FocusableButton>
-                <FocusableButton className="theme-toggle-btn active" disabled={actionBlocked}
-                  onClick={() => apply("delete", () => ({ type: "delete" }), progress => progress.hasEntry)}>Delete</FocusableButton>
+          <RatingStars value={currentScore} disabled={actionBlocked}
+            pending={pending === "rating" || pending === "remove-rating"}
+            onRate={score => apply("rating", () => ({ type: "rating", score }))}
+            onClear={() => apply("remove-rating", () => ({ type: "rating" }), progress => progress.score !== undefined)} />
+          {canDelete && (confirmDelete ? (
+            <div className="tracking-delete" role="alertdialog" aria-label="Confirm removal">
+              <p>{activeTrakt ? "Remove this title’s watch history from Trakt?" : `Remove this title from ${listName}?`}</p>
+              <div className="tracking-inline-actions">
+                <FocusableButton className="tracking-secondary-btn" onClick={() => setConfirmDelete(false)}>Cancel</FocusableButton>
+                <FocusableButton className="tracking-danger-btn" disabled={actionBlocked}
+                  onClick={() => apply("delete", () => ({ type: "delete" }), progress => progress.hasEntry)}>
+                  {savingLabel("delete", "Remove")}
+                </FocusableButton>
               </div>
             </div>
           ) : (
-            <FocusableButton className="theme-toggle-btn" disabled={actionBlocked || !entries.some(entry => entry.progress?.hasEntry)}
+            <FocusableButton className="tracking-link-btn danger tracking-remove" disabled={actionBlocked}
               onClick={() => setConfirmDelete(true)}>
-              {savingLabel("delete", activeTrakt ? "Delete watch history" : "Delete list entry")}
+              <LuTrash2 size={15} /> {activeTrakt ? "Remove watch history" : "Remove from list"}
             </FocusableButton>
-          )}
+          ))}
         </section>
       )}
       {error && <p className="tracking-error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p className="tracking-notice" role="status">{notice}</p>}
       {failures.length > 0 && (
         <div className="tracking-failures" role="alert">
           {failures.map(({ write, message }) => <p className="tracking-error" key={write.connection.service}>
             {serviceName(write.connection.service)} · {message}
           </p>)}
-          <FocusableButton className="theme-toggle-btn" disabled={Boolean(pending || searching)}
+          <FocusableButton className="tracking-secondary-btn" disabled={Boolean(pending || searching)}
             onClick={() => void run("retry", failures.map(failure => failure.write))}>
             {savingLabel("retry", "Retry failed updates")}
           </FocusableButton>
@@ -419,6 +493,7 @@ function TrackerWorkspace({ title, rows, connections, onBusy, onChoose }: {
     </div>
   );
 }
+
 
 function TrackingPicker({ title, preferredService, onSetup, onBusy }: {
   title: TrackingTitle; preferredService?: TrackerId; onSetup: (service?: TrackerId) => void; onBusy: (busy: boolean) => void;
@@ -474,9 +549,10 @@ function TrackingPicker({ title, preferredService, onSetup, onBusy }: {
   return (
     <>
       {(choices.length > 1 || !hasAccounts || (selected && !choices.includes(selected))) && (
-        <div className="tracking-actions tracking-choices" aria-label="Tracking service">
+        <div className="tracking-choices" role="group" aria-label="Tracking service">
           {choices.map(value => (
-            <FocusableButton key={value} className={`theme-toggle-btn${selected === value ? " active" : ""}`}
+            <FocusableButton key={value} className={`tracking-choice${selected === value ? " active" : ""}`}
+              aria-pressed={selected === value}
               disabled={busy} onClick={() => hasAccounts ? setChoice(value) : onSetup(value === "combined" ? undefined : value)}>
               <TrackerLogo id={value === "combined" ? "combined-anime" : value} size={18} />
               <span>{hasAccounts ? choiceName(value) : `Connect ${choiceName(value)}`}</span>
@@ -489,16 +565,16 @@ function TrackingPicker({ title, preferredService, onSetup, onBusy }: {
           onBusy={value => { setBusy(value); onBusy(value); }} />
       ) : hasAccounts && choices.length === 0 ? (
         <>
-          <p className="text-muted">Your connected lists are set to show tracking for anime only.</p>
-          <FocusableButton className="theme-toggle-btn" onClick={() => onSetup()}>Tracking settings</FocusableButton>
+          <p className="tracking-note">Your connected lists are set to show tracking for anime only.</p>
+          <FocusableButton className="tracking-secondary-btn" onClick={() => onSetup()}>Tracking settings</FocusableButton>
         </>
       ) : null}
     </>
   );
 }
 
-export function TrackingDialog({ open, title, preferredService, onClose, onSetup }: {
-  open: boolean; title: TrackingTitle; preferredService?: TrackerId; onClose: () => void; onSetup: (service?: TrackerId) => void;
+export function TrackingDialog({ open, title, artwork, preferredService, onClose, onSetup }: {
+  open: boolean; title: TrackingTitle; artwork?: { poster?: string; backdrop?: string }; preferredService?: TrackerId; onClose: () => void; onSetup: (service?: TrackerId) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const { ref, DialogFocusProvider } = useDialogFocusBoundary({
@@ -511,13 +587,23 @@ export function TrackingDialog({ open, title, preferredService, onClose, onSetup
         <Dialog.Overlay className="extensions-dialog-overlay" />
         <DialogFocusProvider>
           <Dialog.Content ref={ref as React.Ref<HTMLDivElement>} className="extensions-dialog-content manual-tracking-dialog">
-            <div className="extensions-dialog-header">
-              <div>
-                <Dialog.Title>Track</Dialog.Title>
-                <Dialog.Description>{title.title}</Dialog.Description>
+            <div className={`tracking-hero${artwork?.backdrop ? " has-backdrop" : ""}`}>
+              {artwork?.backdrop && <img className="tracking-hero-backdrop" src={artwork.backdrop} alt="" />}
+              <div className="tracking-hero-poster">
+                {artwork?.poster ? <img src={artwork.poster} alt="" /> : <LuClapperboard size={22} />}
               </div>
-              <FocusableButton className="theme-toggle-btn" focusKey="CONTENT_TRACK_CLOSE" disabled={busy} onClick={onClose}>
-                Done
+              <div className="tracking-hero-text">
+                <span className="tracking-hero-eyebrow">Track</span>
+                <Dialog.Title>{title.title}</Dialog.Title>
+                <Dialog.Description>
+                  {[title.kind === "movie" ? "Movie" : "TV series",
+                    title.episode ? `S${String(title.episode.season).padStart(2, "0")}E${String(title.episode.episode).padStart(2, "0")}` : undefined,
+                  ].filter(Boolean).join(" · ")}
+                </Dialog.Description>
+              </div>
+              <FocusableButton className="tracking-icon-btn tracking-close" focusKey="CONTENT_TRACK_CLOSE" aria-label="Close"
+                title="Close" disabled={busy} onClick={onClose}>
+                <LuX size={18} />
               </FocusableButton>
             </div>
             {open && <TrackingPicker key={title.scope} title={title} preferredService={preferredService} onSetup={onSetup} onBusy={setBusy} />}
