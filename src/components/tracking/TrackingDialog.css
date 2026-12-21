@@ -120,7 +120,7 @@
 .tracking-choices {
   display: flex;
   gap: 4px;
-  margin-block: 4px 14px;
+  margin-block: 20px 14px;
   padding: 4px;
   border-radius: 999px;
   background: var(--surface-container-high);
