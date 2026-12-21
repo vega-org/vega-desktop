@@ -19,10 +19,12 @@
 .feed-toolbar.is-overlay {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  /* Match the hero, which bleeds past .layout-content's gutters, so the gradient reaches both edges. */
+  left: calc(var(--spacing-gutter) * -1);
+  right: calc(var(--spacing-gutter) * -1);
   z-index: 25;
-  padding: 16px 44px;
+  /* Clear the 38px window controls so the actions sit below them. */
+  padding: 48px calc(44px + var(--spacing-gutter)) 16px;
   background: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0.56) 0%,
