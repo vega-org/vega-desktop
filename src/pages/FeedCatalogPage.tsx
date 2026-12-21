@@ -8,7 +8,6 @@ import {
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
 import { CatalogEditorDialog } from "../components/feed/CatalogEditorDialog";
 import { FeedServiceBadge } from "../components/feed/FeedServiceBadge";
-import { TmdbAttribution } from "../components/feed/TmdbAttribution";
 import { useFeedTitleActions } from "../components/feed/useFeedTitleActions";
 import { PostCardItem } from "../components/home/PostCardItem";
 import { FocusableButton } from "../components/layout/FocusableButton";
@@ -313,8 +312,6 @@ export const FeedCatalogPage: React.FC = () => {
             <p className="text-muted body-md">You&apos;ve reached the end.</p>
           )}
         </div>
-
-        <TmdbAttribution />
 
         <CatalogEditorDialog
           open={editorOpen}
