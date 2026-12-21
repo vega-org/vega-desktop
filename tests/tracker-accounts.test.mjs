@@ -174,6 +174,7 @@ test("AniList accepts the token fragment and confirms the account with the Viewe
     const url = new URL(value);
     assert.equal(url.origin, "https://anilist.co");
     assert.equal(url.searchParams.get("response_type"), "token");
+    assert.equal(url.searchParams.has("redirect_uri"), false);
     const state = url.searchParams.get("state");
     driver.listener([`vega://anilist/callback#access_token=test-ani-token&expires_in=3600&state=${state}`]);
   };

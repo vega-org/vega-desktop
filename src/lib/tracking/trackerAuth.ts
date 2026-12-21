@@ -222,7 +222,8 @@ export async function connectTracker(
   url.search = new URLSearchParams({
     client_id: client.id,
     state,
-    redirect_uri: redirect,
+    // AniList's implicit grant rejects redirect_uri; it uses the app's registered URL.
+    ...(isAniList ? {} : { redirect_uri: redirect }),
     response_type: isAniList ? "token" : "code",
     // MyAnimeList requires the plain PKCE method.
     ...(verifier ? { code_challenge: verifier, code_challenge_method: "plain" } : {}),
