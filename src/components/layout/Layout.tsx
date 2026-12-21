@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import { BrowserExtensionBanner } from "../extensions/BrowserExtensionBanner";
 import { Sidebar, useSidebarStyle } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { isWindowsPlatform, toggleWindowMaximize } from "./WindowControls";
@@ -85,6 +86,7 @@ export const Layout: React.FC = () => {
               onDoubleClick={() => void toggleWindowMaximize().catch(() => {})}
             />
           )}
+          <BrowserExtensionBanner />
           <Topbar />
           <main
             ref={contentRef}

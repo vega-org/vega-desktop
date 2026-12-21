@@ -113,3 +113,31 @@ test('installed extension without permission prompts for website access even whe
   await page.evaluate(installTestBrowserExtension);
   await expect(prompt).toHaveCount(0);
 });
+
+test('shows a yellow top warning banner when the extension is not installed', async ({page}) => {
+  await page.goto('/');
+  const banner = page.getByRole('status').filter({hasText: /Install it for full compatibility/i});
+  await expect(banner).toBeVisible();
+  await page.route(store, route => route.fulfill({contentType: 'text/html', body: 'Extension store fixture'}));
+  const popupPromise = page.waitForEvent('popup');
+  await banner.getByRole('button', {name: 'Install extension', exact: true}).click();
+  const popup = await popupPromise;
+  await expect(popup).toHaveURL(store);
+  await popup.close();
+
+  await page.goto('/feed');
+  await expect(banner).toBeVisible();
+
+  await page.evaluate(installTestBrowserExtension);
+  await expect(banner).toHaveCount(0);
+
+  await page.evaluate(() => {
+    delete window.__vegaBrowserBridge;
+    delete window.vegaPlatformHost;
+    window.dispatchEvent(new Event('vega-platform-host-change'));
+  });
+  await expect(banner).toBeVisible();
+
+  await banner.getByRole('button', {name: 'Dismiss extension warning', exact: true}).click();
+  await expect(banner).toHaveCount(0);
+});
