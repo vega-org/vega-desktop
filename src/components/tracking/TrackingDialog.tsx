@@ -146,7 +146,7 @@ function RatingStars({ value, disabled, pending, onRate, onClear }: {
     <div className="tracking-rating">
       <div className="tracking-rating-head">
         <span>Your rating</span>
-        <span className="text-muted">{pending ? "Saving…" : value !== undefined ? `${value}/10` : "Not rated"}</span>
+        <span className="text-muted">{pending ? "Saving…" : hover !== undefined ? `${hover}/10` : value !== undefined ? `${value}/10` : "Not rated"}</span>
         {value !== undefined && (
           <FocusableButton className="tracking-link-btn" disabled={disabled} onClick={onClear}>Clear</FocusableButton>
         )}
