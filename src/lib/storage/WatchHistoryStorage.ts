@@ -91,12 +91,8 @@ export class WatchHistoryStorage {
       });
     }
 
-    // Limit history to 100 items
-    const limitedHistory = history
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-      .slice(0, 100);
-
-    mainStorage.setArray(WatchHistoryKeys.WATCH_HISTORY, limitedHistory);
+    history.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    mainStorage.setArray(WatchHistoryKeys.WATCH_HISTORY, history);
   }
 
   /**

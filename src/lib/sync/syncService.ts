@@ -13,7 +13,6 @@ import useWatchListStore from "../zustand/watchListStore";
 import {
   getTombstoneKey,
   getDownloadMediaKey,
-  MAX_SYNC_HISTORY_ITEMS,
   mergeSyncManifests,
   VEGA_SYNC_SCHEMA_VERSION,
   type SyncTombstone,
@@ -186,7 +185,6 @@ const buildManifest = async (): Promise<VegaSyncManifest> => {
     watchHistoryStorage
       .getWatchHistory()
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-      .slice(0, MAX_SYNC_HISTORY_ITEMS)
       .map((item) => [item.id || item.link, toSyncedHistory(item)]),
   );
   const watchlist = Object.fromEntries(
@@ -233,10 +231,16 @@ const applyRemoteProgressClear = (clearedAt: number): void => {
   }
 };
 
+let publishQueue = Promise.resolve();
+
 export const publishSyncManifest = async (): Promise<void> => {
   if (!isTauriRuntime()) return;
-  const baseDir = await getDesktopSyncRoot();
-  await writeDesktopSyncManifest(baseDir, await buildManifest());
+  const publish = publishQueue.then(async () => {
+    const baseDir = await getDesktopSyncRoot();
+    await writeDesktopSyncManifest(baseDir, await buildManifest());
+  });
+  publishQueue = publish.catch(() => undefined);
+  return publish;
 };
 
 const schedulePublish = () => {
@@ -346,7 +350,6 @@ const applyRemoteHistory = (history: Record<string, SyncedHistory>) => {
   const progressClearedAt = getProgressClearedAt();
   const items: WatchHistoryItem[] = Object.values(history)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_SYNC_HISTORY_ITEMS)
     .map(({ updatedAt, ...item }) => ({ ...item, timestamp: updatedAt }));
   items.forEach((item) => {
     const position = item.progress ?? item.currentTime ?? 0;

@@ -13,10 +13,14 @@ export const getDesktopSyncRoot = async (): Promise<string> => {
 export const readDesktopSyncManifests = async (
   baseDir: string,
 ): Promise<VegaSyncManifest[]> => {
-  const contents = await invoke<string[]>("read_sync_manifests", { baseDir });
-  return contents
+  const { legacy, snapshots } = await invoke<{
+    legacy: string[];
+    snapshots: VegaSyncManifest[];
+  }>("read_sync_manifests", { baseDir });
+  const legacyManifests = legacy
     .map(parseSyncManifest)
     .filter((manifest): manifest is VegaSyncManifest => manifest !== null);
+  return [...legacyManifests, ...snapshots];
 };
 
 export const writeDesktopSyncManifest = async (
@@ -25,8 +29,7 @@ export const writeDesktopSyncManifest = async (
 ): Promise<void> => {
   await invoke("write_sync_manifest", {
     baseDir,
-    deviceId: manifest.deviceId,
-    content: JSON.stringify(manifest),
+    snapshot: manifest,
   });
 };
 

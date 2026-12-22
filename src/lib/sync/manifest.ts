@@ -112,8 +112,6 @@ export interface MergedSyncState {
   progressClearedAt: number;
 }
 
-export const MAX_SYNC_HISTORY_ITEMS = 50;
-
 export const getTombstoneKey = (kind: SyncRecordKind, id: string): string =>
   `${kind}:${id}`;
 
@@ -294,12 +292,6 @@ export const mergeSyncManifests = (
     }
   }
 
-  const limitedHistory = Object.fromEntries(
-    Object.entries(history)
-      .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_SYNC_HISTORY_ITEMS),
-  );
-
   // The newest clear on any device wins.
   const progressClearedAt = Math.max(
     0,
@@ -312,7 +304,7 @@ export const mergeSyncManifests = (
 
   return {
     downloads,
-    history: limitedHistory,
+    history,
     watchlist,
     collections,
     tombstones,
