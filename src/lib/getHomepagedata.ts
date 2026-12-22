@@ -31,9 +31,7 @@ export const getHomePageDataOptimized = async (
         signal,
       });
 
-      if (signal.aborted) {
-        throw new Error("Request aborted");
-      }
+      signal.throwIfAborted();
 
       console.log(`✅ Fetched ${data?.length || 0} posts for: ${item.title}`);
 
@@ -43,6 +41,7 @@ export const getHomePageDataOptimized = async (
         filter: item.filter,
       };
     } catch (error) {
+      signal.throwIfAborted();
       console.error(`❌ Failed to fetch ${item.title}:`, error);
 
       // Return partial data with error info instead of failing completely
@@ -56,6 +55,7 @@ export const getHomePageDataOptimized = async (
   });
 
   const results = await Promise.allSettled(fetchPromises);
+  signal.throwIfAborted();
 
   // Extract successful results and log failures
   const homePageData: HomePageData[] = [];
@@ -65,7 +65,9 @@ export const getHomePageDataOptimized = async (
   results.forEach((result, index) => {
     if (result.status === "fulfilled") {
       homePageData.push(result.value);
-      if (result.value.Posts.length > 0) {
+      if (result.value.error !== undefined) {
+        failureCount++;
+      } else if (result.value.Posts.length > 0) {
         successCount++;
       }
     } else {
