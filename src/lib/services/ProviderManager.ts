@@ -15,7 +15,7 @@ import {
   providerAuthor,
   providerScopeId,
 } from "../providers/providerScope";
-import { getJarCookieHeader, getVerificationUserAgent } from "../providers/providerCookieJar";
+import { getJarCookieHeader, getJarCookieMap, getVerificationUserAgent } from "../providers/providerCookieJar";
 import {publicHttpUrl} from '../../platform/publicNetworkPolicy';
 import {runWithProviderSlot} from './providerExecutionLimits';
 import {getProviderEngine} from './providerEngine';
@@ -273,6 +273,10 @@ export class ProviderManager {
       const url = this.validateProviderUrl(args?.url);
       const result = await openWebView(url.toString(), args?.options, author, providerValue, signal);
       return { ...result, cookie: result.cookies };
+    }
+    if (operation === "getCookies") {
+      const url = this.validateProviderUrl(args?.url);
+      return getJarCookieMap(author, url.toString());
     }
     if (operation === "fetch") {
       const url = this.validateProviderUrl(args?.url);

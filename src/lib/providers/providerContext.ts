@@ -6,6 +6,7 @@ import { ProviderContext } from "./types";
 import { Crypto } from "../../platform/crypto";
 import { openWebView } from "../../platform/waf";
 import { LOCAL_AUTHOR } from "./providerScope";
+import { getJarCookieMap } from "./providerCookieJar";
 import { platformAxiosAdapter } from "../../platform/network";
 
 // Networking comes from the platform; provider logic does not choose a host.
@@ -92,5 +93,6 @@ export const providerContext: ProviderContext = {
   Crypto,
   cheerio,
   openWebView: (url, options) => openWebView(url, options, LOCAL_AUTHOR),
+  getCookies: async (url) => getJarCookieMap(LOCAL_AUTHOR, url),
   kvStore,
 };

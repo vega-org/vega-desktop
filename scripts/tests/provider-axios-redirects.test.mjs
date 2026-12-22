@@ -12,10 +12,14 @@ async function invoke(moduleCode = defaultModule, exportName = "getStream") {
     const vm=engine.newContext(); const runtime=vm.runtime;
     const evaluate=code=>{const value=vm.evalCode(code);if(value.error){const error=vm.dump(value.error);value.error.dispose();reject(new Error(error.message));return;}value.value.dispose();while(runtime.hasPendingJob()){const jobs=runtime.executePendingJobs();if(jobs.error){const error=vm.dump(jobs.error);jobs.error.dispose();reject(new Error(error.message));break;}}};
     const send=vm.newFunction('__hostSend',handle=>{const message=JSON.parse(vm.getString(handle));queueMicrotask(()=>{
+      if (message.operation === 'getCookies') {
+        evaluate('__providerReply('+JSON.stringify({id:message.id,result:{t_hash_t:'jar-token'}})+')');
+        return;
+      }
       requests.push(message.args);
       const manual=message.args.init.redirect==='manual';
       const bytes=new TextEncoder().encode(manual?'':'redirected page');
-      evaluate('__providerReply('+JSON.stringify({id:message.id,result:{status:manual?302:200,statusText:manual?'Found':'OK',url:manual?message.args.url:'https://new.example/s/share',headers:manual?[['Location','https://files.example/video.mkv']]:[],data:Array.from(bytes)}})+')');
+      evaluate('__providerReply('+JSON.stringify({id:message.id,result:{status:manual?302:200,statusText:manual?'Found':'OK',url:manual?message.args.url:'https://new.example/s/share',headers:manual?[['Location','https://files.example/video.mkv']]:[['set-cookie','sid=1; Path=/'],['x-set-cookie','sid=1; Path=/']],data:Array.from(bytes)}})+')');
     });});vm.setProp(vm.global,'__hostSend',send);send.dispose();
     const finish=vm.newFunction('__hostFinish',handle=>{const message=JSON.parse(vm.getString(handle));queueMicrotask(()=>{vm.dispose();message.error?reject(new Error(message.error)):resolve(message.result);});});vm.setProp(vm.global,'__hostFinish',finish);finish.dispose();
     evaluate('const __randomBytes=[];'+source);
@@ -76,4 +80,14 @@ test('sandbox fetch preserves Request bodies, header tuples and redirect mode', 
 
 test('sandbox surfaces async catalog initialization errors', async () => {
   await assert.rejects(invoke(`exports.catalog = async () => {throw new Error('Catalog setup failed');};`, null), /Catalog setup failed/);
+});
+
+test('sandbox exposes getCookies and avoids duplicating set-cookie with x-set-cookie', async () => {
+  const {result} = await invoke(`exports.getStream = async ({providerContext}) => {
+    const cookies = await providerContext.getCookies('https://old.example/home');
+    const res = await providerContext.axios.get('https://old.example/s/share');
+    return {cookies, setCookie: res.headers['set-cookie']};
+  };`);
+  assert.deepEqual(result.cookies, {t_hash_t: 'jar-token'});
+  assert.deepEqual(result.setCookie, ['sid=1; Path=/']);
 });

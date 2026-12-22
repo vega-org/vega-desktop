@@ -150,11 +150,13 @@ const sandboxAxiosAdapter: AxiosAdapter = async (config) => {
 
   const rawHeaders = (response as any).rawHeaders as Array<[string, string]> | undefined;
   if (rawHeaders) {
-    const setCookies: string[] = [];
-    for (const [key, value] of rawHeaders) {
-      if (key.toLowerCase() === "set-cookie" || key.toLowerCase() === "x-set-cookie") {
-        setCookies.push(value);
-      }
+    let setCookies = rawHeaders
+      .filter(([key]) => key.toLowerCase() === "set-cookie")
+      .map(([, value]) => value);
+    if (setCookies.length === 0) {
+      setCookies = rawHeaders
+        .filter(([key]) => key.toLowerCase() === "x-set-cookie")
+        .map(([, value]) => value);
     }
     if (setCookies.length > 0) {
       responseHeaders.set("set-cookie", setCookies);
@@ -243,6 +245,8 @@ const providerContext = Object.freeze({
     rpc<string>("getBaseUrl", { providerValue }),
   openWebView: (url: string, options?: unknown) =>
     rpc("openWebView", { url, options }),
+  getCookies: (url: string) =>
+    rpc<Record<string, string>>("getCookies", { url }),
   kvStore,
 });
 

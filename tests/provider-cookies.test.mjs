@@ -81,3 +81,12 @@ test('cookie identity replacement keeps domain siblings and longer paths intact'
   assert.equal(cookieHeader(jar, 'https://cdn.example.com/'), 'sid=parent');
   assert.deepEqual(jar.map(cookie => cookie.value), ['parent', 'replacement']);
 });
+
+test('supplied request cookies do not persist into the jar or shadow server cookies', () => {
+  assert.equal(buildRequestCookieHeader('source-a', `${secure}/verify`, 'addhash=stale; ext_name=tmp'), 'addhash=stale; ext_name=tmp');
+  assert.equal(getJarCookieHeader('source-a', `${secure}/verify`), '');
+  storeSetCookies('source-a', `${secure}/home`, ['addhash=fresh; Domain=example.com; Path=/; Max-Age=600']);
+  assert.equal(getJarCookieHeader('source-a', `${secure}/verify`), 'addhash=fresh');
+  assert.equal(buildRequestCookieHeader('source-a', `${secure}/verify`, 'addhash=override'), 'addhash=override');
+  assert.equal(getJarCookieHeader('source-a', `${secure}/verify`), 'addhash=fresh');
+});

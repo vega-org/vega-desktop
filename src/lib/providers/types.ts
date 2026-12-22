@@ -365,6 +365,7 @@ export type ProviderContext = {
     url: string,
     options?: OpenWebViewOptions,
   ) => Promise<OpenWebViewResult>;
+  getCookies?: (url: string) => Promise<Record<string, string>>;
   kvStore: ProviderKvStore;
 };
 

@@ -1,5 +1,5 @@
 import {providerAuthor} from './providerScope';
-import {cookieHeader, cookieMap, decodeCookieJar, putCookies, responseCookies, suppliedCookies, withoutCookie} from './cookieRules';
+import {cookieHeader, cookieMap, decodeCookieJar, putCookies, responseCookies, withoutCookie} from './cookieRules';
 import type {JarCookie, StoredCookie} from './cookieRules';
 export type {JarCookie} from './cookieRules';
 
@@ -30,13 +30,19 @@ export const getJarCookieMap = (author: string | undefined, url: string): Record
 export const getJarCookieHeader = (author: string | undefined, url: string): string => cookieHeader(getJarCookies(author), url);
 
 export function buildRequestCookieHeader(author: string | undefined, url: string, supplied?: string): string {
-  let jar = getJarCookies(author);
-  if (supplied) {jar = suppliedCookies(jar, url, supplied); writeJar(author, jar);}
-  const header = cookieHeader(jar, url);
+  const header = cookieHeader(getJarCookies(author), url);
   if (!supplied) return header;
-  // An explicitly supplied value takes precedence over same-named path cookies.
-  const names = new Set(supplied.split(';').map(pair => pair.slice(0, pair.indexOf('=')).trim()));
-  const other = header.split('; ').filter(pair => !names.has(pair.slice(0, pair.indexOf('='))));
+  // Send explicitly supplied cookies for this request only; persisting them
+  // lets stale or empty provider values shadow server Set-Cookie headers.
+  const names = new Set<string>();
+  for (const pair of supplied.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq > 0) names.add(pair.slice(0, eq).trim());
+  }
+  const other = header.split('; ').filter(pair => {
+    const eq = pair.indexOf('=');
+    return eq > 0 && !names.has(pair.slice(0, eq).trim());
+  });
   return [supplied, ...other].filter(Boolean).join('; ');
 }
 export const storeSetCookies = (author: string | undefined, url: string, headers: string[]): void =>

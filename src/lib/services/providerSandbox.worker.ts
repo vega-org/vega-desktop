@@ -59,7 +59,7 @@ async function request(message: string) {
       if (typeof parsed.args?.data !== 'string' || parsed.args.data.length > 2_000_000 || !['SHA-1','SHA-256','SHA-384','SHA-512'].includes(parsed.args?.algorithm)) throw new Error('Invalid provider digest');
       reply(id!, await Crypto.digestStringAsync(parsed.args.algorithm, parsed.args.data)); return;
     }
-    if (!['fetch','getBaseUrl','openWebView','kvGet','kvSet','kvDelete','kvKeys','kvClear'].includes(parsed.operation)) throw new Error('Unsupported provider operation');
+    if (!['fetch','getBaseUrl','openWebView','getCookies','kvGet','kvSet','kvDelete','kvKeys','kvClear'].includes(parsed.operation)) throw new Error('Unsupported provider operation');
     self.postMessage({type:'rpc', token, id, operation:parsed.operation, args:parsed.args});
   } catch (error) {if (id !== undefined && active.has(id)) reply(id, undefined, error instanceof Error ? error.message : String(error)); else fail(error);}
 }
