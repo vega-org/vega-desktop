@@ -57,11 +57,14 @@ export const HomePage: React.FC = () => {
 
   const history = useWatchHistoryStore((state) => state.history);
   const localTitles = useLocalContentStore(state => state.titles);
-  const removeHistoryPost = useCallback((post: {link: string}, e: React.MouseEvent) => {
+  const removeHistoryPost = useCallback((post: {link: string; providerValue?: string}, e: React.MouseEvent) => {
     e.stopPropagation();
     const localId = localContentId(post.link);
     if (localId) useLocalContentStore.getState().clearPlayback(localId);
-    else useWatchHistoryStore.getState().removeItem({link: post.link} as any);
+    else useWatchHistoryStore.getState().removeItem({
+      link: post.link,
+      provider: post.providerValue,
+    });
   }, []);
   // Read on mount: Settings is a separate route, so Home remounts after a change.
   const [showContinueWatching] = React.useState(() =>

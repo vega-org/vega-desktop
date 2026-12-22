@@ -271,8 +271,11 @@ test("legacy reused IDs keep progress isolated by provider, title and season", a
   assert.equal(all[0].link, original.link);
   assert.equal(all[0].episode.seasonNumber, 1);
   assert.ok(all.slice(1).every(item => item.currentTime === 0));
-  history.getState().removeItem(original);
-  assert.deepEqual(history.getState().history.map(item => item.provider).sort(), ["legacy", "other"]);
+  history.getState().removeItem({ link: original.link, provider: original.provider });
+  assert.deepEqual(
+    history.getState().history.map(item => [item.provider, item.link]).sort(),
+    [["legacy", "show-2"], ["other", "show-1"]],
+  );
 });
 
 test("mergeSyncManifests selects the newest progressClearedAt across devices", () => {

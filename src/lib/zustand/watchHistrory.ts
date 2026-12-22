@@ -13,7 +13,7 @@ export interface History {
   ) => void;
   clearHistory: () => void;
   updateItemWithInfo: (link: string, infoData: any) => void;
-  removeItem: (item: WatchHistoryItem) => void;
+  removeItem: (item: Pick<WatchHistoryItem, "link" | "provider">) => void;
 }
 
 const convertStorageToZustand = (items: any[]): WatchHistoryItem[] => {

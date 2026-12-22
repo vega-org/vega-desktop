@@ -98,7 +98,10 @@ export class WatchHistoryStorage {
   /**
    * Remove an item from watch history
    */
-  removeFromWatchHistory(identity: string, context?: WatchHistoryItem): void {
+  removeFromWatchHistory(
+    identity: string,
+    context?: Pick<WatchHistoryItem, "link" | "provider">,
+  ): void {
     const history = this.getWatchHistory();
     const filteredHistory = history.filter(item => {
       if (!context) return item.id !== identity && item.link !== identity;
