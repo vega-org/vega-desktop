@@ -1100,30 +1100,32 @@ export const MetaPage: React.FC = () => {
           )}
 
           {localTitle ? <LocalSeasonList title={localTitle} themeStyle={paletteStyle} onForgotten={handleBack} /> : <section className="content-episodes-section" aria-label="Available links">
-            {/* Without the search field, the sort button sits beside the season picker. */}
-            <div className="season-row">
-              <SeasonSelector
-                seasons={filteredLinkList}
-                activeSeason={activeSeason}
-                themeStyle={paletteStyle}
-                onChange={(season) => {
-                  setActiveSeason(season);
-                  localStorage.setItem(`vega_season_${link}`, season.title);
-                }}
-              />
-              {!showEpisodeSearch && sortButton}
-            </div>
-
-            {showEpisodeSearch && (
-              <div className="episode-tools">
-                <EpisodeSearchField
-                  value={episodeSearch}
-                  onChange={setEpisodeSearch}
-                  tvMode={tvMode}
+            <div className="episode-controls-bar">
+              {/* Without the search field, the sort button sits beside the season picker. */}
+              <div className="season-row">
+                <SeasonSelector
+                  seasons={filteredLinkList}
+                  activeSeason={activeSeason}
+                  themeStyle={paletteStyle}
+                  onChange={(season) => {
+                    setActiveSeason(season);
+                    localStorage.setItem(`vega_season_${link}`, season.title);
+                  }}
                 />
-                {sortButton}
+                {!showEpisodeSearch && sortButton}
               </div>
-            )}
+
+              {showEpisodeSearch && (
+                <div className="episode-tools">
+                  <EpisodeSearchField
+                    value={episodeSearch}
+                    onChange={setEpisodeSearch}
+                    tvMode={tvMode}
+                  />
+                  {sortButton}
+                </div>
+              )}
+            </div>
 
             {selectingEpisodes && (
               <div className="episode-selection-toolbar">
