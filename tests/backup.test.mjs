@@ -243,6 +243,14 @@ const {
   restoreBackup,
 } = await import(backupUrl);
 
+test("rejects durable tables outside the selected backup sections", () => {
+  const backup = {app: "vega", version: 2, settings: {}, durableLibrary: {devices: []}};
+  assert.throws(() => parseBackup(JSON.stringify(backup)), /durable library/);
+  const history = {...backup, history: [], durableLibrary: {history: []}};
+  assert.deepEqual(parseBackup(JSON.stringify(history)).durableLibrary, {history: []});
+  assert.throws(() => parseBackup(JSON.stringify({...history, durableLibrary: {progress: []}})));
+});
+
 // Exact validation logic from vega-mobile/src/lib/backup.ts
 function assertValidMobileBackup(rawJson) {
   const data = JSON.parse(rawJson);

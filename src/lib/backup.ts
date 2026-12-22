@@ -213,6 +213,7 @@ const BACKUP_SETTINGS: Record<string, SettingType> = {
 type SettingValue = boolean | string | number | string[];
 
 export interface VegaBackup {
+  durableLibrary?: import('./sync/v2/types').BackupRows;
   library?: LibraryBackup;
   app: 'vega';
   version: number;
@@ -236,6 +237,7 @@ const KNOWN_BACKUP_KEYS = new Set<string>([
   'app',
   'version',
   'createdAt',
+  'durableLibrary',
   'settings',
   'library',
   'providers',
@@ -735,6 +737,15 @@ export const parseBackup = (text: string): VegaBackup => {
   ) {
     throw new Error('This backup file is incomplete');
   }
+  if (data.durableLibrary !== undefined) {
+    const tables = backupTables(data);
+    const rows = data.durableLibrary;
+    if (!tables.length || !rows || typeof rows !== 'object' ||
+        Object.keys(rows).length !== tables.length ||
+        tables.some(table => !Array.isArray(rows[table]))) {
+      throw new Error('Invalid durable library backup');
+    }
+  }
   validateLibraryBackup(data.library);
   validateHistoryBackup(data.history);
   validateProgressBackup(data.progress);
@@ -1007,6 +1018,60 @@ export const describeBackupSections = (backup: VegaBackup): string =>
     .filter(Boolean)
     .join(', ');
 
+export function backupTables(backup: VegaBackup): string[] {
+  return [
+    ...(backup.library !== undefined ? ['watchlist', 'collections', 'memberships'] : []),
+    ...(backup.history !== undefined ? ['history'] : []),
+    ...(backup.progress !== undefined ? ['progress'] : []),
+    ...(backup.feed !== undefined ? ['feed_catalogs', 'feed_settings'] : []),
+    ...(backup.providers !== undefined ? ['provider_states'] : []),
+    ...(backup.library !== undefined && backup.history !== undefined && backup.progress !== undefined
+      ? ['titles', 'title_aliases', 'episodes', 'assets', 'deletions', 'clear_markers']
+      : []),
+  ];
+}
+
+export function resolveBackupReplaceTables(
+  backup: VegaBackup,
+  modes?: Partial<BackupImportModes>,
+): string[] {
+  const libraryMode = modes?.library ?? 'replace';
+  const historyMode = modes?.history ?? 'merge';
+  const progressMode = modes?.progress ?? 'merge';
+  const feedMode = modes?.feed ?? 'replace';
+  const providersMode = modes?.providers ?? 'replace';
+  const coreReplace =
+    backup.library !== undefined &&
+    backup.history !== undefined &&
+    backup.progress !== undefined &&
+    libraryMode === 'replace' &&
+    historyMode === 'replace' &&
+    progressMode === 'replace';
+  const candidates = [
+    ...(backup.library !== undefined && libraryMode === 'replace' ? ['watchlist', 'collections', 'memberships'] : []),
+    ...(backup.history !== undefined && historyMode === 'replace' ? ['history'] : []),
+    ...(backup.progress !== undefined && progressMode === 'replace' ? ['progress'] : []),
+    ...(backup.feed !== undefined && feedMode === 'replace' ? ['feed_catalogs', 'feed_settings'] : []),
+    ...(backup.providers !== undefined && providersMode === 'replace' ? ['provider_states'] : []),
+    ...(coreReplace ? ['titles', 'title_aliases', 'episodes', 'assets', 'deletions', 'clear_markers'] : []),
+  ];
+  if (!backup.durableLibrary) return candidates;
+  return candidates.filter(table =>
+    Object.prototype.hasOwnProperty.call(backup.durableLibrary, table) &&
+    Array.isArray(backup.durableLibrary![table]),
+  );
+}
+
+async function createPortableBackup(selection: Partial<BackupSelection>): Promise<VegaBackup> {
+  const backup = createBackup(selection);
+  const tables = backupTables(backup);
+  if (tables.length) {
+    const {exportSyncV2Backup} = await import('./sync/syncService');
+    backup.durableLibrary = await exportSyncV2Backup(tables);
+  }
+  return backup;
+}
+
 export const exportBackup = async (
   selection: BackupSelection = ALL_BACKUP_SECTIONS,
 ): Promise<boolean> => {
@@ -1017,7 +1082,7 @@ export const exportBackup = async (
     filters: [{name: 'Vega backup', extensions: ['json']}],
   });
   if (!path) return false;
-  await writeTextFile(path, JSON.stringify(createBackup(selection), null, 2));
+  await writeTextFile(path, JSON.stringify(await createPortableBackup(selection), null, 2));
   return true;
 };
 

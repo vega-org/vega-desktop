@@ -15,6 +15,14 @@ mod parallel_download;
 pub mod proxy_manager;
 mod stream_server;
 mod subtitle_encoding;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod sync_credentials;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod sync_history_baseline;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod sync_lan;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod sync_store;
 mod sync_manifest;
 mod torrent;
 mod tracker_credentials;
@@ -69,6 +77,8 @@ async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     stream_server::kill_all_active_sessions();
     media_probe::cancel_all_active_extractions();
     proxy_manager::stop_all_proxies().await;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    sync_lan::shutdown_lan_sync_server().await;
     app.state::<torrent::TorrentManager>().shutdown().await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
@@ -1053,6 +1063,8 @@ pub fn run() {
                     stream_server::kill_all_active_sessions();
                     media_probe::cancel_all_active_extractions();
                     tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    tauri::async_runtime::block_on(sync_lan::shutdown_lan_sync_server());
                     tauri::async_runtime::block_on(
                         window.app_handle().state::<torrent::TorrentManager>().shutdown(),
                     );
@@ -1175,6 +1187,201 @@ pub fn run() {
             sync_manifest::read_sync_manifests,
             sync_manifest::write_sync_manifest,
             sync_manifest::resolve_sync_media_path,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_history_baseline::replace_sync_history_baseline,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_history_baseline::read_sync_history_baseline_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_meta,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_counts,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_migration_state,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_history,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_history_and_progress,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_history,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_hide_history,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_hide_title,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_progress,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_clear_progress,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_watchlist,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_watchlist,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_collection,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_collection,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_add_membership,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_remove_membership,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_asset,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_asset_and_local_file,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_asset,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_local_file,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_remove_local_file,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_feed_catalog,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_feed_catalog,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_feed_settings,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_feed_catalogs,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_feed_settings,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_provider_state,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_provider_sources,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_provider_states,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_rejected_ops,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_clear_rejected_ops,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_dirty_hydration_categories,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_mark_category_hydrated,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_count_pending_changes,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_clear_markers,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_progress_updated_since,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_local_locators,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_local_locators,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_meta_value,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_set_meta_value,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_touch_device_sync,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_set_device_asset_share_mode,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_set_peer_shared_asset,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_peer_shared_assets,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_history_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_continue_watching,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_watchlist_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_collections,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_progress_for_keys,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_progress_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_assets_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_changes_since,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_read_snapshot_page,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_apply_remote_changes,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_update_peer_ack,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_compact_changes,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_commit_migration_batch,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_finalize_migration,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_device,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_device,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_devices,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_remove_device,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_touch_device_contact,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_peer_state,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_set_peer_receive_state,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_export_backup_rows,
+            sync_store::sync_v2_reset_for_backup_restore,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_erase_all_data,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_asset_with_local_file,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_subtitles_for_asset,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_find_local_file_by_digest,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_update_asset_local_digest,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_upsert_transfer,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_get_transfer,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_transfers,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_delete_transfer,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_record_verified_range,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_verified_ranges,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_clear_verified_ranges,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_add_network_usage,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_store::sync_v2_list_network_usage,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_start,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_stop,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_status,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_create_pairing_invite,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_list_pending_pairings,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_approve_pairing,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_reject_pairing,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_unpair_device,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_update_device_categories,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_set_categories,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_set_download_root,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_cancel_transfer,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_get_p2p_room_descriptor,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_set_internet_enabled,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sync_lan::sync_v2_lan_dispatch_p2p,
             tracker_credentials::read_tracker_credential,
             tracker_credentials::write_tracker_credential,
             tracker_credentials::delete_tracker_credential,
@@ -1211,6 +1418,8 @@ pub fn run() {
                 stream_server::kill_all_active_sessions();
                 media_probe::cancel_all_active_extractions();
                 tauri::async_runtime::block_on(proxy_manager::stop_all_proxies());
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                tauri::async_runtime::block_on(sync_lan::shutdown_lan_sync_server());
                 tauri::async_runtime::block_on(
                     app_handle.state::<torrent::TorrentManager>().shutdown(),
                 );

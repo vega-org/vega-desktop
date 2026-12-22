@@ -1,3 +1,6 @@
+[workspace]
+members = ["sync-store", "sync-lan"]
+
 [package]
 license-file = "../LICENSE"
 name = "Vega"
@@ -69,6 +72,8 @@ flate2 = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 tempfile = "3"
+vega-sync-store = { path = "sync-store" }
+vega-sync-lan = { path = "sync-lan" }
 wreq = { version = "5", features = ["gzip", "brotli", "deflate", "zstd", "cookies", "socks"] }
 wreq-util = "2"
 

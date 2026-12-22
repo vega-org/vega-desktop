@@ -47,6 +47,7 @@ import {
   getProgressClearedAt,
   syncFromSharedFolder,
 } from "../lib/sync/syncService";
+import { portable } from "../lib/sync/v2/wirePrivacy";
 import { settingsStorage } from "../lib/storage/SettingsStorage";
 import { AmbientBackground } from "../components/player/AmbientBackground";
 import { useArtworkPalette } from "../lib/hooks/useArtworkPalette";
@@ -1486,13 +1487,14 @@ const DesktopPlayer: React.FC<any> = ({
       if (playbackRateRef.current && playbackRateRef.current !== 1.0) {
         mpv.setPlaybackSpeed(playbackRateRef.current);
       }
+      const clearedAt = getProgressClearedAt();
       const historyEntry = currentHistoryEntry;
       const historyTime = historyEntry
         ? historyEntry.timestamp || historyEntry.lastPlayed || 0
         : 0;
       if (
         historyEntry?.progress !== undefined &&
-        historyTime > getProgressClearedAt()
+        historyTime > clearedAt
       ) {
         if (historyEntry.progress > 5) mpv.seek(historyEntry.progress);
         return;
@@ -1500,11 +1502,19 @@ const DesktopPlayer: React.FC<any> = ({
       const uniqueEpisodeKey =
         activeEpisode?.id ||
         `resume_${routeParams?.primaryTitle}_${routeParams?.secondaryTitle}_${activeEpisodeIndex}`;
-      const cached = cacheStorage.getString(uniqueEpisodeKey);
+      const epRaw = activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link || "";
+      const providerKey = routeParams?.providerValue || "";
+      const canonicalKey = epRaw ? portable(providerKey ? `${providerKey}:${epRaw}` : epRaw) : "";
+      const cached =
+        cacheStorage.getString(uniqueEpisodeKey) ||
+        (canonicalKey ? cacheStorage.getString(canonicalKey) : undefined);
       if (cached) {
         try {
-          const { position } = JSON.parse(cached);
-          if (position > 5) mpv.seek(position);
+          const parsed = JSON.parse(cached) as { position?: number; updatedAt?: number };
+          const updatedAt = typeof parsed.updatedAt === "number" ? parsed.updatedAt : 0;
+          if (updatedAt > clearedAt && typeof parsed.position === "number" && parsed.position > 5) {
+            mpv.seek(parsed.position);
+          }
         } catch { }
       }
     },

@@ -3,6 +3,7 @@ import {
   LuArchive as Archive,
   LuCheck as Check,
   LuDatabase as Database,
+  LuHistory as History,
   LuTrash2 as Trash2,
 } from "react-icons/lu";
 import { isTauriRuntime } from "../../platform/host";
@@ -23,6 +24,7 @@ import {
 import { FocusableButton } from "../layout/FocusableButton";
 import { BackupExportDialog } from "./BackupExportDialog";
 import { BackupImportDialog } from "./BackupImportDialog";
+import { WatchHistoryDialog } from "./WatchHistoryDialog";
 
 export const DataStorageSettings: React.FC = () => {
   const [backupBusy, setBackupBusy] = useState(false);
@@ -35,6 +37,7 @@ export const DataStorageSettings: React.FC = () => {
   const [cacheCleared, setCacheCleared] = useState(false);
   const [progressCleared, setProgressCleared] = useState(false);
   const [webViewCleared, setWebViewCleared] = useState(false);
+  const [showWatchHistoryDialog, setShowWatchHistoryDialog] = useState(false);
 
   const handleConfirmExport = async (selection: BackupSelection) => {
     if (backupBusy) return;
@@ -69,12 +72,14 @@ export const DataStorageSettings: React.FC = () => {
     if (!pendingImportBackup || backupBusy) return;
     setBackupBusy(true);
     try {
-      restoreBackup(pendingImportBackup, { modes });
-      const { clearSyncTombstonesForRestore, publishSyncManifest } =
-        await import("../../lib/sync/syncService");
-      clearSyncTombstonesForRestore();
-      await publishSyncManifest().catch((err) =>
-        console.warn("[VegaSync] Failed to publish restored backup:", err),
+      const { reconcileSyncV2AfterBackupRestore } = await import("../../lib/sync/syncService");
+      const { resolveBackupReplaceTables } = await import("../../lib/backup");
+      const replaceTables = resolveBackupReplaceTables(pendingImportBackup, modes);
+      await reconcileSyncV2AfterBackupRestore(
+        pendingImportBackup,
+        () => restoreBackup(pendingImportBackup, { modes }),
+        replaceTables,
+        modes,
       );
       setPendingImportBackup(null);
       setPendingImportInspection(null);
@@ -146,6 +151,27 @@ export const DataStorageSettings: React.FC = () => {
           <Database /> Storage &amp; Cleanup
         </h2>
         <div className="settings-card">
+          {isTauriRuntime() && (
+            <>
+              <div className="settings-row">
+                <div className="settings-info">
+                  <h3 className="label-lg">Watch History</h3>
+                  <p className="body-md text-muted">
+                    Browse and manage your full watch history stored locally.
+                  </p>
+                </div>
+                <FocusableButton
+                  className="theme-toggle-btn"
+                  focusKey="SETTINGS_WATCH_HISTORY"
+                  onClick={() => setShowWatchHistoryDialog(true)}
+                >
+                  <History size={16} /> View History
+                </FocusableButton>
+              </div>
+              <div className="settings-divider" />
+            </>
+          )}
+
           {/* Clear Watch Progress */}
           <div className="settings-row">
             <div className="settings-info">
@@ -249,6 +275,11 @@ export const DataStorageSettings: React.FC = () => {
             }}
             onConfirm={handleConfirmImport}
             restoreFocusKey="SETTINGS_BACKUP_IMPORT"
+          />
+          <WatchHistoryDialog
+            open={showWatchHistoryDialog}
+            onOpenChange={setShowWatchHistoryDialog}
+            restoreFocusKey="SETTINGS_WATCH_HISTORY"
           />
         </>
       )}

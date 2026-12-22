@@ -7,6 +7,7 @@ export type SettingsSubspaceId =
   | "network"
   | "content"
   | "tracking"
+  | "sync"
   | "data"
   | "advanced";
 
@@ -17,6 +18,7 @@ export const SETTINGS_SUBSPACE_IDS: readonly SettingsSubspaceId[] = [
   "network",
   "content",
   "tracking",
+  "sync",
   "data",
   "advanced",
 ];
@@ -122,6 +124,13 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { label: "Discord activity", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "discord rich presence rpc status" },
   { label: "Show what I'm watching", subspace: "tracking", targets: ["Discord activity", "Discord Rich Presence"], section: "Social & Tracking", tauriOnly: true, keywords: "discord details title episode poster" },
   { label: "Anime episode mapping", subspace: "tracking", section: "Social & Tracking", tauriOnly: true, keywords: "anibridge match database episodes seasons" },
+
+  // Subspace: Vega Sync
+  { label: "LAN Sync Server", subspace: "sync", section: "Vega Sync", tauriOnly: true, keywords: "sync lan pair phone qr server" },
+  { label: "Pair Phone", subspace: "sync", section: "Vega Sync", tauriOnly: true, keywords: "qr code pairing device connect" },
+  { label: "Sync Categories", subspace: "sync", targets: ["What to Sync", "Continue Watching & Watch History", "Library", "Feed", "Providers"], section: "Vega Sync", tauriOnly: true, keywords: "history library watchlist feed providers opt-in choose select" },
+  { label: "Sync Feed", subspace: "sync", target: "Feed", section: "Vega Sync", tauriOnly: true, keywords: "feed catalogs hero search sync" },
+  { label: "Sync Providers", subspace: "sync", target: "Providers", section: "Vega Sync", tauriOnly: true, keywords: "providers author sources installed uninstalled sync opt-in" },
 
   // Subspace: Data & Storage
   { label: "Backup", subspace: "data", section: "Data & Storage", tauriOnly: true, keywords: "export import restore backup json" },

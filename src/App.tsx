@@ -42,6 +42,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   initializeSyncService,
+  isLegacySharedFolderActive,
   publishSyncManifest,
   syncFromSharedFolder,
 } from "./lib/sync/syncService";
@@ -161,13 +162,15 @@ export default function App() {
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        syncFromSharedFolder().catch((error) =>
-          console.warn("[VegaSync] Foreground sync failed:", error),
-        );
+        if (isLegacySharedFolderActive()) {
+          syncFromSharedFolder().catch((error) =>
+            console.warn("[VegaSync] Foreground sync failed:", error),
+          );
+        }
         if (supportsTrackerAccounts()) {
           void drainAllPending().catch(() => {});
         }
-      } else {
+      } else if (isLegacySharedFolderActive()) {
         publishSyncManifest().catch((error) =>
           console.warn("[VegaSync] Background publish failed:", error),
         );
@@ -176,7 +179,7 @@ export default function App() {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && isLegacySharedFolderActive()) {
         syncFromSharedFolder().catch((error) =>
           console.warn("[VegaSync] Periodic sync failed:", error),
         );

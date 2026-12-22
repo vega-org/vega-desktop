@@ -20,6 +20,7 @@ import {
   LuShield as Shield,
   LuDatabase as Database,
   LuListChecks as ListChecks,
+  LuRefreshCw as RefreshCw,
 } from "react-icons/lu";
 import {
   PlayerControlsSettings,
@@ -31,6 +32,7 @@ import { DownloadsSettings } from "../components/settings/DownloadsSettings";
 import { NetworkSettings } from "../components/settings/NetworkSettings";
 import { ContentPrivacySettings } from "../components/settings/ContentPrivacySettings";
 import { TrackingSettings } from "../components/settings/TrackingSettings";
+import { VegaSyncSettings } from "../components/settings/VegaSyncSettings";
 import { DataStorageSettings } from "../components/settings/DataStorageSettings";
 import { AdvancedSettings } from "../components/settings/AdvancedSettings";
 import { GitHubStarButton } from "../components/settings/GitHubStarButton";
@@ -261,6 +263,16 @@ export const SettingsPage: React.FC = () => {
         description: "Connect Trakt, AniList, and MyAnimeList",
         summary: "Accounts",
         icon: <ListChecks size={18} />,
+      });
+    }
+
+    if (isTauri) {
+      spaces.push({
+        id: "sync",
+        title: "Vega Sync",
+        description: "Direct LAN pairing and selective sync for history, library, feed, and providers",
+        summary: "LAN pairing & categories",
+        icon: <RefreshCw size={18} />,
       });
     }
 
@@ -592,6 +604,8 @@ export const SettingsPage: React.FC = () => {
         return <ContentPrivacySettings />;
       case "tracking":
         return <TrackingSettings />;
+      case "sync":
+        return <VegaSyncSettings />;
       case "data":
         return <DataStorageSettings />;
       case "advanced":

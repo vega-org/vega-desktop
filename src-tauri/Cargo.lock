@@ -47,6 +47,8 @@ dependencies = [
  "tower-http",
  "url",
  "urlencoding",
+ "vega-sync-lan",
+ "vega-sync-store",
  "windows 0.61.3",
  "wreq",
  "wreq-util",
@@ -6945,6 +6947,43 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "vega-sync-lan"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "hex",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "network-interface",
+ "reqwest 0.12.28",
+ "ring",
+ "rustls 0.23.41",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tempfile",
+ "tokio",
+ "tokio-rustls 0.26.4",
+ "tower",
+ "vega-sync-store",
+]
+
+[[package]]
+name = "vega-sync-store"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "version-compare"

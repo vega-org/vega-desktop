@@ -3,6 +3,7 @@ import { cacheStorage, mainStorage } from "../storage";
 import {localContentId} from '../localContent/library';
 import useLocalContentStore from '../zustand/localContentStore';
 import { shouldExcludeAdultHistory } from "../providers/adultProvider";
+import { startSyncV2PlaybackSession } from "../sync/syncService";
 import type { History } from "../zustand/watchHistrory";
 
 interface UsePlayerProgressOptions {
@@ -24,7 +25,7 @@ export const usePlayerProgress = ({
   const localId = routeParams?.localContent ? localContentId(routeParams.infoUrl || '') : undefined;
   const saveLocalProgress = useCallback((position: number, duration: number) => {
     if (!localId || !activeEpisode?.link || !Number.isFinite(position) || position < 0 || !Number.isFinite(duration) || duration <= 0) return;
-    cacheStorage.setString(activeEpisode.link, JSON.stringify({position, duration}));
+    cacheStorage.setString(activeEpisode.link, JSON.stringify({position, duration, updatedAt: Date.now()}));
     useLocalContentStore.getState().savePlayback(localId, activeEpisode.link, position, duration);
   }, [localId, activeEpisode?.link]);
 
@@ -32,12 +33,18 @@ export const usePlayerProgress = ({
     videoPositionRef.current = {position: 0, duration: 0};
     lastSavedPositionRef.current = 0;
     lastHistoryPositionRef.current = 0;
+    const epRaw = activeEpisode?.sourceLink || activeEpisode?.id || activeEpisode?.link;
+    const excludeAdult = shouldExcludeAdultHistory(routeParams?.providerValue);
+    if (!localId && !routeParams?.doNotTrack && !excludeAdult && epRaw) {
+      const provider = routeParams?.providerValue || "";
+      startSyncV2PlaybackSession(provider ? `${provider}:${epRaw}` : epRaw);
+    }
     if (!localId) return;
     return () => {
       const {position, duration} = videoPositionRef.current;
       saveLocalProgress(position, duration);
     };
-  }, [localId, activeEpisode?.link, saveLocalProgress]);
+  }, [localId, activeEpisode?.id, activeEpisode?.link, activeEpisode?.sourceLink, routeParams?.doNotTrack, routeParams?.providerValue, saveLocalProgress]);
 
   // Dedicated function to store watch progress for history display
   const storeWatchProgressForHistory = useCallback(
@@ -143,6 +150,7 @@ export const usePlayerProgress = ({
           JSON.stringify({
             position: currentTime,
             duration: seekableDuration,
+            updatedAt: Date.now(),
           }),
         );
         saveLocalProgress(currentTime, seekableDuration);
