@@ -107,7 +107,7 @@
 
 .content-hero-portrait-poster.is-landscape {
   width: clamp(240px, 26vw, 340px);
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 9;
 }
 
 .content-hero-portrait-poster .content-hero-portrait-image {
@@ -119,7 +119,6 @@
 
 .content-hero-portrait-poster.is-contain .content-hero-portrait-image {
   object-fit: contain;
-  padding: 20px;
   box-sizing: border-box;
 }
 

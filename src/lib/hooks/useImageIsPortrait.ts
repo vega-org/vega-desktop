@@ -25,7 +25,7 @@ function classifyHeroImage(width: number, height: number): HeroImageLayout {
 
   return {
     useCardHero: true,
-    containPoster: !isPortrait || isSmall,
+    containPoster: false,
     posterAspectRatio: isPortrait ? "portrait" : isSquare ? "square" : "landscape",
   };
 }
