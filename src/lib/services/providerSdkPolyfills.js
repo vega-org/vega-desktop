@@ -40,7 +40,13 @@ class Response {
   clone() {return new Response(this.bytes.slice(), this);}
 }
 class Request {
-  constructor(input, init = {}) {this.url = input?.url || String(input); this.method = init.method || input?.method || 'GET'; this.headers = new Headers(init.headers || input?.headers); this.body = init.body;}
+  constructor(input, init = {}) {
+    this.url = input?.url || String(input);
+    this.method = init.method || input?.method || 'GET';
+    this.headers = new Headers(init.headers ?? input?.headers);
+    this.body = init.body ?? input?.body;
+    this.redirect = init.redirect ?? input?.redirect ?? 'follow';
+  }
 }
 class AbortController {
   constructor() {this.signal = {aborted:false, addEventListener() {}, removeEventListener() {}, throwIfAborted() {if (this.aborted) throw new Error('Aborted');}};}

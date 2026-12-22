@@ -4,7 +4,7 @@ import {fixtureExtension,approvedFixtureContext} from '../helpers/extension-fixt
 
 test('optional all-website access gates requests, grants from popup and cleans up on removal',async({},testInfo)=>{
   const requests=[];
-  const server=createServer((req,res)=>{requests.push(req.url);if(req.url==='/slow'){setTimeout(()=>res.end('late'),5000);return;}res.end('fixture response');});
+  const server=createServer((req,res)=>{requests.push(req.url);if(['/slow','/burst'].includes(req.url)){setTimeout(()=>res.end('late'),5000);return;}res.end('fixture response');});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const remote=`http://127.0.0.1:${server.address().port}`;
   const extension=fixtureExtension(testInfo,[remote]);
@@ -16,6 +16,7 @@ test('optional all-website access gates requests, grants from popup and cleans u
     expect(await worker.evaluate(origins=>chrome.permissions.contains({origins}),origins)).toBe(false);
     let page=await context.newPage();await page.goto('http://127.0.0.1:1427');
     await expect.poll(()=>page.evaluate(()=>window.vegaPlatformHost?.kind)).toBe('browser-extension');
+    await expect(page.getByRole('dialog', {name: 'Allow website access in the Vega extension'})).toBeVisible();
     const request=path=>page.evaluate(async url=>{try{return {value:await window.vegaPlatformHost.request({url,method:'GET',headers:[],redirect:'follow',credentials:'omit'},new AbortController().signal)};}catch(error){return {error:error.message};}},remote+path);
     expect((await request('/before')).error).toContain('Allow all websites');expect(requests).toEqual([]);
     const popup=await context.newPage();await popup.goto(new URL('popup.html',worker.url()).href);
@@ -45,6 +46,22 @@ test('optional all-website access gates requests, grants from popup and cleans u
     const app=await context.newPage();await app.goto('http://127.0.0.1:1427');
     await expect.poll(()=>app.evaluate(()=>window.vegaPlatformHost?.kind)).toBe('browser-extension');
     const delivery=await app.evaluate(async url=>window.vegaPlatformHost.prepareMediaSource({id:'fixture',source:url,format:'mp4'}),remote+'/movie.mp4');
+    const overload = await app.evaluate(async url => {
+      const controller = new AbortController();
+      const send = () => window.vegaPlatformHost.request(
+        {url, method: 'GET', headers: [], redirect: 'follow', credentials: 'omit'},
+        controller.signal,
+      ).catch(error => error.message);
+      const queued = Array.from({length: 16}, send);
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      try { return await send(); }
+      finally {
+        clearTimeout(timeout);
+        controller.abort();
+        await Promise.all(queued);
+      }
+    }, remote + '/burst');
+    expect(overload).toContain('Too many simultaneous Vega extension operations');
     expect(delivery.id).toBeTruthy();
     await app.evaluate(url=>{window.pendingRequest=window.vegaPlatformHost.request({url,method:'GET',headers:[],redirect:'follow',credentials:'omit'},new AbortController().signal).then(()=> 'unexpected',error=>error.message);},remote+'/slow');
     await expect.poll(()=>requests.includes('/slow')).toBe(true);

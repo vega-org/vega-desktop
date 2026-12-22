@@ -55,6 +55,7 @@
     const message = event.data;
     if (message.type === 'status') {
       connected = message.connected === true;
+      window.vegaBrowserWebsiteAccess = connected && message.websiteAccess === true;
       if (message.websiteAccess === false) {
         for (const finish of [...pending.values()]) finish(new Error('Website access is required. Open the Vega extension and choose Allow all websites.'));
         for (const blobs of resources.values()) blobs.forEach(url => URL.revokeObjectURL(url)); resources.clear();

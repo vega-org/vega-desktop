@@ -95,7 +95,7 @@ Media rules use integer IDs and match exact URLs, the app tab and initiator host
 They set the supplied headers, expose the response to the app origin and remove
 Set-Cookie. HLS VOD playlists are fetched/rewritten into page-owned blob URLs;
 variants, keys, initialization maps and segments receive individual rules.
-Progressive files are probed with a single-byte range request and canceled after
+Progressive files are probed with a bounded range request and canceled after
 response headers, resolving redirects and cookies before installing the final URL
 rule. HLS playlist redirects also carry authentication forward to matching segment
 and key URLs. Preparation cookies remain in the delivery operation, outside the
@@ -136,8 +136,8 @@ User-Agent rather than provider-supplied browser identity hints.
 
 Only one verification can run at a time. Opening another incognito window, adding
 tabs or navigating to another origin stops it. Cancellation, timeout (at most 90
-seconds) and completion close only Vega's own window. Other incognito windows are
-left open. Disabling/reloading the extension can interrupt cleanup; close any
+seconds) and completion close Vega's verification tab. Any other tabs and
+incognito windows remain open. Disabling/reloading the extension can interrupt cleanup; close any
 remaining verification window manually before retrying. A challenge requiring
 cross-origin navigation or additional cookies is unsupported by this adapter.
 Passing these isolation checks does not guarantee a live WAF will accept a cookie
@@ -172,8 +172,8 @@ permit only their controlled ephemeral fixture servers in that temporary copy.
 - This is an initial adapter, not a tested release for arbitrary providers.
   VMovies/Anikoto still need a fresh explicit live-provider validation pass.
 - Supports progressive media and finite HLS VOD. Live/low-latency/variable/steered
-  HLS and DRM are unsupported. A preparation is limited to 700 media resources,
-  16 playlists and four levels of nesting; the extension caps active rules at 1000.
+  HLS and DRM are unsupported. A preparation is limited to 10,000 media resources,
+  48 playlists and four levels of nesting. The extension caps active rules at 4,000.
 - Redirects that occur later during playback, including segment/key redirects,
   are blocked by removing Location. Resource URLs must remain stable after
   preparation. Cookies set only by media body responses are not consumed; initial

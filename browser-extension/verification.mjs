@@ -22,7 +22,7 @@ const pause = (signal, ms) => new Promise((resolve, reject) => {
 export async function verifyProvider(input, owner, signal) {
   const {url, timeoutMs} = validateVerification(input);
   if (active) throw new Error('Another provider verification is already running.');
-  const session = active = {windowId: undefined};
+  const session = active = {windowId: undefined, tabId: undefined};
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason || new DOMException('Aborted','AbortError'));
   signal.addEventListener('abort', abort, {once:true});
@@ -37,6 +37,7 @@ export async function verifyProvider(input, owner, signal) {
     const created = await chrome.windows.create({url:'about:blank', incognito:true, type:'normal', focused:true, width:920, height:720});
     session.windowId = created.id;
     const tab = created.tabs?.[0];
+    session.tabId = tab?.id;
     if (!created.incognito || !Number.isInteger(tab?.id)) throw new Error('A private verification window could not be created.');
     externalWindow = window => {if (window.incognito && window.id !== session.windowId) controller.abort(new Error('Another incognito window opened. Verification was stopped.'));};
     chrome.windows.onCreated.addListener(externalWindow);
@@ -74,7 +75,14 @@ export async function verifyProvider(input, owner, signal) {
     }
   } finally {
     clearTimeout(deadline); signal.removeEventListener('abort', abort);
-    if (session.windowId !== undefined) await chrome.windows.remove(session.windowId).catch(() => {});
+    if (Number.isInteger(session.tabId)) {
+      // Closing the owned tab also closes an empty window. Leave any tabs the
+      // user added in place, even when their presence stopped verification.
+      await chrome.tabs.remove(session.tabId).catch(() => {});
+    } else if (session.windowId !== undefined) {
+      const tabs = await chrome.tabs.query({windowId: session.windowId}).catch(() => null);
+      if (tabs?.length === 0) await chrome.windows.remove(session.windowId).catch(() => {});
+    }
     if (externalWindow) chrome.windows.onCreated.removeListener(externalWindow);
     if (active === session) active = undefined;
     controller.signal.throwIfAborted();

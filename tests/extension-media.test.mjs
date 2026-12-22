@@ -57,7 +57,7 @@ function setupExtensionEnv(handler) {
   };
 }
 
-test('1200-segment HLS collapses into directory-prefix urlFilter rules with CORS/CORP headers', async () => {
+test('1200-segment HLS keeps credential and response rules scoped to exact URLs', async () => {
   const segments = Array.from({length: 1200}, (_, i) => `seg-${i}.ts?tok=${'x'.repeat(200)}`).join('\n');
   const env = setupExtensionEnv(url => {
     if (url.endsWith('/index.m3u8')) {
@@ -74,14 +74,16 @@ test('1200-segment HLS collapses into directory-prefix urlFilter rules with CORS
     id: 'movie-1',
     source: 'https://cdn.example/hls/movie/index.m3u8',
     format: 'hls',
-    headers: {Referer: 'https://provider.example/'},
+    headers: {Referer: 'https://provider.example/', Cookie: 'session=fixture'},
   }, owner, new AbortController().signal);
 
   assert.equal(result.playlists.length, 1);
   assert.equal(env.getDnsCount(), 4);
   const rules = env.getSessionRules();
-  assert.equal(rules.length, 1);
-  assert.equal(rules[0].condition.urlFilter, '|https://cdn.example/hls/movie/');
+  assert.equal(rules.length, 1200);
+  assert.ok(rules.every(rule => rule.condition.urlFilter.endsWith('|')));
+  assert.equal(rules[0].condition.urlFilter, `|https://cdn.example/hls/movie/seg-0.ts?tok=${'x'.repeat(200)}|`);
+  assert.ok(rules[0].action.requestHeaders.some(header => header.header === 'cookie' && header.value === 'session=fixture'));
   assert.equal(rules[0].condition.regexFilter, undefined);
   const respHeaders = rules[0].action.responseHeaders;
   assert.ok(respHeaders.some(h => h.header === 'cross-origin-resource-policy' && h.operation === 'remove'));
@@ -90,10 +92,10 @@ test('1200-segment HLS collapses into directory-prefix urlFilter rules with CORS
   assert.ok(respHeaders.some(h => h.header === 'access-control-allow-origin' && h.value === 'https://web.vega-app.in'));
 });
 
-test('disguised HLS handles 416 on Range bytes=0-0 and sniffs #EXTM3U without .m3u8 extension', async () => {
+test('disguised HLS handles 416 on Range bytes=0-63 and sniffs #EXTM3U without .m3u8 extension', async () => {
   const env = setupExtensionEnv((url, _init, activeHeaders) => {
     if (url === 'https://cdn.example/watch/abc') {
-      if (activeHeaders.get('range') === 'bytes=0-0') {
+      if (activeHeaders.get('range') === 'bytes=0-63') {
         return new Response('Range Not Satisfiable', {status: 416});
       }
       return new Response(
@@ -177,11 +179,8 @@ test('cross-origin HLS segments receive Origin and Referer DNR rules while strip
   assert.ok(result.playlists[0].text.includes('https://st1.cdn-a.example/video/000.jpg'));
   assert.ok(result.playlists[0].text.includes('https://st2.cdn-b.example/video/200.jpg'));
   const rules = env.getSessionRules();
-  assert.equal(rules.length, 2);
-  assert.deepEqual(
-    rules.map(rule => rule.condition.urlFilter).sort(),
-    ['|https://st1.cdn-a.example/video/', '|https://st2.cdn-b.example/video/'],
-  );
+  const expectedUrls = [...segsA, ...segsB].map(url => `|https:${url}|`);
+  assert.deepEqual(rules.map(rule => rule.condition.urlFilter), expectedUrls);
   for (const rule of rules) {
     const reqHeaders = rule.action.requestHeaders;
     assert.deepEqual(reqHeaders.find(h => h.header === 'origin'), {header: 'origin', operation: 'set', value: 'https://player.example'});
@@ -189,4 +188,27 @@ test('cross-origin HLS segments receive Origin and Referer DNR rules while strip
     assert.deepEqual(reqHeaders.find(h => h.header === 'authorization'), {header: 'authorization', operation: 'remove'});
     assert.deepEqual(reqHeaders.find(h => h.header === 'cookie'), {header: 'cookie', operation: 'remove'});
   }
+});
+
+test('a short partial response is retried before classifying a disguised playlist', async () => {
+  const env = setupExtensionEnv((url, _init, headers) => headers.has('range')
+    ? new Response('#', {status: 206, headers: {'Content-Range': 'bytes 0-0/30'}})
+    : new Response('#EXTM3U\nsegment.ts\n#EXT-X-ENDLIST'));
+  const {prepare} = await env.loadMedia();
+  const owner = {tabId: 20, documentId: 'doc-short', origin: 'https://web.vega-app.in'};
+  const result = await prepare({id: 'short', source: 'https://cdn.example/hidden'}, owner, new AbortController().signal);
+  assert.equal(result.playlists.length, 1);
+  assert.equal(env.getSessionRules()[0].condition.urlFilter, '|https://cdn.example/segment.ts|');
+});
+
+test('failed lease storage removes the newly installed media rules', async () => {
+  const env = setupExtensionEnv(() => new Response('media', {status: 206}));
+  const {prepare} = await env.loadMedia();
+  chrome.storage.session.set = async () => {throw new Error('Storage write failed');};
+  const owner = {tabId: 21, documentId: 'doc-storage', origin: 'https://web.vega-app.in'};
+  await assert.rejects(
+    prepare({id: 'failed', source: 'https://cdn.example/movie.mp4'}, owner, new AbortController().signal),
+    /Storage write failed/,
+  );
+  assert.deepEqual(env.getSessionRules(), []);
 });

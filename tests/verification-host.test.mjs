@@ -11,7 +11,11 @@ beforeEach(() => {
     windows:{getAll:async()=>[...state.windows,...state.preexisting?[{id:99,incognito:true}]:[],...state.extra?[{id:100,incognito:true}]:[]],
       create:async()=>{state.created++;state.windows=[{id:2,incognito:true}];state.tabs=[{id:20,windowId:2,incognito:true,url:'about:blank'}];return {...state.windows[0],tabs:state.tabs};},
       remove:async id=>{state.closed.push(id);state.windows=[];},onCreated:event()},
-    tabs:{query:async()=>state.tabs,update:async(id,update)=>Object.assign(state.tabs[0],update)},
+    tabs:{query:async()=>state.tabs,update:async(id,update)=>Object.assign(state.tabs[0],update),
+      remove:async id=>{
+        state.tabs=state.tabs.filter(tab=>tab.id!==id);
+        if(!state.tabs.length) await chrome.windows.remove(2);
+      }},
     cookies:{getAllCookieStores:async()=>[{id:'normal',tabIds:[1]},{id:'private',tabIds:[20]}],get:async details=>{state.reads.push(details);return state.returnCookie?{name:'cf_clearance',value:'private-clearance',domain:'provider.example',hostOnly:true,path:'/',secure:true,storeId:'private'}:null;}},
     scripting:{executeScript:async()=>[{result:{userAgent:'Real browser',origin:'https://provider.example'}}]},
   };
@@ -59,4 +63,15 @@ test('navigation to another website stops before reading cookies',async()=>{
   const update=chrome.tabs.update;chrome.tabs.update=async id=>update(id,{url:'https://instagram.example/'});
   await assert.rejects(verifyProvider(input,owner,new AbortController().signal),/another website/);
   assert.deepEqual(state.reads,[]);assert.deepEqual(state.closed,[2]);
+});
+
+test('verification cleanup preserves a user-added tab in the private window', async () => {
+  const update = chrome.tabs.update;
+  chrome.tabs.update = async (...args) => {
+    await update(...args);
+    state.tabs.push({id:21, windowId:2, incognito:true, url:'about:blank'});
+  };
+  await assert.rejects(verifyProvider(input, owner, new AbortController().signal), /dedicated private tab/);
+  assert.deepEqual(state.tabs.map(tab => tab.id), [21]);
+  assert.deepEqual(state.closed, []);
 });

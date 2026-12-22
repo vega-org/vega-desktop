@@ -68,7 +68,7 @@ const serializeBody = async (body: BodyInit | null | undefined) => {
 const headerEntries = (source: unknown): Array<[string, string]> => {
   const entries: Array<[string, string]> = [];
   if (!source) return entries;
-  if (typeof (source as Headers).forEach === "function") {
+  if (!Array.isArray(source) && typeof (source as Headers).forEach === "function") {
     (source as Headers).forEach((value, key) => entries.push([key, value]));
     return entries;
   }
@@ -96,11 +96,8 @@ const sandboxFetch = async (
 ): Promise<Response & { rawHeaders?: Array<[string, string]> }> => {
   const request = input instanceof Request ? input : undefined;
   const url = request?.url ?? input.toString();
-  const mergedHeaders: Array<[string, string]> = [
-    ...headerEntries(request?.headers),
-    ...headerEntries(init.headers),
-  ];
-  const serializedBody = await serializeBody(init.body);
+  const mergedHeaders = headerEntries(init.headers ?? request?.headers);
+  const serializedBody = await serializeBody(init.body ?? request?.body);
   if (
     serializedBody.contentType &&
     !mergedHeaders.some(([k]) => k.toLowerCase() === "content-type")
@@ -114,7 +111,7 @@ const sandboxFetch = async (
       method: init.method ?? request?.method,
       headers: mergedHeaders,
       body: serializedBody.data ? Array.from(new Uint8Array(serializedBody.data)) : undefined,
-      redirect: init.redirect,
+      redirect: init.redirect ?? request?.redirect,
     },
   });
 
@@ -376,8 +373,8 @@ const executeProvider = async (
             signal: new AbortController().signal,
             providerContext,
           });
-        } catch {
-          resolvedExports[key] = value;
+        } catch (error) {
+          if (key === "catalog" || key === "genres") throw error;
         }
       } else {
         resolvedExports[key] = value;

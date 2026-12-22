@@ -16,6 +16,7 @@ export const BROWSER_EXTENSION_STORE_URL = 'https://chromewebstore.google.com/de
 export function browserExtensionRequired() {
   if (isTauriRuntime() || import.meta.env.VITE_TV_HOST) return false;
   if (!isBrowserExtensionInstalled() && proxyEnabled()) return false;
+  if (isBrowserExtensionPermissionMissing()) return true;
   try {
     const host = getPlatformHost();
     return !(host?.kind === 'browser-extension' && typeof host.request === 'function' &&

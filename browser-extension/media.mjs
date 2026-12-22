@@ -1,5 +1,5 @@
 import {request} from './http.mjs';
-import {exactUrlCondition, prefixUrlCondition, headersOf, httpUrl, redirectHeaders, requestChanges} from './policy.mjs';
+import {exactUrlCondition, headersOf, httpUrl, redirectHeaders, requestChanges} from './policy.mjs';
 import {cookieHeader, responseCookies, suppliedCookies} from './cookieRules.mjs';
 import {assertPublicDestination} from './network-guard.mjs';
 
@@ -7,53 +7,11 @@ const MAX_RESOURCES = 10_000;
 const MAX_PLAYLISTS = 48;
 const MAX_PLAYLIST_BYTES = 4 * 1024 * 1024;
 const MAX_SESSION_RULES = 4000;
-const EXACT_RULE_THRESHOLD = 300;
 
 let mutation = Promise.resolve();
 function locked(task) {const value = mutation.then(task); mutation = value.catch(() => {}); return value;}
 async function leases() {return (await chrome.storage.session.get('leases')).leases || {};}
 const owned = (lease, owner) => lease.tabId === owner.tabId && lease.documentId === owner.documentId;
-
-function buildRuleEntries(urls, headersFor, hasPlaylists) {
-  if (!hasPlaylists || urls.length <= EXACT_RULE_THRESHOLD) {
-    return urls.map(url => ({key: url, isPrefix: false, condition: exactUrlCondition(url), headers: headersFor(url)}));
-  }
-  const groups = new Map();
-  for (const url of urls) {
-    const parsed = new URL(url);
-    const slash = parsed.pathname.lastIndexOf('/');
-    const prefix = `${parsed.origin}${parsed.pathname.slice(0, slash + 1)}`;
-    const headers = headersFor(url);
-    const signature = `${prefix}\0${JSON.stringify(headers)}`;
-    let group = groups.get(signature);
-    if (!group) {group = {prefix, headers, urls: []}; groups.set(signature, group);}
-    group.urls.push(url);
-  }
-  const entries = [];
-  for (const group of groups.values()) {
-    if (group.urls.length === 1) {
-      entries.push({key: group.urls[0], isPrefix: false, condition: exactUrlCondition(group.urls[0]), headers: group.headers});
-    } else {
-      entries.push({key: group.prefix, isPrefix: true, condition: prefixUrlCondition(group.prefix), headers: group.headers});
-    }
-  }
-  return entries;
-}
-
-function overlapsLease(lease, exactSet, prefixSet) {
-  const leaseUrls = lease.urls || [];
-  const leasePrefixes = lease.prefixes || [];
-  for (const url of leaseUrls) {
-    if (exactSet.has(url)) return true;
-    for (const prefix of prefixSet) if (url.startsWith(prefix)) return true;
-  }
-  for (const prefix of leasePrefixes) {
-    if (prefixSet.has(prefix)) return true;
-    for (const url of exactSet) if (url.startsWith(prefix)) return true;
-    for (const other of prefixSet) if (prefix.startsWith(other) || other.startsWith(prefix)) return true;
-  }
-  return false;
-}
 
 export function release(id, owner) {return locked(async () => {
   const values = await leases(); const lease = values[id];
@@ -73,9 +31,14 @@ export function renew(owner) {return locked(async () => {
   if (changed) await chrome.storage.session.set({leases: values});
 });}
 export function expire() {return locked(async () => {
-  const values = await leases(), ids = [];
-  for (const [id, lease] of Object.entries(values)) if (lease.expires < Date.now()) {ids.push(...lease.ruleIds); delete values[id];}
-  if (ids.length) await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: ids});
+  const values = await leases();
+  for (const [id, lease] of Object.entries(values)) {
+    if (lease.expires < Date.now() || lease.prefixes?.length) delete values[id];
+  }
+  const tracked = new Set(Object.values(values).flatMap(lease => lease.ruleIds));
+  const rules = await chrome.declarativeNetRequest.getSessionRules();
+  const orphaned = rules.filter(rule => rule.id !== 1 && !tracked.has(rule.id)).map(rule => rule.id);
+  if (orphaned.length) await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: orphaned});
   await chrome.storage.session.set({leases: values});
 });}
 
@@ -90,7 +53,7 @@ export async function prepare(input, owner, signal) {
   };
   const fetchSource = async (url, probe = false, useRange = true) => {
     const values = headersFor(url);
-    if (probe && useRange) {const range = values.findIndex(([name]) => name === 'range'); if (range >= 0) values.splice(range, 1); values.push(['range', 'bytes=0-0']);}
+    if (probe && useRange) {const range = values.findIndex(([name]) => name === 'range'); if (range >= 0) values.splice(range, 1); values.push(['range', 'bytes=0-63']);}
     const result = await request({url, method: 'GET', headers: values, redirect: 'follow', credentials: 'omit'}, signal, {cookies: jar, headersOnly: false, peekBytes: probe ? 64 : 0});
     for (const update of result.cookieUpdates || []) jar = responseCookies(jar, update.url, update.headers);
     jar = responseCookies(jar, result.url, result.headers.filter(([name]) => name.toLowerCase() === 'set-cookie').map(([, value]) => value));
@@ -154,7 +117,7 @@ export async function prepare(input, owner, signal) {
     // Resolve authentication/redirects and sniff disguised playlists with a
     // bounded probe. Video bytes still go directly to the player.
     let response = await fetchSource(source, true, true);
-    if ([400, 416, 501].includes(response.status)) response = await fetchSource(source, true, false);
+    if ([400, 416, 501].includes(response.status) || (response.status === 206 && response.body[0] === 35 && response.body.length < 7)) response = await fetchSource(source, true, false);
     const contentType = response.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] || '';
     const prefix = new TextDecoder().decode(Uint8Array.from(response.body || [])).replace(/^\uFEFF/, '').trimStart();
     if ([200, 206].includes(response.status) && (/mpegurl/i.test(contentType) || /\.m3u8(?:[?#]|$)/i.test(response.url) || prefix.startsWith('#EXTM3U'))) {
@@ -169,17 +132,16 @@ export async function prepare(input, owner, signal) {
     const hostname = new URL(url).hostname;
     if (!checkedHosts.has(hostname)) {await assertPublicDestination(url, signal); checkedHosts.add(hostname);}
   }
-  const ruleEntries = buildRuleEntries([...resources.keys()], headersFor, playlists.length > 0);
+  const exactUrls = new Set(resources.keys());
   await locked(async () => {
     signal.throwIfAborted();
     const existing = await leases();
-    const exactSet = new Set(ruleEntries.filter(entry => !entry.isPrefix).map(entry => entry.key));
-    const prefixSet = new Set(ruleEntries.filter(entry => entry.isPrefix).map(entry => entry.key));
     const staleRuleIds = [];
     for (const [leaseId, lease] of Object.entries(existing)) {
       if (lease.tabId !== owner.tabId) continue;
       const matchesId = leaseId === input.id && owned(lease, owner);
-      const conflicts = overlapsLease(lease, exactSet, prefixSet);
+      const conflicts = lease.urls?.some(url => exactUrls.has(url)) ||
+        lease.prefixes?.some(prefix => [...exactUrls].some(url => url.startsWith(prefix)));
       if (matchesId || (owned(lease, owner) && conflicts)) {
         staleRuleIds.push(...(lease.ruleIds || []));
         delete existing[leaseId];
@@ -192,11 +154,11 @@ export async function prepare(input, owner, signal) {
     const rules = await chrome.declarativeNetRequest.getSessionRules();
     const activeRuleCount = rules.filter(rule => !staleSet.has(rule.id)).length;
     let id = Math.max(1, ...rules.map(rule => rule.id)) + 1;
-    if (id + ruleEntries.length > 2_147_483_647 || activeRuleCount + ruleEntries.length > MAX_SESSION_RULES) throw new Error('Extension media rule capacity reached.');
-    const added = ruleEntries.map(entry => ({
+    if (id + exactUrls.size > 2_147_483_647 || activeRuleCount + exactUrls.size > MAX_SESSION_RULES) throw new Error('Extension media rule capacity reached.');
+    const added = [...exactUrls].map(url => ({
       id: id++, priority: 1,
-      condition: {...entry.condition, tabIds: [owner.tabId], initiatorDomains: [new URL(owner.origin).hostname], resourceTypes: ['xmlhttprequest', 'media']},
-      action: {type: 'modifyHeaders', requestHeaders: requestChanges(entry.headers), responseHeaders: [
+      condition: {...exactUrlCondition(url), tabIds: [owner.tabId], initiatorDomains: [new URL(owner.origin).hostname], resourceTypes: ['xmlhttprequest', 'media']},
+      action: {type: 'modifyHeaders', requestHeaders: requestChanges(headersFor(url)), responseHeaders: [
         {header: 'access-control-allow-origin', operation: 'set', value: owner.origin},
         {header: 'access-control-allow-methods', operation: 'set', value: 'GET, HEAD, OPTIONS'},
         {header: 'access-control-allow-headers', operation: 'set', value: 'Range, If-Range'},
@@ -211,8 +173,18 @@ export async function prepare(input, owner, signal) {
       ...(staleRuleIds.length ? {removeRuleIds: staleRuleIds} : {}),
       addRules: added,
     });
-    existing[input.id] = {...owner, urls: [...exactSet], prefixes: [...prefixSet], ruleIds: added.map(rule => rule.id), expires: Date.now() + 120_000};
-    await chrome.storage.session.set({leases: existing});
+    const ruleIds = added.map(rule => rule.id);
+    existing[input.id] = {...owner, urls: [...exactUrls], ruleIds, expires: Date.now() + 120_000};
+    try {
+      signal.throwIfAborted();
+      await chrome.storage.session.set({leases: existing});
+    } catch (error) {
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: ruleIds,
+        addRules: rules.filter(rule => staleSet.has(rule.id)),
+      });
+      throw error;
+    }
   });
   return {source: resultSource, playlists};
 }

@@ -16,6 +16,12 @@ const pickUserAgent = (
   return key ? h[key] : undefined;
 };
 
+class VerificationRetryError extends Error {
+  constructor(readonly status: number) {
+    super(`WAF retry failed: HTTP ${status}`);
+  }
+}
+
 const pendingRequests = new Map<string, Promise<OpenWebViewResult>>();
 
 /**
@@ -54,7 +60,7 @@ export const openWebView = async (
     headers['User-Agent'] = retryUserAgent;
     if (!native) for (const name of Object.keys(headers)) if (/^sec-/i.test(name)) delete headers[name];
     const response = await providerFetch(author, url, {headers, signal});
-    if (!response.ok) throw new Error(`WAF retry failed: HTTP ${response.status}`);
+    if (!response.ok) throw new VerificationRetryError(response.status);
     const data = await response.text();
     const cookieMap = getJarCookieMap(author, response.url || url);
     const cookies = Object.entries(cookieMap).map(([k, v]) => `${k}=${v}`).join('; ');
@@ -75,8 +81,7 @@ export const openWebView = async (
   // Handle force and fast path
   if (!options?.force && options?.waitForCookie) {
     const cookieMap = getJarCookieMap(author, url);
-    if (cookieMap[options.waitForCookie]) {
-      if (!native) return retryPage();
+    if (native && cookieMap[options.waitForCookie]) {
       // Fast path: we already have the awaited cookie, return it immediately
       const existingCookies = Object.entries(cookieMap)
         .map(([name, value]) => `${name}=${value}`)
@@ -94,10 +99,20 @@ export const openWebView = async (
   }
 
   const promise = (async () => {
+    let staleClearance = false;
+    if (!native && !options?.force && options?.waitForCookie === 'cf_clearance' && getJarCookieMap(author, url).cf_clearance) {
+      try {
+        return await retryPage();
+      } catch (error) {
+        if (!(error instanceof VerificationRetryError) || ![401, 403].includes(error.status)) throw error;
+        staleClearance = true;
+      }
+    }
     const installed = extensionStorage.getInstalledProviders().find(provider => provider.value === providerValue && providerAuthor(provider.source?.author) === author);
     await authorizeVerification(installed?.display_name || providerValue || author, url, signal);
     signal?.throwIfAborted();
-    if (options?.force && options.waitForCookie) deleteJarCookie(author, url, options.waitForCookie);
+    const cookieToRefresh = options?.waitForCookie || (!native ? 'cf_clearance' : undefined);
+    if ((options?.force || staleClearance) && cookieToRefresh) deleteJarCookie(author, url, cookieToRefresh);
     if (!native) {
       const controller = new AbortController();
       const abort = () => controller.abort(signal?.reason);
@@ -110,7 +125,7 @@ export const openWebView = async (
         storeJarCookies(author, result.url, [result.cookie]);
         storeVerificationUserAgent(author, result.url, result.userAgent);
         // Read HTML through isolated provider HTTP, never from a logged-in DOM.
-        return retryPage({data:'', cookies:'', cookieMap:{}, userAgent:result.userAgent, url:result.url});
+        return await retryPage({data:'', cookies:'', cookieMap:{}, userAgent:result.userAgent, url:result.url});
       } catch (error) {
         // Providers may catch verification errors themselves. Keep host failures
         // visible so a missing browser permission cannot look like a dead button.

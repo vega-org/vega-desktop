@@ -53,7 +53,7 @@ export interface PlatformHost {
 }
 
 declare global {
-  interface Window {__vegaBrowserBridge?: boolean; vegaPlatformHost?: PlatformHost; vegaPlatformHostReady?: Promise<void>}
+  interface Window {__vegaBrowserBridge?: boolean; vegaBrowserWebsiteAccess?: boolean; vegaPlatformHost?: PlatformHost; vegaPlatformHostReady?: Promise<void>}
 }
 
 export function isBrowserExtensionInstalled(): boolean {
@@ -62,7 +62,7 @@ export function isBrowserExtensionInstalled(): boolean {
 
 export function isBrowserExtensionPermissionMissing(): boolean {
   if (isTauriRuntime() || import.meta.env?.VITE_TV_HOST || !isBrowserExtensionInstalled()) return false;
-  return typeof window === 'undefined' || window.vegaPlatformHost?.kind !== 'browser-extension';
+  return typeof window === 'undefined' || window.vegaPlatformHost?.kind !== 'browser-extension' || window.vegaBrowserWebsiteAccess === false;
 }
 
 /** An injected host may still be authorizing its document at app startup. */

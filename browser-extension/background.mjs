@@ -72,7 +72,11 @@ chrome.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(message => {
     if (message?.type === 'cancel') {pending.get(message.id)?.abort(); return;}
     if (message?.type === 'renew') {void authorized.then(() => renew(owner)).catch(() => {}); return;}
-    if (!['request', 'prepare', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id) || pending.size >= 16) return;
+    if (!['request', 'prepare', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id)) return;
+    if (pending.size >= 16) {
+      post({id: message.id, error: 'Too many simultaneous Vega extension operations. Try again when another request finishes.'});
+      return;
+    }
     const controller = new AbortController(); pending.set(message.id, controller);
     const timeoutMs = message.type === 'verify' ? verificationTimeout(message.payload?.timeoutMs) + 1000 : message.type === 'prepare' ? 60_000 : 22_000;
     const timer = setTimeout(() => controller.abort(new Error('Host operation timed out.')), timeoutMs);

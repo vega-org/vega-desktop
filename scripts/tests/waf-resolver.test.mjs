@@ -6,9 +6,22 @@ import ts from 'typescript';
 
 function fixture() {
   const queue = [], calls = [], deleted = [], jars = new Map();
-  let status = 200;
+  let status = 200, browser = false, verificationCalls = 0, consentCalls = 0;
+  const failures = [];
   const mocks = {
-    '../lib/providers/tauriAxiosAdapter': {providerFetch: async (author, url, init) => {
+    './host': {isTauriRuntime: () => !browser, getPlatformHost: () => ({
+      verifyProvider: async ({url}) => {
+        verificationCalls++;
+        status = 200;
+        return {url, cookie: {name: 'cf_clearance', value: 'fresh'}, userAgent: 'browser'};
+      },
+    }), requirePublicDestinationChecks() {}},
+    '../lib/zustand/verificationConsentStore': {
+      authorizeVerification: async () => {consentCalls++;},
+      useVerificationConsentStore: {setState: value => failures.push(value.failure)},
+    },
+    '../lib/storage/extensionStorage': {extensionStorage: {getInstalledProviders: () => []}},
+    './network': {providerFetch: async (author, url, init) => {
       calls.push({author, url, init, cookies: jars.get(author)});
       return {ok: status === 200, status, url, text: async () => `page ${url}`};
     }},
@@ -18,6 +31,9 @@ function fixture() {
     '../lib/providers/providerCookieJar': {
       getJarCookieMap: a => jars.get(a) || {},
       deleteJarCookie: (...args) => deleted.push(args),
+      getVerificationUserAgent: () => undefined,
+      storeVerificationUserAgent() {},
+      storeJarCookies: (author, _url, cookies) => jars.set(author, Object.fromEntries(cookies.map(cookie => [cookie.name, cookie.value]))),
     },
   };
   const source = readFileSync(new URL('../../src/platform/waf.ts', import.meta.url), 'utf8');
@@ -30,6 +46,8 @@ function fixture() {
   );
   return {open: module.exports.openWebView, queue, calls, deleted, jars,
     setStatus: value => {status = value;},
+    useBrowser: () => {browser = true;},
+    counts: () => ({verificationCalls, consentCalls}),
     solve: (index = 0) => {
       const r = queue[index];
       jars.set(r.author, {cf_clearance: 'solved'});
@@ -45,6 +63,7 @@ test('one active or queued solver per author/domain regardless of path or cookie
   const first = f.open('https://SITE.test/a', {force: true, waitForCookie: 'cf_clearance'}, 'a');
   const second = f.open('https://site.test/b', {
     force: true, waitForCookie: 'different', headers: {Cookie: 'stale', Referer: 'https://site.test/'}}, 'a');
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 2);
   assert.equal(f.deleted.length, 1, 'joining must not delete the new cookie');
   f.solve(0); f.solve(1);
@@ -61,6 +80,7 @@ test('different authors and hosts keep separate cookie sessions', async () => {
   const f = fixture();
   const promises = [f.open('https://site.test/a', {}, 'a'),
     f.open('https://site.test/b', {}, 'b'), f.open('https://sub.site.test/', {}, 'a')];
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 3);
   f.queue.forEach((_, i) => f.solve(i));
   await Promise.all(promises);
@@ -71,9 +91,11 @@ test('dismissal retries all callers once using saved cookies without another dia
   const a = f.open('https://site.test/a', {}, 'a');
   const b = f.open('https://site.test/b', {}, 'a');
   f.jars.set('a', {cf_clearance: 'saved-before-dismissal'});
+  await new Promise(setImmediate);
   f.queue[0].reject(new Error('WAF_DIALOG_CANCELLED'));
   assert.equal((await a).data, 'page https://site.test/a');
   assert.equal((await b).data, 'page https://site.test/b');
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 1);
   assert.equal(f.calls.length, 2);
   assert.ok(f.calls.every(call => call.cookies.cf_clearance === 'saved-before-dismissal'));
@@ -84,14 +106,17 @@ test('blocked retries retain cancellation and a fresh attempt can open a dialog'
   const a = f.open('https://site.test/a', {}, 'a');
   const b = f.open('https://site.test/b', {}, 'a');
   const outcomes = Promise.allSettled([a, b]);
+  await new Promise(setImmediate);
   f.queue[0].reject(new Error('WAF_DIALOG_CANCELLED'));
   for (const outcome of await outcomes) {
     assert.equal(outcome.status, 'rejected');
     assert.equal(outcome.reason.message, 'WAF_DIALOG_CANCELLED');
   }
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 1);
   assert.equal(f.calls.length, 2);
   const retry = f.open('https://site.test/a', {force: true}, 'a');
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 2); f.solve(1); await retry;
 });
 
@@ -100,6 +125,19 @@ test('a failed waiter cannot affect the solved request or reopen a dialog', asyn
   const a = f.open('https://site.test/a', {}, 'a');
   const b = f.open('https://site.test/b', {}, 'a');
   const rejected = assert.rejects(b, /HTTP 403/);
+  await new Promise(setImmediate);
   f.solve(); await a; await rejected;
+  await new Promise(setImmediate);
   assert.equal(f.queue.length, 1);
+});
+
+test('browser requests fresh user consent when a cached clearance is rejected', async () => {
+  const f = fixture();
+  f.useBrowser();
+  f.jars.set('a', {cf_clearance: 'stale'});
+  f.setStatus(403);
+  const result = await f.open('https://site.test/a', {waitForCookie: 'cf_clearance'}, 'a');
+  assert.equal(result.cookies, 'cf_clearance=fresh');
+  assert.deepEqual(f.counts(), {verificationCalls: 1, consentCalls: 1});
+  assert.equal(f.calls.length, 2);
 });

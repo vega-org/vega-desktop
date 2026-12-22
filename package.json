@@ -13,7 +13,7 @@
     "preview:web": "vite preview --mode web",
     "deploy:web": "npm run build:web && wrangler deploy --config wrangler.jsonc",
     "test:web": "npm run build:web && playwright test --config playwright.web.config.mjs",
-    "test:extension": "node scripts/setup-browser-host.mjs && node --test tests/extension-policy.test.mjs tests/extension-access.test.mjs tests/verification-host.test.mjs && playwright test --config playwright.extension.config.mjs",
+    "test:extension": "node scripts/setup-browser-host.mjs && node --test tests/extension-policy.test.mjs tests/extension-access.test.mjs tests/extension-http.test.mjs tests/extension-media.test.mjs tests/verification-host.test.mjs scripts/tests/waf-resolver.test.mjs && playwright test --config playwright.extension.config.mjs",
     "preview": "vite preview",
     "test:libmedia": "node --test tests/libmedia-adapter.test.mjs",
     "test:proxy": "node --test tests/hosted-proxy.test.mjs",

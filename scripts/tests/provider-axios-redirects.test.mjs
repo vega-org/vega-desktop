@@ -5,7 +5,7 @@ import {getQuickJS} from 'quickjs-emscripten';
 
 const source=readFileSync(new URL('../../src/lib/services/generated/providerSdk.js',import.meta.url),'utf8');
 
-async function invoke() {
+async function invoke(moduleCode = defaultModule, exportName = "getStream") {
   const requests = [];
   const result = await new Promise((resolve, reject) => {
     void getQuickJS().then(engine=>{
@@ -21,9 +21,16 @@ async function invoke() {
     evaluate('const __randomBytes=[];'+source);
     const receive=async ({data})=>evaluate('__providerStart('+JSON.stringify(data)+')');
     void receive({data: {
-      type: 'invoke', token: 'redirect-regression', exportName: 'getStream', state: {},
+      type: 'invoke', token: 'redirect-regression', exportName, state: {},
       args: {},
-      moduleCode: `exports.getStream = async ({providerContext}) => {
+      moduleCode,
+    }}).catch(reject);
+    }).catch(reject);
+  });
+  return {result, requests};
+}
+
+const defaultModule = `exports.getStream = async ({providerContext}) => {
         const page = await providerContext.axios.get('https://old.example/s/share');
         const base = new URL(page.request.res.responseUrl).origin;
         const target = await providerContext.axios.get(base + '/d/share/gofile', {
@@ -37,12 +44,7 @@ async function invoke() {
           location: target.headers.location,
           status: target.status,
         };
-      };`,
-    }}).catch(reject);
-    }).catch(reject);
-  });
-  return {result, requests};
-}
+      };`;
 
 test('preserves final redirect URLs for browser axios, Node axios and fetch', async () => {
   const {result, requests} = await invoke();
@@ -57,4 +59,21 @@ test('keeps manual redirect status and Location available to extractors', async 
   assert.equal(requests[1].init.redirect, 'manual');
   assert.equal(result.status, 302);
   assert.equal(result.location, 'https://files.example/video.mkv');
+});
+
+test('sandbox fetch preserves Request bodies, header tuples and redirect mode', async () => {
+  const {requests} = await invoke(`exports.getStream = async () => {
+    await fetch(new Request('https://old.example/submit', {
+      method: 'POST', headers: [['accept', 'text/html']], body: 'hello', redirect: 'manual',
+    }));
+    await fetch('https://old.example/tuple', {headers: [['accept', 'text/html']]});
+  };`);
+  assert.equal(requests[0].init.method, 'POST');
+  assert.equal(requests[0].init.redirect, 'manual');
+  assert.equal(new TextDecoder().decode(Uint8Array.from(requests[0].init.body)), 'hello');
+  assert.deepEqual(requests[1].init.headers, [['accept', 'text/html']]);
+});
+
+test('sandbox surfaces async catalog initialization errors', async () => {
+  await assert.rejects(invoke(`exports.catalog = async () => {throw new Error('Catalog setup failed');};`, null), /Catalog setup failed/);
 });
