@@ -14,8 +14,6 @@ import { settingsStorage } from "../lib/storage";
 import { shouldExcludeAdultHistory } from "../lib/providers/adultProvider";
 import { canBrowseProviderOnHome, hasProviderCapability } from "../lib/providers/providerSources";
 import { isWatched } from "../lib/player/upNext";
-import { resolveHistoryOfflinePlayback } from "../lib/player/offlineContinueWatching";
-import { useDownloadStore } from "../lib/zustand/downloadStore";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { LocalContentDialog } from "../components/library/LocalContentDialog";
 import { PostCardItem, parseAspectRatio } from "../components/home/PostCardItem";
@@ -149,40 +147,10 @@ export const HomePage: React.FC = () => {
       }));
   }, [history, homeData, provider?.value, localTitles]);
 
-  const handleContinueWatchingClick = useCallback((post: { link: string; providerValue?: string; image?: string }) => {
-    const entry = history
-      .filter(
-        (item) =>
-          item.link === post.link &&
-          (!post.providerValue || item.provider === post.providerValue),
-      )
-      .reduce<(typeof history)[number] | undefined>((latest, item) => {
-        const time = item.timestamp || item.lastPlayed || 0;
-        return !latest || time > (latest.timestamp || latest.lastPlayed || 0)
-          ? item
-          : latest;
-      }, undefined);
-    if (entry) {
-      const offlineState = resolveHistoryOfflinePlayback(
-        entry,
-        useDownloadStore.getState().downloads,
-      );
-      if (offlineState) {
-        navigate("/player", { state: offlineState });
-        return;
-      }
-    }
-    const params = new URLSearchParams();
-    if (post.providerValue) params.append("provider", post.providerValue);
-    if (post.image) params.append("poster", post.image);
-    const queryString = params.toString();
-    navigate(`/content/${encodeURIComponent(post.link)}${queryString ? `?${queryString}` : ""}`);
-  }, [history, navigate]);
-
   if (!installedProviders.some(canBrowseProviderOnHome)) {
     return (
       <div className="home-page" style={{paddingTop: 80}}>
-        {showContinueWatching && continueWatchingPosts.length > 0 && <ContentSlider title="Continue Watching" posts={continueWatchingPosts} onPostClick={handleContinueWatchingClick} onRemove={removeHistoryPost} />}
+        {showContinueWatching && continueWatchingPosts.length > 0 && <ContentSlider title="Continue Watching" posts={continueWatchingPosts} onRemove={removeHistoryPost} />}
       <div className="empty-state">
         <h2 className="headline-lg">Welcome to Vega</h2>
         <p className="body-lg text-muted">
@@ -294,7 +262,6 @@ export const HomePage: React.FC = () => {
           <ContentSlider
             title="Continue Watching"
             posts={continueWatchingPosts}
-            onPostClick={handleContinueWatchingClick}
             onRemove={removeHistoryPost}
           />
         )}
@@ -338,7 +305,6 @@ export const HomePage: React.FC = () => {
           <ContentSlider
             title="Continue Watching"
             posts={continueWatchingPosts}
-            onPostClick={handleContinueWatchingClick}
             onRemove={removeHistoryPost}
           />
         )}
