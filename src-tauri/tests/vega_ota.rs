@@ -177,6 +177,29 @@ fn validates_manifest_security_and_compatibility_rules() {
         validate_desktop_manifest(&manifest, "desktop-native-1", "stable", "3.0.1").unwrap(),
         false
     );
+    // Stale OTA built for 3.0.2 must not overwrite a newer 3.0.3 native binary.
+    assert_eq!(
+        validate_desktop_manifest(&manifest, "desktop-native-1", "stable", "3.0.3").unwrap(),
+        false
+    );
+
+    // An OTA built for 3.0.3 with minBinaryVersion 3.0.2 is valid for both 3.0.2 and 3.0.3.
+    let mut newer_ota = manifest.clone();
+    newer_ota.app_version = "3.0.3".to_string();
+    assert_eq!(
+        validate_desktop_manifest(&newer_ota, "desktop-native-1", "stable", "3.0.2").unwrap(),
+        true
+    );
+    assert_eq!(
+        validate_desktop_manifest(&newer_ota, "desktop-native-1", "stable", "3.0.3").unwrap(),
+        true
+    );
+
+    let mut bad_app_version = manifest.clone();
+    bad_app_version.app_version = "not-semver".to_string();
+    assert!(
+        validate_desktop_manifest(&bad_app_version, "desktop-native-1", "stable", "3.0.2").is_err()
+    );
 
     let mut bad_schema = manifest.clone();
     bad_schema.schema = 2;

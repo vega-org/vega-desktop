@@ -259,6 +259,8 @@ pub fn validate_desktop_manifest(
     }
     let required_binary = Version::parse(&manifest.min_binary_version)
         .map_err(|err| format!("Invalid OTA minBinaryVersion: {err}"))?;
+    let manifest_app_version = Version::parse(&manifest.app_version)
+        .map_err(|err| format!("Invalid OTA appVersion: {err}"))?;
     let current_binary = Version::parse(current_binary_version)
         .map_err(|err| format!("Invalid app binary version: {err}"))?;
     if !is_valid_sha256_hex(&manifest.bundle_sha256) {
@@ -292,7 +294,10 @@ pub fn validate_desktop_manifest(
         }
     }
 
-    if manifest.runtime_version != expected_runtime || current_binary < required_binary {
+    if manifest.runtime_version != expected_runtime
+        || current_binary < required_binary
+        || manifest_app_version < current_binary
+    {
         return Ok(false);
     }
 
@@ -1109,6 +1114,10 @@ impl HotswapResolver for VegaOtaResolver {
 
             if active_id.as_deref() == Some(manifest.id.as_str())
                 || staged_id.as_deref() == Some(manifest.id.as_str())
+                || (active_id.is_none()
+                    && staged_id.is_none()
+                    && !manifest.commit_sha.is_empty()
+                    && build_commit_sha().as_deref() == Some(manifest.commit_sha.as_str()))
             {
                 if let Ok(mut state) = shared.write() {
                     state.pending_check = None;
