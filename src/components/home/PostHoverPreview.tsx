@@ -29,67 +29,43 @@ export function resolvePostPreview(post: PostPreviewFields) {
 type Preview = NonNullable<ReturnType<typeof resolvePostPreview>>;
 
 const EDGE = 12;
-const GAP = 8;
 
+/**
+ * Netflix-style placement: the preview pops up on top of the hovered card,
+ * centred on it and larger than it, then is nudged back inside the viewport
+ * near screen edges.
+ */
 export function getPreviewPosition(
   anchor: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
   viewportWidth: number,
   viewportHeight: number,
   ratio: number,
 ) {
-  const preferredWidth = Math.max(1, Math.min(
+  const anchorWidth = anchor.right - anchor.left;
+  const maxWidth = Math.max(1, Math.min(
     440,
     viewportWidth - 2 * EDGE,
-    Math.min(360, viewportHeight - 2 * EDGE) * ratio,
+    (viewportHeight - 2 * EDGE) * ratio,
   ));
-  const rightSpace = viewportWidth - EDGE - anchor.right - GAP;
-  const leftSpace = anchor.left - GAP - EDGE;
-  const rightSide = rightSpace >= preferredWidth ||
-    (leftSpace < preferredWidth && rightSpace >= leftSpace);
-  const sideWidth = Math.min(preferredWidth, rightSide ? rightSpace : leftSpace);
-  const belowSpace = viewportHeight - EDGE - anchor.bottom - GAP;
-  const aboveSpace = anchor.top - GAP - EDGE;
-  const below = belowSpace >= aboveSpace;
-  const verticalWidth = Math.min(preferredWidth, Math.max(belowSpace, aboveSpace) * ratio);
-  const clamp = (value: number, end: number) => Math.max(EDGE, Math.min(value, end - EDGE));
-
-  const sideFits = sideWidth >= Math.min(240, preferredWidth) ||
-    (sideWidth >= verticalWidth && sideWidth >= Math.min(168, preferredWidth));
-  if (sideFits) {
-    const height = sideWidth / ratio;
-    return {
-      width: sideWidth,
-      height,
-      left: rightSide ? anchor.right + GAP : anchor.left - GAP - sideWidth,
-      top: clamp((anchor.top + anchor.bottom - height) / 2, viewportHeight - height),
-    };
-  }
-
-  // A narrow window can leave too little space on either side of the card.
-  const fitsVertically = verticalWidth >= Math.min(168, preferredWidth);
-  const width = fitsVertically ? verticalWidth : preferredWidth;
+  const width = Math.min(maxWidth, Math.max(anchorWidth * 1.6, 280));
   const height = width / ratio;
+  const clamp = (value: number, size: number, end: number) =>
+    Math.max(EDGE, Math.min(value, end - EDGE - size));
   return {
     width,
     height,
-    left: clamp((anchor.left + anchor.right - width) / 2, viewportWidth - width),
-    top: fitsVertically
-      ? (below ? anchor.bottom + GAP : anchor.top - GAP - height)
-      : clamp((anchor.top + anchor.bottom - height) / 2, viewportHeight - height),
+    left: clamp((anchor.left + anchor.right - width) / 2, width, viewportWidth),
+    top: clamp((anchor.top + anchor.bottom - height) / 2, height, viewportHeight),
   };
 }
 
 export function PostHoverPreview({
   preview,
   anchor,
-  onPointerEnter,
-  onPointerLeave,
   onDismiss,
 }: {
   preview: Preview;
   anchor: HTMLElement;
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
   onDismiss: () => void;
 }) {
   const [url, setUrl] = useState<string>();
@@ -138,26 +114,36 @@ export function PostHoverPreview({
       }
       delivered = source;
       if (typeof source.source === "string") setUrl(source.source);
-    }).catch(() => {});
+      else setFailed(true);
+    }).catch(() => {
+      if (!disposed) setFailed(true);
+    });
     return () => {
       disposed = true;
       if (delivered) release(delivered);
     };
   }, [preview]);
 
-  if (!url || failed || !position) return null;
+  if (!position || failed) return null;
   const updateRatio = (width: number, height: number) => {
     if (width > 0 && height > 0) setRatio(width / height);
   };
+  // Grow out of the hovered card so it is clear which title the preview belongs to.
+  const rect = anchor.getBoundingClientRect();
+  const transformOrigin = `${(rect.left + rect.right) / 2 - position.left}px ${(rect.top + rect.bottom) / 2 - position.top}px`;
+  const state = failed ? " failed" : ready ? " ready" : " loading";
   return createPortal(
     <div
-      className={`post-hover-preview${ready ? " ready" : ""}`}
-      style={position}
+      className={`post-hover-preview${state}`}
+      style={{ ...position, transformOrigin }}
       aria-hidden="true"
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
     >
-      {preview.image ? (
+      {!ready && !failed && (
+        <div className="post-hover-preview-status">
+          <span className="post-hover-preview-spinner" />
+        </div>
+      )}
+      {url && !failed && (preview.image ? (
         <img
           src={url}
           alt=""
@@ -179,7 +165,7 @@ export function PostHoverPreview({
           onPlaying={() => setReady(true)}
           onError={() => setFailed(true)}
         />
-      )}
+      ))}
     </div>,
     document.body,
   );
