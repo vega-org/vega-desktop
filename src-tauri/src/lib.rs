@@ -20,6 +20,8 @@ mod torrent;
 mod tracker_credentials;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod anime_mapping;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod vega_ota;
 pub mod process_guard;
 
 use std::{
@@ -72,6 +74,7 @@ async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     app.state::<torrent::TorrentManager>().shutdown().await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        app.state::<vega_ota::VegaOtaState>().mark_process_restarting();
         app.restart();
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -486,7 +489,8 @@ async fn generate_video_thumbnail(
         cmd.arg("-update").arg("1");
         cmd.arg("-y").arg(&temp_file);
 
-        let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn ffmpeg: {e}"))?;
+        let mut child = process_guard::spawn_std(&mut cmd)
+            .map_err(|e| format!("Failed to spawn ffmpeg: {e}"))?;
         let start = std::time::Instant::now();
         let timeout = std::time::Duration::from_secs(6);
         let mut finished = false;
@@ -554,7 +558,7 @@ async fn generate_video_thumbnail(
             fallback_cmd.arg("-update").arg("1");
             fallback_cmd.arg("-y").arg(&temp_file);
 
-            if let Ok(mut fb_child) = fallback_cmd.spawn() {
+            if let Ok(mut fb_child) = process_guard::spawn_std(&mut fallback_cmd) {
                 let fb_start = std::time::Instant::now();
                 let fb_timeout = std::time::Duration::from_secs(6);
                 while fb_start.elapsed() < fb_timeout {
@@ -628,7 +632,7 @@ async fn generate_video_thumbnail(
             start_cmd.arg("-f").arg("image2");
             start_cmd.arg("-update").arg("1");
             start_cmd.arg("-y").arg(&temp_file);
-            if let Ok(mut c) = start_cmd.spawn() {
+            if let Ok(mut c) = process_guard::spawn_std(&mut start_cmd) {
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
                 let mut finished = false;
                 while std::time::Instant::now() < deadline {
@@ -797,7 +801,8 @@ fn open_external_player(
         #[cfg(target_os = "windows")]
         if breakaway {
             use std::os::windows::process::CommandExt;
-            // Break away from Vega's Job Object so closing Vega does not kill VLC.
+            // Intentionally not attached to process_guard; break away if Vega itself
+            // was launched inside an external job object so closing Vega does not kill VLC.
             const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
             command.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
         }
@@ -1038,6 +1043,20 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let builder = builder.plugin(tauri_plugin_libmpv::init());
 
+    let context = tauri::generate_context!();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let (hotswap_plugin, context, ota_state) = vega_ota::init_hotswap(context);
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = {
+        let builder = builder.manage(ota_state);
+        if let Some(plugin) = hotswap_plugin {
+            builder.plugin(plugin)
+        } else {
+            builder
+        }
+    };
+
     builder
         .manage(ProxyState {
             port: Mutex::new(None),
@@ -1060,6 +1079,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            app.state::<vega_ota::VegaOtaState>().mark_boot_reached_setup();
             ffmpeg_resolver::init_resource_dir(app.path().resource_dir()?);
             if let Ok(dir) = app.path().app_log_dir() {
                 app_log::init(dir);
@@ -1190,6 +1211,18 @@ pub fn run() {
             anime_mapping::anime_mapping_rows,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             anime_mapping::anime_mapping_tmdb_id,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_get_status,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_get_pending_manifest,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_set_manual_check,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_record_staged,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_confirm_boot,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vega_ota::ota_reset_to_embedded,
             probe_media_info,
             extract_subtitles,
             extract_subtitle_window,
@@ -1203,7 +1236,7 @@ pub fn run() {
             proxy_manager::get_warp_status,
             proxy_manager::get_active_proxy_status
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {

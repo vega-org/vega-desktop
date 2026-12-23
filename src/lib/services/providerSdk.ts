@@ -28,7 +28,9 @@ const rpc = <T>(operation: string, args: unknown): Promise<T> => {
     __hostSend(JSON.stringify({id, operation, args}));
   });
 };
-(globalThis as any).__providerReply = (message: any) => {
+(globalThis as any).__providerReply = (payload: any, body?: ArrayBuffer) => {
+  const message = typeof payload === 'string' ? JSON.parse(payload) : payload;
+  if (body !== undefined) message.result.data = body;
   const entry = pendingRpc.get(message.id); if (!entry) return;
   pendingRpc.delete(message.id);
   message.error ? entry.reject(new Error(message.error)) : entry.resolve(message.result);
@@ -115,7 +117,7 @@ const sandboxFetch = async (
     },
   });
 
-  const res = new Response(Uint8Array.from(response.data as unknown as number[]), {
+  const res = new Response(new Uint8Array(response.data), {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,

@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
 serde_urlencoded = "0.7"
+tar = "0.4"
 
 [dependencies]
 tauri = { version = "2", features = ["devtools"] }
@@ -66,9 +67,13 @@ strip = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2"
 tauri-plugin-updater = "2"
+tauri-plugin-hotswap = "0.0.5"
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+dirs = "6"
 flate2 = "1"
+minisign-verify = "0.2"
+semver = "1"
 sha2 = "0.10"
 wreq = { version = "5", features = ["gzip", "brotli", "deflate", "zstd", "cookies", "socks"] }
 wreq-util = "2"

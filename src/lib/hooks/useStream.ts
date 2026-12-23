@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {isTauriRuntime} from "../../platform/host";
 
 import { providerManager } from "../services/ProviderManager";
+import { isNonRetryableProviderError } from "../services/providerErrors";
 import { settingsStorage } from "../storage";
 
 import { Stream } from "../providers/types";
@@ -217,7 +218,7 @@ export const useStream = ({
       routeParams?.type,
       provider,
     ],
-    queryFn: async () => {
+    queryFn: async ({signal}) => {
       if (!activeEpisode?.link) {
         return [];
       }
@@ -238,12 +239,11 @@ export const useStream = ({
       // Fetch streams from provider
       let data: Stream[] = [];
       try {
-        const controller = new AbortController();
         data =
           (await providerManager.getStream({
             link: remoteLink,
             type: routeParams?.type,
-            signal: controller.signal,
+            signal,
             providerValue: routeParams?.providerValue || provider,
           })) || [];
       } catch (error) {
@@ -280,7 +280,8 @@ export const useStream = ({
     placeholderData: localPlaceholder,
     staleTime: 5 * 60 * 1000, // 5 minutes
     gcTime: 30 * 60 * 1000, // 30 minutes
-    retry: (failureCount, _error) => {
+    retry: (failureCount, error) => {
+      if (isNonRetryableProviderError(error)) return false;
       if (failureCount >= 2) {
         return false;
       }

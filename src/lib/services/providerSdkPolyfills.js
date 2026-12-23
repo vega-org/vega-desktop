@@ -7,7 +7,11 @@ class TextEncoder {
 class TextDecoder {
   decode(bytes = []) {
     const array = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
-    let text = ''; for (const byte of array) text += String.fromCharCode(byte);
+    const parts = [];
+    for (let i = 0; i < array.length; i += 1024) {
+      parts.push(String.fromCharCode.apply(null, array.slice(i, i + 1024)));
+    }
+    const text = parts.join('');
     try {return decodeURIComponent(escape(text));} catch {return text;}
   }
 }

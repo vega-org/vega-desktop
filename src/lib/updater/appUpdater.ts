@@ -20,6 +20,13 @@ import {
   getCurrentDesktopDistribution,
   getMatchingDesktopMandatoryUpdate,
 } from './desktopUpdatePolicy';
+import {
+  applyAndRestartDesktopOta,
+  cancelOrDismissDesktopOta,
+  downloadDesktopOtaUpdate,
+  retryDesktopOtaUpdate,
+  skipDesktopOtaUpdate,
+} from './otaUpdater';
 
 export function getWebosUpdateVersion(): string | undefined {
   return import.meta.env?.VITE_TV_HOST === 'webos'
@@ -410,7 +417,11 @@ export const checkAppUpdates = async (
 };
 
 export const startAppUpdate = async (): Promise<void> => {
-  const { canAutoDownload, releaseUrl } = useAppUpdateStore.getState();
+  const { kind, canAutoDownload, releaseUrl } = useAppUpdateStore.getState();
+  if (kind === 'ota') {
+    await downloadDesktopOtaUpdate();
+    return;
+  }
 
   if (
     !canAutoDownload ||
@@ -428,7 +439,11 @@ export const startAppUpdate = async (): Promise<void> => {
 };
 
 export const cancelOrDismissAppUpdate = (): void => {
-  const { stage, mandatory } = useAppUpdateStore.getState();
+  const { kind, stage, mandatory } = useAppUpdateStore.getState();
+  if (kind === 'ota') {
+    cancelOrDismissDesktopOta();
+    return;
+  }
   if (stage === 'installing') return;
   if (mandatory && stage === 'available') return;
 
@@ -454,8 +469,12 @@ export const cancelOrDismissAppUpdate = (): void => {
 };
 
 export const skipAppUpdateVersion = (): void => {
-  const { targetVersion, mandatory } = useAppUpdateStore.getState();
+  const { kind, targetVersion, mandatory } = useAppUpdateStore.getState();
   if (mandatory) return;
+  if (kind === 'ota') {
+    skipDesktopOtaUpdate();
+    return;
+  }
   if (targetVersion) {
     settingsStorage.setSkippedUpdateVersion(targetVersion);
   }
@@ -467,6 +486,12 @@ export function checkDesktopMandatoryPolicy(fetchImpl: typeof fetch = fetch): Pr
     policyCheck = runPolicyCheck(fetchImpl).finally(() => { policyCheck = null; });
   }
   return policyCheck;
+}
+
+export async function waitForDesktopMandatoryPolicyCheck(): Promise<void> {
+  if (policyCheck) {
+    await policyCheck;
+  }
 }
 
 async function runPolicyCheck(fetchImpl: typeof fetch): Promise<boolean> {
@@ -514,6 +539,10 @@ async function runPolicyCheck(fetchImpl: typeof fetch): Promise<boolean> {
 }
 
 export const retryAppUpdate = async (): Promise<void> => {
+  if (useAppUpdateStore.getState().kind === 'ota') {
+    await retryDesktopOtaUpdate();
+    return;
+  }
   if (pendingUpdate) {
     await downloadAndInstallUpdate(pendingUpdate);
     return;
@@ -553,6 +582,10 @@ export const retryAppUpdate = async (): Promise<void> => {
 };
 
 export const restartAfterUpdate = async (): Promise<void> => {
+  if (useAppUpdateStore.getState().kind === 'ota') {
+    await applyAndRestartDesktopOta();
+    return;
+  }
   try {
     await invoke('restart_app');
   } catch (error) {

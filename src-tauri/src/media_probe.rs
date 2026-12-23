@@ -269,8 +269,11 @@ pub async fn probe_media(
     cmd.arg(crate::stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 
-    let output = tokio::time::timeout(std::time::Duration::from_secs(25), cmd.output())
-        .await
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        crate::process_guard::tokio_output(&mut cmd),
+    )
+    .await
         .map_err(|_| "ffprobe probe timed out".to_string())?
         .map_err(|e| format!("Failed to execute ffprobe: {}", e))?;
 
@@ -702,7 +705,7 @@ pub async fn extract_subtitles_to_string(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::process_guard::spawn_tokio(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             let mut map = ACTIVE_EXTRACTIONS.lock().await;
@@ -1018,8 +1021,7 @@ pub async fn extract_subtitle_window(
         kill_extraction_handle(prev).await;
     }
 
-    let mut child = cmd
-        .spawn()
+    let mut child = crate::process_guard::spawn_tokio(&mut cmd)
         .map_err(|error| format!("Failed to extract subtitle window: {error}"))?;
     let child_pid = child.id();
     let window_extraction_id = NEXT_EXTRACTION_ID.fetch_add(1, Ordering::Relaxed);
@@ -1155,7 +1157,12 @@ pub async fn find_seek_keyframe(
     cmd.arg(crate::stream_server::ffmpeg_input_url(&clean_source, headers.as_ref()));
     cmd.stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
 
-    let output = match tokio::time::timeout(std::time::Duration::from_millis(1500), cmd.output()).await {
+    let output = match tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        crate::process_guard::tokio_output(&mut cmd),
+    )
+    .await
+    {
         Ok(Ok(o)) => o,
         _ => return None,
     };

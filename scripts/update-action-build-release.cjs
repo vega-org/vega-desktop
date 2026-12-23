@@ -6,36 +6,47 @@ const PUBLISHED_RELEASE_ERROR =
 const NEWER_COMMIT_ERROR =
   'A newer main commit exists; refusing to replace its draft build.';
 
-const ASSET_SPECS = {
+const BASE_ASSET_SPECS = {
   'macos-dmg': {
     contentType: 'application/x-apple-diskimage',
     pattern: /^Vega_[0-9][a-zA-Z0-9.+_-]*_universal\.dmg$/,
     isPrevious: item => /^Vega_.*_universal\.dmg$/i.test(item.name),
   },
+  'macos-app-tar-gz': {
+    contentType: 'application/gzip',
+    pattern: /^Vega_universal\.app\.tar\.gz$/,
+    isPrevious: item => /^Vega_universal\.app\.tar\.gz$/i.test(item.name),
+    signed: true,
+  },
   'linux-appimage': {
     contentType: 'application/octet-stream',
     pattern: /^Vega_[0-9][a-zA-Z0-9.+_-]*_(?:amd64|x86_64)\.AppImage$/,
     isPrevious: item => /^Vega_.*_(?:amd64|x86_64)\.AppImage$/i.test(item.name),
+    signed: true,
   },
   'linux-deb': {
     contentType: 'application/vnd.debian.binary-package',
     pattern: /^Vega_[0-9][a-zA-Z0-9.+_-]*_(?:amd64|x86_64)\.deb$/,
     isPrevious: item => /^Vega_.*_(?:amd64|x86_64)\.deb$/i.test(item.name),
+    signed: true,
   },
   'linux-rpm': {
     contentType: 'application/x-rpm',
     pattern: /^Vega-[0-9][a-zA-Z0-9.+_-]*\.x86_64\.rpm$/,
     isPrevious: item => /^Vega-.*\.x86_64\.rpm$/i.test(item.name),
+    signed: true,
   },
   'windows-x64-nsis': {
     contentType: 'application/vnd.microsoft.portable-executable',
     pattern: /^Vega_[0-9][a-zA-Z0-9.+_-]*_x64-setup\.exe$/,
     isPrevious: item => /^Vega_.*_x64-setup\.exe$/i.test(item.name),
+    signed: true,
   },
   'windows-arm64-nsis': {
     contentType: 'application/vnd.microsoft.portable-executable',
     pattern: /^Vega_[0-9][a-zA-Z0-9.+_-]*_arm64-setup\.exe$/,
     isPrevious: item => /^Vega_.*_arm64-setup\.exe$/i.test(item.name),
+    signed: true,
   },
   'windows-msixbundle': {
     contentType: 'application/octet-stream',
@@ -44,11 +55,28 @@ const ASSET_SPECS = {
   },
 };
 
+const ASSET_SPECS = {...BASE_ASSET_SPECS};
+for (const [kind, spec] of Object.entries(BASE_ASSET_SPECS)) {
+  if (!spec.signed) continue;
+  ASSET_SPECS[`${kind}-sig`] = {
+    contentType: 'application/octet-stream',
+    pattern: new RegExp(spec.pattern.source.replace(/\$$/, '\\.sig$')),
+    isPrevious: item => item.name.toLowerCase().endsWith('.sig') && spec.isPrevious({name: item.name.slice(0, -4)}),
+  };
+}
+
 const PLATFORM_KINDS = {
-  macos: ['macos-dmg'],
-  linux: ['linux-appimage', 'linux-deb', 'linux-rpm'],
-  'windows-x64': ['windows-x64-nsis'],
-  'windows-arm64': ['windows-arm64-nsis'],
+  macos: ['macos-dmg', 'macos-app-tar-gz', 'macos-app-tar-gz-sig'],
+  linux: [
+    'linux-appimage',
+    'linux-appimage-sig',
+    'linux-deb',
+    'linux-deb-sig',
+    'linux-rpm',
+    'linux-rpm-sig',
+  ],
+  'windows-x64': ['windows-x64-nsis', 'windows-x64-nsis-sig'],
+  'windows-arm64': ['windows-arm64-nsis', 'windows-arm64-nsis-sig'],
   'windows-store': ['windows-msixbundle'],
 };
 
@@ -180,7 +208,7 @@ const replaceAssetWithRetry = async ({
         ...repo,
         release_id: releaseId,
         name: asset.name,
-        data: readFileSync(asset.filePath),
+        data: asset.data ?? readFileSync(asset.filePath),
         headers: {
           'content-type': asset.contentType,
           'content-length': asset.size,
@@ -257,5 +285,13 @@ const updateActionBuildRelease = async ({
   await github.rest.repos.updateRelease({...metadata, release_id: release.id});
   core.info(`Updated the Action build draft with ${PLATFORM_LABELS[platform]}.`);
 };
+
+Object.assign(updateActionBuildRelease, {
+  assertLatest,
+  listMatchingReleases,
+  replaceAssetWithRetry,
+  PUBLISHED_RELEASE_ERROR,
+  NEWER_COMMIT_ERROR,
+});
 
 module.exports = updateActionBuildRelease;

@@ -457,12 +457,12 @@ pub async fn download_proxy_binary(folder_name: &str, base_name: &str) -> Result
             escape_ps(&archive_path),
             escape_ps(&extract_dir)
         );
-        let status = tokio::process::Command::new("powershell")
-            .arg("-NoProfile")
+        let mut cmd = tokio::process::Command::new("powershell");
+        cmd.arg("-NoProfile")
             .arg("-Command")
             .arg(&ps_cmd)
-            .creation_flags(0x08000000)
-            .status()
+            .creation_flags(0x08000000);
+        let status = crate::process_guard::tokio_status(&mut cmd)
             .await
             .map_err(|e| format!("Failed to run Expand-Archive: {}", e))?;
 
@@ -473,24 +473,24 @@ pub async fn download_proxy_binary(folder_name: &str, base_name: &str) -> Result
 
     #[cfg(not(target_os = "windows"))]
     {
-        let status = if is_zip {
-            tokio::process::Command::new("unzip")
-                .arg("-o")
+        let mut cmd = if is_zip {
+            let mut cmd = tokio::process::Command::new("unzip");
+            cmd.arg("-o")
                 .arg(&archive_path)
                 .arg("-d")
-                .arg(&extract_dir)
-                .status()
-                .await
+                .arg(&extract_dir);
+            cmd
         } else {
-            tokio::process::Command::new("tar")
-                .arg("-xzf")
+            let mut cmd = tokio::process::Command::new("tar");
+            cmd.arg("-xzf")
                 .arg(&archive_path)
                 .arg("-C")
-                .arg(&extract_dir)
-                .status()
-                .await
-        }
-        .map_err(|e| format!("Failed to extract downloaded archive: {}", e))?;
+                .arg(&extract_dir);
+            cmd
+        };
+        let status = crate::process_guard::tokio_status(&mut cmd)
+            .await
+            .map_err(|e| format!("Failed to extract downloaded archive: {}", e))?;
 
         if !status.success() {
             return Err("Extraction tool exited with error".to_string());
@@ -632,8 +632,7 @@ pub async fn start_byedpi(
         "[proxy_manager] Launching ByeDPI: {:?} on port {}",
         bin_path, port
     );
-    let child = cmd
-        .spawn()
+    let child = crate::process_guard::spawn_tokio(&mut cmd)
         .map_err(|e| format!("Failed to spawn ciadpi: {}", e))?;
     let pid = child.id();
 
@@ -748,8 +747,11 @@ pub async fn start_warp(app: tauri::AppHandle) -> Result<ProxyStatus, String> {
         #[cfg(target_os = "windows")]
         reg_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = tokio::time::timeout(std::time::Duration::from_secs(30), reg_cmd.output())
-            .await
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::process_guard::tokio_output(&mut reg_cmd),
+        )
+        .await
             .map_err(|_| "WARP registration timed out".to_string())?
             .map_err(|e| format!("Failed to register WARP client: {}", e))?;
 
@@ -783,8 +785,7 @@ pub async fn start_warp(app: tauri::AppHandle) -> Result<ProxyStatus, String> {
         "[proxy_manager] Launching WARP: {:?} on port {}",
         bin_path, port
     );
-    let child = cmd
-        .spawn()
+    let child = crate::process_guard::spawn_tokio(&mut cmd)
         .map_err(|e| format!("Failed to spawn usque: {}", e))?;
     let pid = child.id();
 

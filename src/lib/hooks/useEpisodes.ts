@@ -1,6 +1,7 @@
 import {useEffect} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {providerManager} from '../services/ProviderManager';
+import {isNonRetryableProviderError} from '../services/providerErrors';
 import {cacheStorage} from '../storage';
 import {EpisodeLink} from '../providers/types';
 import {extensionManager} from '../services';
@@ -46,9 +47,9 @@ export const useEpisodes = (
     enabled: enabled && !!episodesLink && !!providerValue,
     staleTime: 0,
     gcTime: 60 * 60 * 1000, // 1 hour (was cacheTime)
-    retry: (failureCount, _error) => {
-      // Don't retry on provider/network errors
-      if (failureCount >= 2) {
+    retry: (failureCount, error) => {
+      // Don't retry on abort/limit errors or after 2 attempts
+      if (isNonRetryableProviderError(error) || failureCount >= 2) {
         return false;
       }
       return true;

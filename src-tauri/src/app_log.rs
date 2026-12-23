@@ -378,7 +378,7 @@ fn command_output(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> String
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    cmd.output()
+    crate::process_guard::std_output(&mut cmd)
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| {

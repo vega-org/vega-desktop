@@ -139,6 +139,13 @@ const appUpdaterUrl = await compileModule("../src/lib/updater/appUpdater.ts", {
   "./desktopUpdatePolicy": await compileModule("../src/lib/updater/desktopUpdatePolicy.ts", {
     "./releaseNotes": releaseNotesUrl,
   }),
+  "./otaUpdater": moduleUrl(`
+    export const applyAndRestartDesktopOta = async () => {};
+    export const cancelOrDismissDesktopOta = () => {};
+    export const downloadDesktopOtaUpdate = async () => {};
+    export const retryDesktopOtaUpdate = async () => {};
+    export const skipDesktopOtaUpdate = () => {};
+  `),
 });
 
 const { settingsStorage } = await import(settingsStorageUrl);

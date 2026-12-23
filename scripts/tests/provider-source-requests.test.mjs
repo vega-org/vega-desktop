@@ -12,7 +12,7 @@ function loadTypeScript(filename) {
   if (modules.has(filename)) return modules.get(filename).exports;
   const module = { exports: {} };
   modules.set(filename, module);
-  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
+  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8").replaceAll("import.meta.env", "({})"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   });
   const execute = runInThisContext(`(function(require, module, exports) {\n${outputText}\n})`, { filename });
