@@ -216,7 +216,6 @@ export async function checkDesktopOtaUpdates(
       }
 
       pendingOtaManifest = manifest;
-      const currentCommitSha = status.active?.commitSha || status.buildCommitSha || undefined;
       const shortSha = manifest.shortSha || manifest.commitSha.slice(0, 7) || manifest.version;
 
       latestStore.showAvailable({
@@ -225,7 +224,8 @@ export async function checkDesktopOtaUpdates(
           ? `OTA ${status.active.shortSha || status.active.version}`
           : status.appVersion,
         targetVersion: `OTA ${shortSha}`,
-        releaseNotes: formatDesktopOtaProvenanceMarkdown(manifest, currentCommitSha),
+        releaseNotes:
+          manifest.releaseNotes?.trim() || 'A new version of Vega is ready to install.',
         releaseUrl: manifest.releaseUrl || OTA_RELEASES_URL,
         canAutoDownload: true,
         restoreFocusKey: options?.restoreFocusKey,

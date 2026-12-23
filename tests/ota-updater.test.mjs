@@ -254,7 +254,8 @@ test("checkDesktopOtaUpdates syncs channel, respects disabled/skipped states, an
   assert.equal(state.kind, "ota");
   assert.equal(state.stage, "available");
   assert.equal(state.targetVersion, "OTA abcdef1");
-  assert.match(state.releaseNotes, /Verified against embedded Vega public key/);
+  assert.equal(state.releaseNotes, "- Fixed player layout");
+  assert.doesNotMatch(state.releaseNotes, /Source & Verification/);
 
   skipDesktopOtaUpdate();
   assert.equal(settingsStorage.getSkippedOtaId(), "ota-id-123");
