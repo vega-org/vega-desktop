@@ -602,8 +602,10 @@ pub fn try_acquire_instance_lock(base_dir: &Path) -> Result<Option<OtaInstanceLo
             Ok(Some(OtaInstanceLock { _file: file }))
         } else {
             let err = std::io::Error::last_os_error();
+            let raw = err.raw_os_error();
             if err.kind() == std::io::ErrorKind::WouldBlock
-                || matches!(err.raw_os_error(), Some(libc::EWOULDBLOCK) | Some(libc::EAGAIN))
+                || raw == Some(libc::EWOULDBLOCK)
+                || raw == Some(libc::EAGAIN)
             {
                 Ok(None)
             } else {

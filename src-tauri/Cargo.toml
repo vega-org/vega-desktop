@@ -67,7 +67,9 @@ strip = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2"
 tauri-plugin-updater = "2"
-tauri-plugin-hotswap = "0.0.5"
+# Vendored tauri-plugin-hotswap 0.0.5 patched to use reqwest/rustls-tls instead
+# of native-tls so Linux builds do not pull openssl-sys against wreq's BoringSSL.
+tauri-plugin-hotswap = { path = "vendor/tauri-plugin-hotswap" }
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 dirs = "6"
