@@ -24,7 +24,11 @@ import { FocusableButton } from "../components/layout/FocusableButton";
 import { extensionManager } from "../lib/services/ExtensionManager";
 import { updateProvidersService } from "../lib/services/UpdateProviders";
 import { deprecatedProviderKeys } from "../lib/providers/deprecatedProviders";
-import { canBrowseProviderOnHome, getProviderSourceDisplayName } from "../lib/providers/providerSources";
+import {
+  canBrowseProviderOnHome,
+  formatSelectedProviderSourcesLabel,
+  getProviderSourceDisplayName,
+} from "../lib/providers/providerSources";
 import {
   deleteLocalProviderBundle,
   isLocalFileSourceUrl,
@@ -138,7 +142,12 @@ export const ExtensionsPage: React.FC = () => {
     }
     return labels;
   }, [sources]);
-  const selectedAuthors = extensionStorage.getSelectedProviderSources().map(source => source.author);
+  const selectedSources = extensionStorage.getSelectedProviderSources();
+  const selectedAuthors = selectedSources.map((source) => source.author);
+  const selectedSourcesLabel = formatSelectedProviderSourcesLabel(
+    selectedSources,
+    sources.length > 0,
+  );
   const refreshRequest = useRef(0);
   const [inputValue, setInputValue] = useState("");
   const [isPrivateSource, setIsPrivateSource] = useState(false);
@@ -699,6 +708,7 @@ export const ExtensionsPage: React.FC = () => {
             className="active-source-button"
             onClick={() => setShowSourcePicker(true)}
             disabled={sources.length === 0}
+            title={selectedSources.length ? selectedSourcesLabel : undefined}
             focusKey="EXTENSIONS_SOURCE_PICKER"
           >
             <span className="source-control-icon">
@@ -706,15 +716,13 @@ export const ExtensionsPage: React.FC = () => {
             </span>
             <span className="active-source-copy">
               <small>
-                {selectedAuthors.length ? "Selected sources" : "No source selected"}
+                {selectedAuthors.length
+                  ? selectedAuthors.length === 1
+                    ? "Selected source"
+                    : "Selected sources"
+                  : "No source selected"}
               </small>
-              <strong>
-                {selectedAuthors.length === 1
-                  ? sourceLabelByAuthor.get(selectedAuthors[0])
-                  : selectedAuthors.length > 1
-                    ? `${selectedAuthors.length} sources selected`
-                    : sources.length ? "Choose sources" : "Add a source to begin"}
-              </strong>
+              <strong>{selectedSourcesLabel}</strong>
             </span>
             <ChevronDown size={20} />
           </FocusableButton>

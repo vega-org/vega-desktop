@@ -137,6 +137,7 @@ const { selectUpdate } = await import(appUpdateReleasesUrl);
 const { SETTINGS_SEARCH_ENTRIES, searchDesktopSettings, recordSettingsSearch, getRecentSettingsSearches, isValidSettingsSubspace } = await import(settingsSearchUrl);
 const { parseProviderBundleJson, importLocalProviderBundle } = await import(localBundleUrl);
 const { buildOfflinePlayerStateForDownload } = await import(offlineContinueWatchingUrl);
+const { formatSelectedProviderSourcesLabel } = await import(providerSourcesUrl);
 
 const linkIdentityUrl = await compileModule("../src/lib/providers/linkIdentity.ts", {
   "../storage/extensionStorage": extensionStorageUrl,
@@ -633,4 +634,27 @@ test("SETTINGS_SEARCH_ENTRIES map main settings and valid subspaces cleanly", ()
   assert.equal(byLabel("Backup")?.subspace, "data");
   assert.equal(byLabel("Clear WebView Data")?.subspace, "data");
   assert.equal(byLabel("Detailed Logging")?.subspace, "advanced");
+});
+
+test("formatSelectedProviderSourcesLabel formats empty, single, and multiple selections", () => {
+  assert.equal(formatSelectedProviderSourcesLabel([], false), "Add a source to begin");
+  assert.equal(formatSelectedProviderSourcesLabel([], true), "Choose sources");
+  assert.equal(
+    formatSelectedProviderSourcesLabel(
+      [{ name: "Primary", author: "primary-author", url: "https://example.test/one" }],
+      true,
+    ),
+    "Primary",
+  );
+  assert.equal(
+    formatSelectedProviderSourcesLabel(
+      [
+        { name: "Primary", author: "primary-author", url: "https://example.test/one" },
+        { name: "  Secondary  ", author: "secondary-author", url: "https://example.test/two" },
+        { author: "author-only", url: "https://example.test/three" },
+      ],
+      true,
+    ),
+    "Primary, Secondary, author-only",
+  );
 });
