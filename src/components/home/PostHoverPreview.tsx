@@ -62,16 +62,10 @@ export function getPreviewPosition(
 export function PostHoverPreview({
   preview,
   anchor,
-  onPointerEnter,
-  onPointerLeave,
-  onActivate,
   onDismiss,
 }: {
   preview: Preview;
   anchor: HTMLElement;
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
-  onActivate: () => void;
   onDismiss: () => void;
 }) {
   const [url, setUrl] = useState<string>();
@@ -143,9 +137,6 @@ export function PostHoverPreview({
       className={`post-hover-preview${state}`}
       style={{ ...position, transformOrigin }}
       aria-hidden="true"
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
-      onClick={onActivate}
     >
       {!ready && !failed && (
         <div className="post-hover-preview-status">

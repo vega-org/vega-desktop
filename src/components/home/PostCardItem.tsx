@@ -405,13 +405,6 @@ export const PostCardItem = memo(function PostCardItem({
         <PostHoverPreview
           preview={preview.media}
           anchor={preview.anchor}
-          onPointerEnter={() => clearTimeout(previewCloseTimer.current)}
-          onPointerLeave={schedulePreviewClose}
-          onActivate={() => {
-            const target = preview.anchor;
-            stopPreview();
-            target.click();
-          }}
           onDismiss={stopPreview}
         />
       )}
