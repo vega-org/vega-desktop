@@ -61,9 +61,12 @@ The provider setup dialog recommends the extension for better playback and offer
 Public servers permitting browser CORS can be used directly without an extension.
 Provider requests requiring restricted headers, isolated cookies or protected
 media delivery need a platform host. Missing capabilities produce explicit errors.
-An initial optional [Chrome extension adapter](../browser-extension/README.md)
-now implements the host contract for metadata, protected files and finite HLS
-VOD. With extension 0.5.0, open its popup and choose **Allow all websites**, then approve ChromeÃ¢â‚¬â„¢s permission request before using provider networking. Access can be revoked from the same popup. Once approved, it activates automatically on `vega-app.in` and localhost
+The [Chrome extension](../browser-extension/README.md) handles metadata,
+protected files and HLS. Version 0.6.0 and the updated web app support standard
+live HLS and on-demand segment rules. The browser service worker serves only
+local HLS session paths. With an active extension, failed requests stay in
+extension mode. Open the popup and choose **Allow all websites**, then approve
+Chrome's permission request before using provider networking. Access can be revoked from the same popup. Once approved, it activates automatically on `vega-app.in` and localhost
 (including the `127.0.0.1` development alias); see its
 installation instructions and current limits. Installed LG/Amazon TV builds use
 their own [native host projects](tv-apps.md) and do not need this extension.

@@ -34,7 +34,7 @@ test('extension activates automatically only on Vega/local pages and delivers pr
     if (request.url === '/slow') {setTimeout(() => response.end('late'), 5000); return;}
     if (request.url === '/set-cookie') {response.writeHead(200, {'Set-Cookie': ['provider=owned; Path=/', 'other=two; Path=/']}).end('cookie'); return;}
     if (request.url === '/data' || request.url === '/auth/data') {response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(request.headers)); return;}
-    if (request.url === '/live.m3u8') {response.end('#EXTM3U\n#EXTINF:5,\nsegment0.ts\n'); return;}
+    if (request.url === '/live.m3u8') {response.end('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:' + requests.filter(item => item.url === '/live.m3u8').length + '\n#EXTINF:5,\nsegment0.ts\n'); return;}
     if (request.url === '/redirect-movie') {response.writeHead(302, {Location: '/secured/movie.mp4', 'Set-Cookie': 'stream-auth=granted; Path=/secured'}).end(); return;}
     if (request.url === '/redirect-master.m3u8') {response.writeHead(302, {Location: '/secured/master.m3u8', 'Set-Cookie': 'stream-auth=granted; Path=/secured'}).end(); return;}
     if (request.url === '/cross-master.m3u8') {
@@ -195,9 +195,15 @@ test('extension activates automatically only on Vega/local pages and delivers pr
     await page.evaluate(() => window.adapter.destroy());
     await expect.poll(() => worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length)).toBe(0);
     const live = await page.evaluate(async url => {
-      try {await window.vegaPlatformHost.prepareMediaSource({id: 'live', source: url, format: 'hls'});} catch (error) {return error.message;}
+      const {prepareMediaSource, releaseMediaSource} = await import('/src/platform/mediaDelivery.ts');
+      const source = await prepareMediaSource({id:'live', source:url, format:'hls'});
+      try {
+        return [await (await fetch(source.source)).text(), await (await fetch(source.source)).text()];
+      } finally {await releaseMediaSource(source);}
     }, `${remote}/live.m3u8`);
-    expect(live).toContain('Live HLS');
+    expect(live[0]).toContain('#EXTM3U');
+    expect(live[1]).toContain('#EXT-X-MEDIA-SEQUENCE:2');
+    expect(requests.filter(r => r.url === '/live.m3u8')).toHaveLength(2);
     const rules = await worker.evaluate(() => chrome.declarativeNetRequest.getSessionRules()); expect(rules).toEqual([]);
     await page.reload(); await expect.poll(() => page.evaluate(() => window.vegaPlatformHost?.kind)).toBe('browser-extension');
     await page.evaluate(() => {window.bridgeEvents = []; window.addEventListener('message', event => {if (event.data?.vegaHost && event.data.type === 'status') window.bridgeEvents.push(event.data);});});
@@ -231,7 +237,7 @@ test('extension activates automatically only on Vega/local pages and delivers pr
     const outside = await context.newPage(); await outside.goto('https://outside-vega.example');
     expect(await outside.evaluate(() => window.vegaPlatformHost || window.__vegaBrowserBridge)).toBeUndefined();
     const inactivePopup = await context.newPage();
-    const currentWorker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const currentWorker = context.serviceWorkers().find(item => item.url().startsWith('chrome-extension://')) || await context.waitForEvent('serviceworker', item => item.url().startsWith('chrome-extension://'));
     await currentWorker.evaluate(async () => {
       const [outside] = await chrome.tabs.query({url: 'https://outside-vega.example/*'}); await chrome.tabs.update(outside.id, {active: true});
       // Even legacy approval data and forced old script registrations cannot

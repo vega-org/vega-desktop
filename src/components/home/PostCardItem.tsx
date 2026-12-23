@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { LuCheck as Check, LuEllipsisVertical as MoreVertical, LuX as X } from "react-icons/lu";
 import { useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { setFocus } from "@noriginmedia/norigin-spatial-navigation-core";
@@ -6,12 +6,14 @@ import { settingsStorage } from "../../lib/storage";
 import { isTauriRuntime } from "../../platform/host";
 import { cn } from "../../lib/utils";
 import { cardArtwork } from "../../lib/cardArtwork";
+import type { PostPreviewFields } from "../../lib/providers/types";
+import { PostHoverPreview, resolvePostPreview } from "./PostHoverPreview";
 import {
   prefetchArtworkPalette,
   useArtworkPalette,
 } from "../../lib/hooks/useArtworkPalette";
 
-export interface Post {
+export interface Post extends PostPreviewFields {
   title: string;
   image: string;
   link: string;
@@ -155,15 +157,38 @@ export const PostCardItem = memo(function PostCardItem({
 }: PostCardItemProps) {
   const tvMode = settingsStorage.isTvModeEnabled();
   const [imageFailed, setImageFailed] = useState(false);
-  const [containImage, setContainImage] = useState(false);
   const [removeFocused, setRemoveFocused] = useState(false);
   const paletteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [preview, setPreview] = useState<{
+    media: NonNullable<ReturnType<typeof resolvePostPreview>>;
+    anchor: HTMLElement;
+  }>();
 
   useEffect(() => () => clearTimeout(paletteTimer.current), [post.image]);
+  useEffect(() => {
+    setPreview(undefined);
+    return () => {
+      clearTimeout(previewTimer.current);
+      clearTimeout(previewCloseTimer.current);
+    };
+  }, [post.link, post.preview, post.previewVideo, post.previewGif, post.previewHeaders, selectionMode]);
+
+  const stopPreview = useCallback(() => {
+    clearTimeout(previewTimer.current);
+    clearTimeout(previewCloseTimer.current);
+    setPreview(undefined);
+  }, []);
+
+  const schedulePreviewClose = () => {
+    clearTimeout(previewTimer.current);
+    clearTimeout(previewCloseTimer.current);
+    previewCloseTimer.current = setTimeout(stopPreview, 220);
+  };
 
   useEffect(() => {
     setImageFailed(false);
-    setContainImage(false);
   }, [post.image]);
 
   const progressPalette = useArtworkPalette(
@@ -212,7 +237,7 @@ export const PostCardItem = memo(function PostCardItem({
   const isSquare = activeAspectRatio > 0.85 && activeAspectRatio <= 1.2;
   const activeTag = post.cornerTag || post.tag;
 
-  return (
+  const card = (
     <div
       ref={cardRef as any}
       className={cn(
@@ -232,11 +257,25 @@ export const PostCardItem = memo(function PostCardItem({
       }}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'mouse') return;
+        clearTimeout(previewCloseTimer.current);
         clearTimeout(paletteTimer.current);
         paletteTimer.current = setTimeout(prepareTheme, 220);
+        if (!selectionMode && !preview) {
+          const media = resolvePostPreview(post);
+          const anchor = event.currentTarget.querySelector<HTMLElement>(".post-image-container");
+          if (media && anchor) {
+            previewTimer.current = setTimeout(() => setPreview({ media, anchor }), 450);
+          }
+        }
       }}
-      onPointerLeave={() => clearTimeout(paletteTimer.current)}
-      onPointerDown={() => clearTimeout(paletteTimer.current)}
+      onPointerLeave={() => {
+        clearTimeout(paletteTimer.current);
+        schedulePreviewClose();
+      }}
+      onPointerDown={() => {
+        clearTimeout(paletteTimer.current);
+        stopPreview();
+      }}
       onMouseDown={(event) => {
         if (event.button === 1 && href && !isTauriRuntime()) {
           event.preventDefault();
@@ -315,22 +354,11 @@ export const PostCardItem = memo(function PostCardItem({
           <img
             {...cardArtwork(post.image, activeAspectRatio)}
             alt=""
-            className={cn("post-image", containImage && "post-image-contain")}
+            className="post-image"
             loading="lazy"
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (!naturalWidth || !naturalHeight) return;
-              const naturalRatio = naturalWidth / naturalHeight;
-              const mismatch =
-                naturalRatio / activeAspectRatio > 1.35 ||
-                activeAspectRatio / naturalRatio > 1.35;
-              const isSmallLogo =
-                Math.max(naturalWidth, naturalHeight) < 320 && naturalRatio > 1.05;
-              setContainImage(mismatch || isSmallLogo);
-            }}
             onError={() => setImageFailed(true)}
           />
         )}
@@ -369,5 +397,19 @@ export const PostCardItem = memo(function PostCardItem({
         )}
       </div>
     </div>
+  );
+  return (
+    <>
+      {card}
+      {preview && (
+        <PostHoverPreview
+          preview={preview.media}
+          anchor={preview.anchor}
+          onPointerEnter={() => clearTimeout(previewCloseTimer.current)}
+          onPointerLeave={schedulePreviewClose}
+          onDismiss={stopPreview}
+        />
+      )}
+    </>
   );
 });

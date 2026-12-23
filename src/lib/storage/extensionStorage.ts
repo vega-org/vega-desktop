@@ -14,6 +14,7 @@ export interface ProviderSource {
   manifestUrl?: string;
   name?: string;
   isDefault?: boolean;
+  selected?: boolean;
 }
 
 /**
@@ -193,6 +194,28 @@ export class ExtensionStorage {
     );
   }
 
+  getSelectedProviderSources(): ProviderSource[] {
+    const sources = this.getProviderSources();
+    if (sources.some(source => typeof source.selected === 'boolean')) {
+      return sources.filter(source => source.selected === true);
+    }
+    const legacyDefault = sources.find(source => source.isDefault) ?? sources[0];
+    return legacyDefault ? [legacyDefault] : [];
+  }
+
+  setSelectedProviderSources(authors: readonly string[]): void {
+    const selected = new Set(authors);
+    const sources = this.getProviderSources();
+    const defaultSource = sources.find(source => source.isDefault && selected.has(source.author))
+      ?? sources.find(source => selected.has(source.author))
+      ?? sources.find(source => source.isDefault);
+    mainStorage.setArray(ExtensionKeys.PROVIDER_SOURCES, sources.map(source => ({
+      ...source,
+      selected: selected.has(source.author),
+      isDefault: source.author === defaultSource?.author,
+    })));
+  }
+
   /**
    * Remove Provider source
    */
@@ -207,9 +230,9 @@ export class ExtensionStorage {
       filtered.length > 0 &&
       (removedDefault || !filtered.some(s => s.isDefault))
     ) {
-      filtered[0] = {...filtered[0], isDefault: true};
-      for (let i = 1; i < filtered.length; i += 1) {
-        filtered[i] = {...filtered[i], isDefault: false};
+      const nextDefault = filtered.find(source => source.selected) ?? filtered[0];
+      for (let i = 0; i < filtered.length; i += 1) {
+        filtered[i] = {...filtered[i], isDefault: filtered[i] === nextDefault};
       }
     }
 

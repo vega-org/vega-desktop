@@ -212,3 +212,32 @@ test('failed lease storage removes the newly installed media rules', async () =>
   );
   assert.deepEqual(env.getSessionRules(), []);
 });
+
+test('streaming HLS opens only the requested variant and bounds exact rules across seeks', async () => {
+  const fetched = [];
+  const env = setupExtensionEnv(url => {
+    fetched.push(url);
+    if (url.endsWith('/master.m3u8')) return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=1920x1080\nhigh.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1\nbroken.m3u8');
+    if (url.endsWith('/high.m3u8')) return new Response('#EXTM3U\n' + Array.from({length:12000}, (_,i) => i+'.ts').join('\n') + '\n#EXT-X-ENDLIST');
+    throw new Error('Unexpected request');
+  });
+  const {prepare, readHls, release} = await env.loadMedia();
+  const owner = {tabId:22, documentId:'doc', origin:'https://web.vega-app.in'};
+  const signal = new AbortController().signal;
+  const id = 'large';
+  const root = await prepare({id, source:'https://cdn.example/master.m3u8', streaming:true}, owner, signal);
+  assert.equal(fetched.length, 1);
+  const read = key => readHls({id,key}, owner, signal);
+  const variant = await read(root.playlist.split('\n')[2]);
+  assert.equal(fetched.length, 2);
+  const keys = variant.playlist.split('\n').slice(1,-1);
+  assert.equal(env.getSessionRules().length, 0);
+  await assert.rejects(readHls({id,key:keys[0]}, {...owner,tabId:23}, signal), /Expired/);
+  for (const key of keys.slice(0,40)) await read(key);
+  assert.equal((await read(keys.at(-1))).url, 'https://cdn.example/11999.ts');
+  assert.equal(env.getSessionRules().length, 32);
+  assert.equal((await read(keys[0])).url, 'https://cdn.example/0.ts');
+  await release(id,owner);
+  assert.equal(env.getSessionRules().length, 0);
+  await assert.rejects(read(keys[0]), /Expired/);
+});

@@ -1922,6 +1922,7 @@ const DesktopPlayer: React.FC<any> = ({
           }
           return;
         }
+        if (cancelled) return;
         console.error("loadFile failed:", err);
         handlePlaybackError(err?.message || "Failed to load stream");
       }

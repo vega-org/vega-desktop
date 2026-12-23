@@ -27,9 +27,11 @@
     capabilities: {restrictedHeaders: true, isolatedCookies: true, manualRedirects: true, mediaDelivery: true, publicDestinationChecks:true, crossOriginMediaOrigin: true},
     request: (request, signal) => call('request', request, signal),
     verifyProvider: (request, signal) => call('verify', request, signal),
-    async prepareMediaSource(source) {
+    readHls: (id, key, signal) => call('hls', {id, key}, signal),
+    async prepareMediaSource(source, streaming = false) {
       const id = crypto.randomUUID();
-      const result = await call('prepare', {...source, id});
+      const result = await call('prepare', {...source, id, streaming});
+      if (result.streaming) return {...source, id, headers:undefined, format:'hls', extensionHls:result};
       const blobs = [];
       try {
         const urls = new Map();

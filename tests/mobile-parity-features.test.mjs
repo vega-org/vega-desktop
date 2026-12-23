@@ -185,6 +185,25 @@ test("catalog-only bundle imports with a catalog module and keeps its manifest m
   })), /missing required modules/);
 });
 
+test("provider sources preserve the legacy default and persist multiple selections", async () => {
+  const { extensionStorage } = await import(extensionStorageUrl);
+  extensionStorage.addProviderSources("one", "https://example.test/one");
+  extensionStorage.addProviderSources("two", "https://example.test/two");
+  extensionStorage.addProviderSources("three", "https://example.test/three");
+  extensionStorage.setDefaultProviderSource("two");
+  const selectedAuthors = () => extensionStorage.getSelectedProviderSources().map(source => source.author);
+  assert.deepEqual(selectedAuthors(), ["two"]);
+  extensionStorage.setSelectedProviderSources(["two", "three"]);
+  assert.deepEqual(selectedAuthors(), ["two", "three"]);
+  assert.equal(extensionStorage.getProviderSource()?.author, "two");
+  extensionStorage.removeProviderSource("two");
+  assert.deepEqual(selectedAuthors(), ["three"]);
+  assert.equal(extensionStorage.getProviderSource()?.author, "three");
+  extensionStorage.setSelectedProviderSources([]);
+  assert.deepEqual(selectedAuthors(), []);
+  assert.equal(extensionStorage.getProviderSources().length, 2);
+});
+
 test("provider history follows stable episode IDs without merging seasons or sources", async () => {
   const { extensionStorage } = await import(extensionStorageUrl);
   const { watchHistoryStorage } = await import(watchHistoryStorageUrl);

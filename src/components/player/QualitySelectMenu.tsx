@@ -64,7 +64,7 @@ export const QualitySelectMenu: React.FC<QualitySelectMenuProps> = ({
               : t.title || t.codec || `Track ${t.id}`;
           const info = getQualityInfo(h, fallback);
           const primary = info.text;
-          const secondary =
+          const secondary = t.pendingQuality ? "Loading…" :
             h || (t.selected && selectedStream?.quality)
               ? t.title || t.codec
               : null;
@@ -72,6 +72,7 @@ export const QualitySelectMenu: React.FC<QualitySelectMenuProps> = ({
           return (
             <FocusableButton
               key={t.id}
+              disabled={t.pendingQuality}
               focusable={true}
               focusKey={`QUALITY_ITEM_${t.id}_${idx}`}
               className={`inline-menu-item ${t.selected ? "selected" : ""}`}

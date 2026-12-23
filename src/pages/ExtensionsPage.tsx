@@ -7,7 +7,6 @@ import {
   LuChevronDown as ChevronDown,
   LuCircleAlert as AlertCircle,
   LuCloudDownload as DownloadCloud,
-  LuGlobe as Globe,
   LuPackageOpen as PackageOpen,
   LuPlus as Plus,
   LuRefreshCw as RefreshCw,
@@ -81,6 +80,19 @@ const isSameProvider = (
 
 
 
+const ProviderIcon = ({ icon, name }: { icon: string; name: string }) => {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="provider-icon" aria-hidden="true">
+      {icon && !failed ? (
+        <img src={icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      ) : (
+        <span className="provider-icon-initial">{name.trim().slice(0, 1).toUpperCase() || "P"}</span>
+      )}
+    </div>
+  );
+};
+
 const ProviderIdentity = ({
   provider,
   sourceLabel,
@@ -89,9 +101,7 @@ const ProviderIdentity = ({
   sourceLabel?: string;
 }) => (
   <div className="provider-identity">
-    <div className="provider-icon" aria-hidden="true">
-      {provider.icon ? <img src={provider.icon} alt="" /> : <Globe size={24} />}
-    </div>
+    <ProviderIcon key={provider.icon} icon={provider.icon} name={provider.display_name} />
     <div className="provider-copy">
       <h3>{provider.display_name}</h3>
       <div className="provider-metadata">
@@ -128,7 +138,8 @@ export const ExtensionsPage: React.FC = () => {
     }
     return labels;
   }, [sources]);
-  const [activeSource, setActiveSource] = useState<ProviderSource | null>(null);
+  const selectedAuthors = extensionStorage.getSelectedProviderSources().map(source => source.author);
+  const refreshRequest = useRef(0);
   const [inputValue, setInputValue] = useState("");
   const [isPrivateSource, setIsPrivateSource] = useState(false);
   const [sourceToken, setSourceToken] = useState("");
@@ -221,64 +232,60 @@ export const ExtensionsPage: React.FC = () => {
   }, [tvMode, isAnyDialogOpen, sources.length]);
 
 
-  const refreshManifest = async (source: ProviderSource) => {
+  const loadSelectedProviders = () => {
+    setSources(extensionStorage.getProviderSources());
+    const selected = extensionStorage.getSelectedProviderSources();
+    setAvailableProviders(selected.flatMap(source =>
+      extensionStorage.getAvailableProviders(source.author),
+    ));
+    return selected;
+  };
+
+  const refreshManifests = async (selected: ProviderSource[]) => {
+    if (!selected.length) return;
+    const request = ++refreshRequest.current;
+    setRefreshing(true);
+    setError("");
     try {
-      setRefreshing(true);
-      setError("");
-      const providers = await extensionManager.fetchManifest(source, true);
-      const nextSources = extensionStorage.getProviderSources();
-      setSources(nextSources);
-      setActiveSource((prev) => {
-        const targetAuthor = prev?.author || source.author;
-        return (
-          nextSources.find((item) => item.author === targetAuthor) ??
-          nextSources.find((item) => item.author === source.author) ??
-          source
-        );
-      });
-      setAvailableProviders(providers);
+      const results = await Promise.allSettled(selected.map(source =>
+        extensionManager.fetchManifest(source, true),
+      ));
+      loadSelectedProviders();
+      if (request !== refreshRequest.current) return;
+      const failures = results.flatMap((result, index) => result.status === "rejected"
+        ? [`${getProviderSourceDisplayName(selected[index])}: ${result.reason instanceof Error
+          ? result.reason.message : "Could not refresh this provider source."}`]
+        : []);
+      if (failures.length) setError(failures.join("\n"));
       await updateProvidersService.checkForUpdatesAndAutoUpdate(true);
       setInstalledProviders(extensionStorage.getInstalledProviders());
-    } catch (caughtError: unknown) {
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Could not refresh this provider source.",
-      );
+    } catch (caughtError) {
+      if (request === refreshRequest.current) {
+        setError(caughtError instanceof Error ? caughtError.message : "Could not refresh providers.");
+      }
     } finally {
-      setRefreshing(false);
+      if (request === refreshRequest.current) setRefreshing(false);
     }
   };
 
-  const applySource = (source: ProviderSource, shouldRefresh = true) => {
-    extensionStorage.setDefaultProviderSource(source.author);
-    setSources(extensionStorage.getProviderSources());
-    setActiveSource(source);
-    setAvailableProviders(
-      extensionStorage.getAvailableProviders(source.author),
-    );
-    if (shouldRefresh) void refreshManifest(source);
+  const applySelection = (authors: string[], refreshAuthor?: string) => {
+    const previouslySelected = new Set(extensionStorage.getSelectedProviderSources().map(source => source.author));
+    extensionStorage.setSelectedProviderSources(authors);
+    const selected = loadSelectedProviders();
+    void refreshManifests(selected.filter(source =>
+      source.author === refreshAuthor || !previouslySelected.has(source.author) ||
+      extensionStorage.getAvailableProviders(source.author).length === 0,
+    ));
   };
 
   const loadSources = () => {
-    const nextSources = extensionStorage.getProviderSources();
-    const nextActive =
-      extensionStorage.getProviderSource() ?? nextSources[0] ?? null;
-    setSources(nextSources);
-    setActiveSource(nextActive);
-    setAvailableProviders(
-      nextActive
-        ? extensionStorage.getAvailableProviders(nextActive.author)
-        : [],
-    );
-    if (nextActive) {
-      const cached = extensionStorage.getAvailableProviders(nextActive.author);
-      if (cached.length === 0) {
-        void refreshManifest(nextActive);
-      }
-    } else if (!browserExtensionRequired()) {
+    const selected = loadSelectedProviders();
+    if (!extensionStorage.getProviderSources().length && !browserExtensionRequired()) {
       setShowAddSource(true);
     }
+    void refreshManifests(selected.filter(source =>
+      extensionStorage.getAvailableProviders(source.author).length === 0,
+    ));
   };
 
   useEffect(() => {
@@ -316,10 +323,7 @@ export const ExtensionsPage: React.FC = () => {
         isDeprecated?: boolean;
       }
     >();
-    const deprecatedKeys = deprecatedProviderKeys(
-      availableProviders,
-      activeSource?.author || "",
-    );
+    const deprecatedKeys = deprecatedProviderKeys(availableProviders);
 
     availableProviders
       .filter((provider) => !provider.disabled)
@@ -342,6 +346,7 @@ export const ExtensionsPage: React.FC = () => {
       combined.set(key, {
         ...available,
         ...provider,
+        icon: available?.icon || provider.icon,
         adult: Boolean(provider.adult || available?.adult),
         hasSettings,
         hasUpdate,
@@ -353,9 +358,10 @@ export const ExtensionsPage: React.FC = () => {
     return Array.from(combined.values())
       .filter((provider) => !(hideAdultProviders && provider.adult === true))
       .sort((left, right) =>
+        Number(Boolean(left.adult)) - Number(Boolean(right.adult)) ||
         left.display_name.localeCompare(right.display_name),
       );
-  }, [availableProviders, installedProviders, activeSource?.author, hideAdultProviders]);
+  }, [availableProviders, installedProviders, hideAdultProviders]);
 
   const handleAddSource = () => {
     if (browserExtensionRequired()) {pendingExtensionAction.current = handleAddSource; setShowExtensionPrompt(true); return;}
@@ -387,18 +393,16 @@ export const ExtensionsPage: React.FC = () => {
       } else {
         sourceTokenStorage.delete(source.author);
       }
+      const existingSelection = extensionStorage.getSelectedProviderSources().map(item => item.author);
       extensionStorage.addProviderSources(
         source.author,
         source.url,
         source.manifestUrl,
       );
-      extensionStorage.setDefaultProviderSource(source.author);
-      const nextSources = extensionStorage.getProviderSources();
-      setSources(nextSources);
       resetAddSourceForm();
       setError("");
       setShowAddSource(false);
-      applySource(extensionStorage.getProviderSource() ?? source);
+      applySelection([...existingSelection, source.author], source.author);
       if (tvMode) {
         let attempts = 0;
         const focusPicker = () => {
@@ -427,14 +431,11 @@ export const ExtensionsPage: React.FC = () => {
     setImportingJson(true);
     setError("");
     try {
+      const existingSelection = extensionStorage.getSelectedProviderSources().map(source => source.author);
       const result = await pickAndImportLocalProviderFile();
       if (!result) return;
-      const nextSources = extensionStorage.getProviderSources();
-      setSources(nextSources);
-      setActiveSource(result.source);
-      setAvailableProviders(
-        extensionStorage.getAvailableProviders(result.source.author),
-      );
+      extensionStorage.setSelectedProviderSources([...existingSelection, result.source.author]);
+      loadSelectedProviders();
       const nextInstalled = extensionStorage.getInstalledProviders();
       setInstalledProviders(nextInstalled);
       if (result.autoInstalledProvider) {
@@ -645,16 +646,9 @@ export const ExtensionsPage: React.FC = () => {
       );
     }
 
-    const nextSources = extensionStorage.getProviderSources();
-    const nextActive =
-      extensionStorage.getProviderSource() ?? nextSources[0] ?? null;
-    setSources(nextSources);
-    setActiveSource(nextActive);
+    loadSelectedProviders();
     setSourceToRemove(null);
-    if (nextActive) {
-      applySource(nextActive);
-    } else {
-      setAvailableProviders([]);
+    if (!extensionStorage.getProviderSources().length) {
       setShowSourcePicker(false);
       setShowAddSource(true);
     }
@@ -670,8 +664,8 @@ export const ExtensionsPage: React.FC = () => {
         </div>
         <FocusableButton
           className="extensions-refresh-button"
-          onClick={() => activeSource && void refreshManifest(activeSource)}
-          disabled={!activeSource || refreshing}
+          onClick={() => void refreshManifests(extensionStorage.getSelectedProviderSources())}
+          disabled={!selectedAuthors.length || refreshing}
           title="Refresh providers"
           focusKey="EXTENSIONS_REFRESH"
         >
@@ -712,12 +706,14 @@ export const ExtensionsPage: React.FC = () => {
             </span>
             <span className="active-source-copy">
               <small>
-                {activeSource ? "Active source" : "No source selected"}
+                {selectedAuthors.length ? "Selected sources" : "No source selected"}
               </small>
               <strong>
-                {activeSource
-                  ? getProviderSourceDisplayName(activeSource)
-                  : "Add a source to begin"}
+                {selectedAuthors.length === 1
+                  ? sourceLabelByAuthor.get(selectedAuthors[0])
+                  : selectedAuthors.length > 1
+                    ? `${selectedAuthors.length} sources selected`
+                    : sources.length ? "Choose sources" : "Add a source to begin"}
               </strong>
             </span>
             <ChevronDown size={20} />
@@ -755,11 +751,11 @@ export const ExtensionsPage: React.FC = () => {
             </span>
             <h3>No providers available</h3>
             <p>
-              {activeSource
-                ? "Refresh this source or choose another one."
-                : "Add a provider source to get started."}
+              {selectedAuthors.length
+                ? "Refresh your sources or choose different ones."
+                : sources.length ? "Choose a source to browse providers." : "Add a provider source to get started."}
             </p>
-            {!activeSource && (
+            {!sources.length && (
               <FocusableButton
                 className="empty-add-source"
                 onClick={() => setShowAddSource(true)}
@@ -915,8 +911,8 @@ export const ExtensionsPage: React.FC = () => {
           }
         }}
         sources={sources}
-        activeSource={activeSource}
-        onApplySource={applySource}
+        selectedAuthors={selectedAuthors}
+        onApplySelection={applySelection}
         onRequestRemoveSource={setSourceToRemove}
       />
 

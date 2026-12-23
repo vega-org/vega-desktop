@@ -107,6 +107,8 @@ test('HLS quality alternatives use the existing desktop video selection interfac
  try{
   await adapter.load('https://example.invalid/master.m3u8',{streamType:'hls'});
   const engine=LibmediaEngine.latest;
+  engine.events.onStateChange({qualities:[{id:0,label:'1080p',width:1920,height:1080}],selectedQualityId:0});
+  assert.equal(adapter.state.videoTracks[0].demuxH,1080);
   engine.events.onStateChange({qualities:[{id:0,label:'720p',width:1280,height:720},{id:1,label:'1080p',width:1920,height:1080}],selectedQualityId:1});
   assert.equal(adapter.state.videoTracks.length,2);assert.equal(adapter.state.videoTracks[1].selected,true);
   await adapter.selectTrack('vid',0);adapter.setProperty('panscan',1);
@@ -215,6 +217,7 @@ const deliveryMock=moduleUrl(`
   const key=String(source.source);
   const refs=globalThis.__vegaDeliveryRefs;refs.set(key,(refs.get(key)||0)+1);
   log().push(['prepare',key]);
+  if(key.endsWith('/early.m3u8'))return {...source,source:'delivered:'+key,extensionHls:{playlist:'#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=1920x1080\\n2.m3u8'}};
   return {...source,source:'delivered:'+key};
  }
  export async function releaseMediaSource(source){
@@ -267,4 +270,15 @@ test('loaded subtitle IDs follow the engine after a reload, concurrent adds load
   assert.deepEqual(engine.calls,[['subtitle',121]]);
   assert.equal(reads,2);
  }finally{globalThis.fetch=original;adapter.destroy();}
+});
+test('extension manifest reports pending resolution before decoder tracks arrive',async()=>{
+ globalThis.__vegaDeliveryLog=[];globalThis.__vegaDeliveryRefs=new Map();
+ const adapter=new OrderedAdapter(anchor());
+ const seen=[];
+ adapter.subscribe(state=>seen.push(state.videoTracks));
+ try{
+  await adapter.load('https://example.invalid/early.m3u8',{streamType:'hls'});
+  assert.ok(seen.some(tracks=>tracks[0]?.pendingQuality&&tracks[0].demuxH===1080));
+  assert.equal(adapter.state.videoTracks[0].pendingQuality,undefined);
+ }finally{adapter.destroy();}
 });

@@ -1,5 +1,5 @@
 import {request} from './http.mjs';
-import {prepare, release, cleanOwner, renew, expire} from './media.mjs';
+import {readHls, prepare, release, cleanOwner, renew, expire} from './media.mjs';
 import {appOrigin} from './app-policy.mjs';
 import {verifyProvider, verificationTimeout} from './verification.mjs';
 import {hasAllWebsiteAccess, requireWebsiteAccess} from './access.mjs';
@@ -72,7 +72,7 @@ chrome.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(message => {
     if (message?.type === 'cancel') {pending.get(message.id)?.abort(); return;}
     if (message?.type === 'renew') {void authorized.then(() => renew(owner)).catch(() => {}); return;}
-    if (!['request', 'prepare', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id)) return;
+    if (!['request', 'prepare', 'hls', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id)) return;
     if (pending.size >= 16) {
       post({id: message.id, error: 'Too many simultaneous Vega extension operations. Try again when another request finishes.'});
       return;
@@ -86,6 +86,7 @@ chrome.runtime.onConnect.addListener(port => {
       if (message.type !== 'release') await requireWebsiteAccess();
       if (message.type === 'request') return request(message.payload, controller.signal);
       if (message.type === 'verify') return verifyProvider(message.payload, owner, controller.signal);
+      if (message.type === 'hls') return readHls(message.payload, owner, controller.signal);
       if (message.type === 'prepare') return prepare(message.payload, owner, controller.signal);
       return release(message.payload?.id, owner);
     }).then(value => post({id: message.id, value}), error => post({id: message.id, error: error.message || 'Host operation failed.'})).finally(() => {clearTimeout(timer); pending.delete(message.id);});

@@ -93,8 +93,11 @@ removed when crossing origins; cookies are never copied wholesale to the new hos
 Playback data goes directly to Libmedia, outside the metadata message channel.
 Media rules use integer IDs and match exact URLs, the app tab and initiator host.
 They set the supplied headers, expose the response to the app origin and remove
-Set-Cookie. HLS VOD playlists are fetched/rewritten into page-owned blob URLs;
-variants, keys, initialization maps and segments receive individual rules.
+Set-Cookie. With the updated web app, an origin-local service worker
+routes only /_vega_hls/ requests to the owning tab. The extension loads
+playlists on demand and assigns exact rules to the last 32 resources per
+stream. Segment bytes flow directly from the CDN through the browser.
+Earlier web builds retain the finite VOD blob path.
 Progressive files are probed with a bounded range request and canceled after
 response headers, resolving redirects and cookies before installing the final URL
 rule. HLS playlist redirects also carry authentication forward to matching segment
@@ -171,9 +174,10 @@ permit only their controlled ephemeral fixture servers in that temporary copy.
 
 - This is an initial adapter, not a tested release for arbitrary providers.
   VMovies/Anikoto still need a fresh explicit live-provider validation pass.
-- Supports progressive media and finite HLS VOD. Live/low-latency/variable/steered
-  HLS and DRM are unsupported. A preparation is limited to 10,000 media resources,
-  48 playlists and four levels of nesting. The extension caps active rules at 4,000.
+- Supports progressive media, VOD and standard live HLS. Low-latency, variable,
+  steered HLS and DRM remain unsupported. Playlist nesting is limited to four
+  levels. The extension caps active rules at 4,000. Extension mode does not
+  retry through the hosted proxy. Proxy mode requires explicit selection.
 - Redirects that occur later during playback, including segment/key redirects,
   are blocked by removing Location. Resource URLs must remain stable after
   preparation. Cookies set only by media body responses are not consumed; initial

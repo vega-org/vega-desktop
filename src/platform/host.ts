@@ -47,7 +47,8 @@ export interface PlatformHost {
   request?: (request: HostRequest, signal: AbortSignal) => Promise<HostResponse>;
   verifyProvider?: (request: ProviderVerificationRequest, signal: AbortSignal) => Promise<ProviderVerificationResult>;
   /** Prepare the entire delivery chain, including child playlists and keys. */
-  prepareMediaSource?: (source: MediaSourceDescriptor) => Promise<MediaSourceDescriptor>;
+  prepareMediaSource?: (source: MediaSourceDescriptor, streaming?: boolean) => Promise<MediaSourceDescriptor>;
+  readHls?: (id: string, key: string, signal: AbortSignal) => Promise<{playlist?: string; text?: string; url?: string}>;
   /** Release prepared URLs/rules when switching source, closing or reading subtitles. */
   releaseMediaSource?: (id: string) => Promise<void>;
 }

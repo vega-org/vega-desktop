@@ -81,6 +81,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
  private trackOperationActive=false;
  private loadingDuringTrackOp=false;
  private trackOperationError:string|null=null;
+ private advertisedTracks:TrackInfo[]=[];
  private qualities:VideoQuality[]=[];
  private qualityId:number|null=null;
  private pendingQualityId:number|null=null;
@@ -164,21 +165,23 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
   if(state.videoTracks){next.videoTracks=state.videoTracks.map(track=>this.track(track));next.videoHeight=state.videoTracks.find(track=>track.selected)?.height||0;}
   if(state.qualities)this.qualities=state.qualities;
   if(state.selectedQualityId!==undefined)this.qualityId=state.selectedQualityId;
-  if(this.qualities.length>1){
+  if(this.qualities.length>1||this.qualities[0]?.height){
    const activeQualityId=this.pendingQualityId??this.qualityId;
    next.videoTracks=this.qualities.map(quality=>({id:quality.id,type:'video',title:quality.label,lang:'',codec:quality.codec||'',selected:quality.id===activeQualityId,external:false,demuxW:quality.width,demuxH:quality.height}));
    next.videoHeight=next.videoTracks.find(track=>track.selected)?.demuxH||next.videoHeight;
   }
+  if(next.videoTracks?.length||next.error)this.advertisedTracks=[];
+  else if(this.advertisedTracks.length)next.videoTracks=this.advertisedTracks;
   if(next.audioTracks||next.subtitleTracks||next.videoTracks)next.tracks=[...(next.videoTracks||this.state.videoTracks),...(next.audioTracks||this.state.audioTracks),...(next.subtitleTracks||this.state.subtitleTracks)];
   this.update(next);
  }
  async load(source:string,options:PlayerEngineOptions={}){
   const generation=++this.generation;this.source=source;this.headers=options.headers||{};
-  this.qualities=[];this.qualityId=null;this.pendingQualityId=null;this.qualityChanging=false;this.statusBuffering=false;
+  this.advertisedTracks=[];this.qualities=[];this.qualityId=null;this.pendingQualityId=null;this.qualityChanging=false;this.statusBuffering=false;
   this.audioNeedsGesture=false;this.paused=true;
   this.subtitleIds.clear();this.subtitleFiles.clear();this.subtitleLoads.clear();this.subtitles=options.subtitles||[];this.externalTracks=[];
   if(this.state.subtitleDelay)this.engine.setSubtitleDelay(0);
-  this.update({error:null,isBuffering:true,isEnded:false,currentTime:0,duration:0,subtitleDelay:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
+  this.update({error:null,isBuffering:true,isEnded:false,currentTime:0,duration:0,videoHeight:0,subtitleDelay:0,tracks:[],audioTracks:[],subtitleTracks:[],videoTracks:[]});
   // Keep the previous delivery until the engine has replaced its player:
   // releasing first breaks the still-playing source, and for the same torrent
   // it would drop the stream refcount to 0 (delete) before re-adding it.
@@ -193,6 +196,20 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
   // A newer load (or destroy) owns the retired deliveries from here on.
   if(generation!==this.generation||this.disposed){await releaseMediaSource(delivered);return;}
   this.delivered=delivered;
+  // Manifest order need not match the decoder's track IDs. Show the
+  // advertised sizes immediately, but wait for real IDs before selection.
+  const manifest=(delivered as {extensionHls?:{playlist?:string}}).extensionHls?.playlist;
+  if(manifest){
+   const heights=new Set<number>();
+   for(const match of manifest.matchAll(/^#EXT-X-STREAM-INF:.*?\bRESOLUTION=(\d+)x(\d+)/gm)){
+    const height=Number(match[2]);
+    if(!height||heights.has(height))continue;
+    heights.add(height);
+    this.advertisedTracks.push({id:-heights.size,type:'video',title:'HLS',lang:'',codec:'',external:false,
+     selected:false,pendingQuality:true,demuxW:Number(match[1]),demuxH:height});
+   }
+   if(this.advertisedTracks.length)this.update({videoTracks:this.advertisedTracks});
+  }
   if(typeof delivered.source==='string'&&/^https?:\/\/127\.0\.0\.1:\d+\/torrents\//i.test(delivered.source)){
    this.source=delivered.source;
   }
@@ -262,7 +279,7 @@ export class LibmediaPlayerAdapter implements PlayerEngine {
    }
    else if(type==='aid'){const track=typeof id==='number'?id:this.state.audioTracks[0]?.id;if(track!==undefined)await this.engine.selectAudioTrack(track);}
    else if(id==='auto'){return;}
-   else if(this.qualities.length>1&&typeof id==='number'){
+   else if(this.qualities.length&&typeof id==='number'){
     const target=this.qualities.find(q=>q.id===id);
     if(target){
      this.pendingQualityId=id;

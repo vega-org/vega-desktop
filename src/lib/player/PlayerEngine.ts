@@ -12,6 +12,7 @@ export interface TrackInfo {
   external: boolean;
   isBitmapSub?: boolean;
   is_default?: boolean;
+  pendingQuality?: boolean;
   demuxW?: number;
   demuxH?: number;
 }

@@ -207,10 +207,27 @@
   transition: transform 260ms ease;
 }
 
-.post-image.post-image-contain {
+.post-hover-preview {
+  position: fixed;
+  z-index: 80;
+  overflow: hidden;
+  border-radius: var(--rounded-md);
+  background: var(--surface-container);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 55%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.post-hover-preview.ready {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.post-hover-preview > :is(video, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
-  padding: 12px;
-  box-sizing: border-box;
 }
 
 .post-card.tv-focus .post-image {

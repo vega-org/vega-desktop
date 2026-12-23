@@ -1,23 +1,8 @@
 import type {MediaSourceDescriptor} from '@vega/libmedia-engine/core/media';
 import {isTorrentSource} from '@vega/libmedia-engine/torrent-source';
-import {assertBrowserHeaders, getPlatformHost, isTauriRuntime, PlatformAccessError, waitForPlatformHost, requirePublicDestinationChecks, type PlatformHost} from './host';
-import {proxyHost} from './proxyHost';
+import {assertBrowserHeaders, getPlatformHost, isTauriRuntime, PlatformAccessError, waitForPlatformHost, requirePublicDestinationChecks} from './host';
 
 const owners = new WeakMap<MediaSourceDescriptor, (id: string) => Promise<void>>();
-const EXTENSION_LIMIT_FALLBACK_RE = /live hls needs a streaming transport|exceeds the current \d+-resource limit|extension media rule capacity reached|too many nested hls playlists|variable, steering and low-latency hls are not supported|more complex regex than allowed/i;
-
-function requiresLegacyCrossOriginOriginWorkaround(host: PlatformHost, source: MediaSourceDescriptor): boolean {
-  if (typeof source.source !== 'string' || host.kind !== 'browser-extension' || host.capabilities.crossOriginMediaOrigin || import.meta.env?.VITE_TV_HOST || !/^https:/i.test(source.source)) {
-    return false;
-  }
-  const hls = /hls|m3u8|mpegurl/i.test(source.format || '') || /\.m3u8(?:[?#]|$)/i.test(source.source);
-  if (!hls) return false;
-  const headerKeys = Object.keys(source.headers || {});
-  const hasOrigin = headerKeys.some(key => key.toLowerCase() === 'origin');
-  const hasCookie = headerKeys.some(key => key.toLowerCase() === 'cookie');
-  return hasOrigin && !hasCookie;
-}
-
 export async function releaseMediaSource(source?: MediaSourceDescriptor): Promise<void> {
   if (!source) return;
   const release = owners.get(source); owners.delete(source);
@@ -56,35 +41,20 @@ export async function prepareMediaSource(source: MediaSourceDescriptor): Promise
   const host = getPlatformHost();
   if (host?.capabilities.mediaDelivery && host.prepareMediaSource) {
     requirePublicDestinationChecks(host);
-    if (requiresLegacyCrossOriginOriginWorkaround(host, source) && proxyHost.prepareMediaSource) {
+    const delivered = await host.prepareMediaSource({...source, headers: {...source.headers}}, host.kind === 'browser-extension' && !!host.readHls);
+    if (host.kind === 'browser-extension' && host.readHls && 'extensionHls' in delivered) {
       try {
-        return await proxyHost.prepareMediaSource({...source, headers: {...source.headers}});
-      } catch {
-        // Fall through to extension host if the hosted proxy is unavailable (e.g., local dev).
+        const {openHls} = await import('./extensionHls');
+        const close = await openHls(delivered, host.readHls);
+        owners.set(delivered, async id => {close(); await host.releaseMediaSource?.(id);});
+        return delivered;
+      } catch (error) {
+        await host.releaseMediaSource?.(delivered.id);
+        throw error;
       }
     }
-    try {
-      const delivered = await host.prepareMediaSource({...source, headers: {...source.headers}});
-      if (host.releaseMediaSource) owners.set(delivered, host.releaseMediaSource.bind(host));
-      return delivered;
-    } catch (error) {
-      if (
-        host.kind === 'browser-extension' &&
-        !import.meta.env?.VITE_TV_HOST &&
-        /^https:/i.test(source.source) &&
-        error instanceof Error &&
-        EXTENSION_LIMIT_FALLBACK_RE.test(error.message) &&
-        proxyHost.prepareMediaSource
-      ) {
-        try {
-          return await proxyHost.prepareMediaSource({...source, headers: {...source.headers}});
-        } catch (proxyError) {
-          if (proxyError instanceof Error && /proxy is unavailable/i.test(proxyError.message)) throw error;
-          throw proxyError;
-        }
-      }
-      throw error;
-    }
+    if (host.releaseMediaSource) owners.set(delivered, host.releaseMediaSource.bind(host));
+    return delivered;
   }
   assertBrowserHeaders(new Headers(source.headers));
   if (typeof source.source === 'string' && !/^(https?:|blob:|data:)/i.test(source.source)) {

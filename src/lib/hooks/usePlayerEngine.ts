@@ -69,6 +69,8 @@ export function usePlayerEngine(
   });
 
   const [initError, setInitError] = useState<string | null>(null);
+  // Ignore completions from an earlier server after failover.
+  const loadGeneration = useRef(0);
   const lastReportedErrorRef = useRef<string | null>(null);
   const eofFiredRef = useRef(false);
   const pendingVolumeRef = useRef<number | null>(null);
@@ -177,6 +179,7 @@ export function usePlayerEngine(
       }
 
       engine.subscribe((next) => {
+        if (engineRef.current !== engine) return;
         setEngineState(next);
         if (next.isEnded && !next.isLive) {
           if (!eofFiredRef.current) {
@@ -196,6 +199,7 @@ export function usePlayerEngine(
 
       if (pendingLoadRef.current) {
         const pending = pendingLoadRef.current;
+        const generation = ++loadGeneration.current;
         pendingLoadRef.current = null;
         thumbnailSourceRef.current = {
           source: pending.source,
@@ -216,9 +220,11 @@ export function usePlayerEngine(
             torrentEpisode: pending.torrentEpisode,
           })
           .then(() => {
+            if (generation !== loadGeneration.current || engineRef.current !== engine) return;
             optsRef.current?.onFileLoaded?.();
           })
           .catch((e) => {
+            if (generation !== loadGeneration.current || engineRef.current !== engine) return;
             console.error("[usePlayerEngine] Failed to load queued stream:", e);
             const msg = e?.message || "Failed to load stream";
             if (msg !== lastReportedErrorRef.current) {
@@ -351,6 +357,7 @@ export function usePlayerEngine(
         return;
       }
 
+      const generation = ++loadGeneration.current;
       lastReportedErrorRef.current = null;
       try {
         await engine.load(source, {
@@ -363,8 +370,10 @@ export function usePlayerEngine(
           localBaseDir,
           torrentEpisode,
         });
+        if (generation !== loadGeneration.current || engineRef.current !== engine) return;
         optsRef.current?.onFileLoaded?.();
       } catch (e: any) {
+        if (generation !== loadGeneration.current || engineRef.current !== engine) return;
         console.error("[usePlayerEngine] Failed to load stream:", e);
         const msg = e?.message || "Failed to load stream";
         if (msg !== lastReportedErrorRef.current) {

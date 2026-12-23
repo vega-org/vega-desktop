@@ -2,7 +2,7 @@
   "name": "vega-desktop",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "type": "module",
   "scripts": {
     "dev": "node scripts/setup-libmedia.mjs && node scripts/setup-provider-sandbox.mjs && vite",

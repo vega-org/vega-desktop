@@ -184,11 +184,11 @@ export const Hero: React.FC<HeroProps> = ({ posts }) => {
       )}
 
       <div className="hero-content">
-        <div key={shownPost.link} className="hero-fade">
+        <div key={shownPost.link} className="hero-copy hero-fade">
           {logoUrl ? (
             <img src={logoUrl} alt={displayTitle} className="hero-logo" />
           ) : (
-            <h1 className="hero-title display-lg">{displayTitle}</h1>
+            <h1 className="hero-title display-lg" title={displayTitle}>{displayTitle}</h1>
           )}
 
           {description && (

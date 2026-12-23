@@ -29,7 +29,18 @@ export interface ProviderDetails {
   ids?: PostExternalIds;
 }
 
-export interface Post extends ProviderDetails {
+export interface PostPreviewFields {
+  preview?: string | {
+    url: string;
+    type?: "video" | "gif" | "image";
+    headers?: Record<string, string>;
+  };
+  previewVideo?: string;
+  previewGif?: string;
+  previewHeaders?: Record<string, string>;
+}
+
+export interface Post extends ProviderDetails, PostPreviewFields {
   title: string;
   link: string;
   image: string;

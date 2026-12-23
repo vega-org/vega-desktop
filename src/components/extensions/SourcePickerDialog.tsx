@@ -11,8 +11,8 @@ interface SourcePickerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sources: ProviderSource[];
-  activeSource: ProviderSource | null;
-  onApplySource: (source: ProviderSource) => void;
+  selectedAuthors: string[];
+  onApplySelection: (authors: string[]) => void;
   onRequestRemoveSource: (source: ProviderSource) => void;
   restoreFocusKey?: string;
 }
@@ -21,13 +21,19 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
   open,
   onOpenChange,
   sources,
-  activeSource,
-  onApplySource,
+  selectedAuthors,
+  onApplySelection,
   onRequestRemoveSource,
   restoreFocusKey = "EXTENSIONS_SOURCE_PICKER",
 }) => {
-  const preferredKey = activeSource
-    ? `SOURCE_PICKER_ITEM_${activeSource.author}`
+  const [draft, setDraft] = React.useState<string[] | null>(null);
+  React.useEffect(() => {
+    if (!open) setDraft(null);
+  }, [open]);
+  const selection = draft ?? selectedAuthors;
+  const preferredSource = selectedAuthors[0] ?? sources[0]?.author;
+  const preferredKey = preferredSource
+    ? `SOURCE_PICKER_ITEM_${preferredSource}`
     : "SOURCE_PICKER_CLOSE";
 
   const { ref, DialogFocusProvider } = useDialogFocusBoundary({
@@ -53,7 +59,7 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
               <div>
                 <Dialog.Title>Provider sources</Dialog.Title>
                 <Dialog.Description>
-                  Choose the manifest used to discover providers.
+                  Choose which sources to browse.
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
@@ -69,7 +75,7 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
 
             <div className="source-picker-list">
               {sources.map((source) => {
-                const selected = activeSource?.author === source.author;
+                const selected = selection.includes(source.author);
                 const displayName = getProviderSourceDisplayName(source);
                 return (
                   <div
@@ -79,10 +85,9 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
                     <FocusableButton
                       className="source-picker-main"
                       aria-pressed={selected}
-                      onClick={() => {
-                        onApplySource(source);
-                        onOpenChange(false);
-                      }}
+                      onClick={() => setDraft(selected
+                        ? selection.filter(author => author !== source.author)
+                        : [...selection, source.author])}
                       focusKey={`SOURCE_PICKER_ITEM_${source.author}`}
                     >
                       <span className="source-picker-badge">
@@ -115,6 +120,18 @@ export const SourcePickerDialog: React.FC<SourcePickerDialogProps> = ({
                   </div>
                 );
               })}
+            </div>
+            <div className="source-picker-actions">
+              <FocusableButton
+                className="dialog-primary-button"
+                focusKey="SOURCE_PICKER_APPLY"
+                onClick={() => {
+                  onApplySelection(selection.filter(author => sources.some(source => source.author === author)));
+                  onOpenChange(false);
+                }}
+              >
+                Apply
+              </FocusableButton>
             </div>
           </Dialog.Content>
         </DialogFocusProvider>

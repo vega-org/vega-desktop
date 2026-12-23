@@ -2,36 +2,7 @@ import axios from 'axios';
 import type {AxiosAdapter} from 'axios';
 import {buildRequestCookieHeader, getJarCookies, getVerificationUserAgent, storeSetCookies} from '../lib/providers/providerCookieJar';
 import {assertBrowserHeaders, getPlatformHost, isBrowserExtensionInstalled, isTauriRuntime, PlatformAccessError, waitForPlatformHost, requirePublicDestinationChecks, type PlatformHost} from './host';
-import {proxyHost} from './proxyHost';
 import {publicHttpUrl} from './publicNetworkPolicy';
-
-const HOSTED_PROXY_PREFERRED_HOSTS = new Set(['api.themoviedb.org']);
-const HOSTED_PROXY_CORS_BLOCKED_HOSTS = new Set(['api.myanimelist.net']);
-const HOSTED_PROXY_FALLBACK_HOSTS = new Set([
-  'api.themoviedb.org',
-  'api.myanimelist.net',
-  'api.trakt.tv',
-  'graphql.anilist.co',
-]);
-
-function hostedPublicProxyHostname(url: string, host: PlatformHost | undefined): string | undefined {
-  if (import.meta.env?.VITE_TV_HOST || host?.kind === 'hosted-proxy' || !proxyHost.request) return undefined;
-  if (typeof window === 'undefined' || !window.location?.origin) return undefined;
-  let parsed: URL;
-  try {parsed = new URL(url);} catch {return undefined;}
-  if (parsed.protocol !== 'https:' || (parsed.port && parsed.port !== '443') || parsed.origin === window.location.origin) {
-    return undefined;
-  }
-  return parsed.hostname.toLowerCase().replace(/\.$/, '');
-}
-
-function isHostedProxyUnavailableError(error: unknown): boolean {
-  return error instanceof Error && /proxy is unavailable/i.test(error.message);
-}
-
-function isProxyVerificationError(error: unknown): boolean {
-  return error instanceof Error && /Reload Vega to complete verification/i.test(error.message);
-}
 
 async function readRequestBody(request: Request): Promise<Uint8Array | undefined> {
   if (['GET', 'HEAD'].includes(request.method)) return undefined;
@@ -138,39 +109,7 @@ export async function platformFetch(input: RequestInfo | URL, init: RequestInit 
   if (!host && scope && isBrowserExtensionInstalled()) {
     throw new PlatformAccessError('HOST_REQUIRED', 'Website access is required. Open the Vega extension and choose Allow all websites.');
   }
-  const publicProxyHost = !scope ? hostedPublicProxyHostname(request.url, host) : undefined;
-  const tryProxyFirst = Boolean(
-    publicProxyHost &&
-    (HOSTED_PROXY_PREFERRED_HOSTS.has(publicProxyHost) ||
-      (!host?.request && HOSTED_PROXY_CORS_BLOCKED_HOSTS.has(publicProxyHost))),
-  );
-  if (tryProxyFirst) {
-    const fallbackRequest = request.clone();
-    try {
-      return await executeHostRequest(proxyHost, request, headers, await readRequestBody(request));
-    } catch (proxyError) {
-      if (request.signal.aborted || isProxyVerificationError(proxyError)) throw proxyError;
-      try {
-        return await runDirectOrHostFetch(host, fallbackRequest, headers);
-      } catch (fallbackError) {
-        if (fallbackRequest.signal.aborted || isHostedProxyUnavailableError(proxyError)) throw fallbackError;
-        throw proxyError;
-      }
-    }
-  }
-  const canFallbackToProxy = Boolean(publicProxyHost && HOSTED_PROXY_FALLBACK_HOSTS.has(publicProxyHost));
-  const proxyFallbackRequest = canFallbackToProxy ? request.clone() : undefined;
-  try {
-    return await runDirectOrHostFetch(host, request, headers, scope);
-  } catch (error) {
-    if (!proxyFallbackRequest || request.signal.aborted || error instanceof PlatformAccessError) throw error;
-    try {
-      return await executeHostRequest(proxyHost, proxyFallbackRequest, headers, await readRequestBody(proxyFallbackRequest));
-    } catch (proxyError) {
-      if (proxyFallbackRequest.signal.aborted || isHostedProxyUnavailableError(proxyError)) throw error;
-      throw proxyError;
-    }
-  }
+  return runDirectOrHostFetch(host, request, headers, scope);
 }
 
 /** Provider fetch preserves the existing per-source-author cookie boundary. */

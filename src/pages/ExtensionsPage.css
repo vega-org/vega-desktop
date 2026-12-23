@@ -256,6 +256,17 @@
   object-fit: cover;
 }
 
+.provider-icon-initial {
+  font-size: 1.15em;
+  font-weight: 700;
+}
+
+.source-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .provider-copy {
   display: flex;
   min-width: 0;

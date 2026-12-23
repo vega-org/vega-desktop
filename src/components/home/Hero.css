@@ -67,6 +67,40 @@
   margin-bottom: var(--spacing-xs);
 }
 
+/* The Home top bar overlays the hero. Keep a dedicated area for the copy and
+   let the actions keep their space when a provider returns a long title. */
+.home-page .hero-content {
+  top: 64px;
+  justify-content: flex-end;
+  padding-block: 0 clamp(24px, 8vh, var(--spacing-xl));
+  gap: clamp(12px, 2.5vh, var(--spacing-md));
+}
+
+.hero-copy {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hero-copy .hero-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: clamp(28px, min(4vw, 6vh), 44px);
+  line-height: 1.12;
+}
+
+.hero-copy .hero-logo {
+  max-width: min(400px, 100%);
+}
+
+.home-page .hero-actions,
+.home-page .hero-dots {
+  flex-shrink: 0;
+}
+
 .hero-description {
   color: var(--on-surface-variant);
   text-shadow: 0 2px 10px

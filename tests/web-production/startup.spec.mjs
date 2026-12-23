@@ -155,9 +155,10 @@ async function mockTmdbHostedProxy(page) {
   return proxiedUrls;
 }
 
-test('Feed loads TMDB catalogs through the hosted web proxy when direct TMDB access fails', async ({page}) => {
+test('Feed loads TMDB catalogs through the hosted web proxy after explicit proxy selection', async ({page}) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem('vega_web_proxy_enabled','true'));
   const proxiedUrls = await mockTmdbHostedProxy(page);
   await page.goto('/feed');
   await expect(page.getByText('Proxy Trending Film').first()).toBeVisible();
@@ -167,7 +168,7 @@ test('Feed loads TMDB catalogs through the hosted web proxy when direct TMDB acc
   expect(errors).toEqual([]);
 });
 
-test('Feed loads TMDB catalogs through the hosted web proxy even when an extension host fails on TMDB', async ({page}) => {
+test('Feed keeps failed TMDB requests in extension mode', async ({page}) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
@@ -182,7 +183,8 @@ test('Feed loads TMDB catalogs through the hosted web proxy even when an extensi
         manualRedirects: true,
         mediaDelivery: true,
       },
-      request: async () => {
+      request: async input => {
+        if (input.url.includes('api.themoviedb.org')) window.tmdbRequested = true;
         throw new TypeError('Failed to fetch');
       },
       prepareMediaSource: async source => source,
@@ -190,9 +192,8 @@ test('Feed loads TMDB catalogs through the hosted web proxy even when an extensi
   });
   const proxiedUrls = await mockTmdbHostedProxy(page);
   await page.goto('/feed');
-  await expect(page.getByText('Proxy Trending Film').first()).toBeVisible();
-  await expect(page.getByText('Failed to fetch')).toHaveCount(0);
-  await expect(page.getByText('Request timed out. Try again.')).toHaveCount(0);
-  expect(proxiedUrls.some(url => url.startsWith('https://api.themoviedb.org/3/'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.tmdbRequested)).toBe(true);
+  await expect(page.getByText('Proxy Trending Film')).toHaveCount(0);
+  expect(proxiedUrls).toEqual([]);
   expect(errors).toEqual([]);
 });
