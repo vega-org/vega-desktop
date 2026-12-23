@@ -106,6 +106,10 @@
   background: var(--surface-container-highest);
 }
 
+.active-source-button > svg {
+  flex-shrink: 0;
+}
+
 .source-control-icon {
   display: grid;
   width: 36px;
@@ -136,6 +140,7 @@
   width: 100%;
   font-size: 15px;
   font-weight: 700;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

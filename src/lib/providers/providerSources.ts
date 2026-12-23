@@ -89,6 +89,20 @@ export const getProviderSourceDisplayName = (
   source?.url?.trim() ||
   "";
 
+/** Formats selected provider sources as a comma-separated label for display. */
+export const formatSelectedProviderSourcesLabel = (
+  selectedSources: readonly Pick<ProviderSource, "name" | "author" | "url">[],
+  hasAnySources: boolean,
+): string => {
+  const names = selectedSources
+    .map((source) => getProviderSourceDisplayName(source))
+    .filter(Boolean);
+  if (names.length > 0) {
+    return names.join(", ");
+  }
+  return hasAnySources ? "Choose sources" : "Add a source to begin";
+};
+
 /** Returns true when a manifest array entry holds source metadata rather than a provider. */
 export const isManifestSourceMetadataEntry = (
   entry: unknown,
