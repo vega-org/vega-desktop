@@ -1,8 +1,9 @@
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { runInThisContext } from "node:vm";
 import ts from "typescript";
 
@@ -31,13 +32,15 @@ function fixture(app) {
     [resolve(root, "zustand/contentStore.ts"), { default: {} }],
     ["axios", { default: {} }],
   ]);
+  const require = createRequire(import.meta.url);
   const modules = new Map();
   function load(filename) {
     if (mocks.has(filename)) return mocks.get(filename);
+    if (!isAbsolute(filename)) return require(filename);
     if (modules.has(filename)) return modules.get(filename).exports;
     const module = { exports: {} };
     modules.set(filename, module);
-    const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
+    const { outputText } = ts.transpileModule(readFileSync(filename, "utf8").replaceAll("import.meta.env", "({})"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     });
     const execute = runInThisContext(`(function(require, module, exports) {\n${outputText}\n})`, { filename });
@@ -141,11 +144,12 @@ for (const app of ["desktop", "mobile"]) {
   });
 }
 
-test("mobile: seed the default source once and respect its later removal", async () => {
-  const { extensionStorage, extensionManager } = fixture("mobile");
-  await extensionManager.initialize();
-  assert.equal(extensionStorage.getProviderSources().length, 1);
-  extensionStorage.removeProviderSource(extensionStorage.getProviderSource().author);
-  await extensionManager.initialize();
-  assert.deepEqual(extensionStorage.getProviderSources(), []);
-});
+for (const platform of ["desktop", "mobile"]) {
+  test(platform + ": fresh and repeated initialization leave sources empty", async () => {
+    const { extensionStorage, extensionManager } = fixture(platform);
+    await extensionManager.initialize();
+    assert.deepEqual(extensionStorage.getProviderSources(), []);
+    await extensionManager.initialize();
+    assert.deepEqual(extensionStorage.getProviderSources(), []);
+  });
+}

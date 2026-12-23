@@ -23,7 +23,7 @@
     "postinstall": "node scripts/setup-ffmpeg.mjs && node scripts/setup-proxies.mjs && node scripts/setup-libmpv.mjs",
     "build:msix": "npx -y cross-env VITE_IS_MS_STORE=true tauri-windows-bundle build --arch x64 --runner npm",
     "build:msix:arm64": "npx -y cross-env VITE_IS_MS_STORE=true tauri-windows-bundle build --arch arm64 --runner npm",
-    "test:security": "node scripts/setup-browser-host.mjs && node scripts/setup-provider-sandbox.mjs && node --test tests/provider-url-policy.test.mjs tests/provider-security.test.mjs tests/native-provider-security.test.mjs scripts/tests/provider-axios-redirects.test.mjs && playwright test tests/browser/provider-security.spec.mjs",
+    "test:security": "node scripts/setup-browser-host.mjs && node scripts/setup-provider-sandbox.mjs && node --test tests/provider-url-policy.test.mjs tests/provider-security.test.mjs tests/native-provider-security.test.mjs scripts/tests/provider-axios-redirects.test.mjs scripts/tests/provider-worker.test.mjs && playwright test tests/browser/provider-security.spec.mjs",
     "build:tizen": "node scripts/build-tv.mjs tizen",
     "package:tizen": "node scripts/build-tv.mjs tizen --package",
     "build:webos": "node scripts/build-tv.mjs webos",
@@ -78,6 +78,7 @@
     "shaka-player": "^5.3.5",
     "swiper": "^14.1.0",
     "tailwind-merge": "^3.6.0",
+    "tauri-plugin-hotswap-api": "^0.0.5",
     "tauri-plugin-libmpv-api": "~0.3.2",
     "tldts": "7.4.19",
     "zustand": "^5.0.14"

@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
 import {getHomePageData, HomePageData} from '../getHomepagedata';
+import {isNonRetryableProviderError} from '../services/providerErrors';
 import {Content} from '../zustand/contentStore';
 import {cacheStorage} from '../storage';
 import type {Post} from '../providers/types';
@@ -26,7 +27,7 @@ export const useHomePageData = ({
     staleTime: 0, // Mark stale immediately so it revalidates in the background
     gcTime: 60 * 60 * 1000, // 1 hour
     retry: (failureCount, error) => {
-      if (error.name === 'AbortError') {
+      if (isNonRetryableProviderError(error)) {
         return false;
       }
       return failureCount < 3;
@@ -188,7 +189,8 @@ export const useHeroMetadata = (heroLink: string, providerValue: string) =>
     enabled: !!heroLink && !!providerValue,
     staleTime: 0, // Instantly revalidate in background
     gcTime: 60 * 60 * 1000, // 1 hour
-    retry: 2,
+    retry: (failureCount, error) =>
+      !isNonRetryableProviderError(error) && failureCount < 2,
     // Use cached data as initial data
     initialData: () => readStoredHeroMetadata(heroLink, providerValue),
     initialDataUpdatedAt: 0,
@@ -215,7 +217,8 @@ const prefetchHeroMetadata = async (
       queryKey,
       queryFn: () => fetchHeroMetadata(heroLink, providerValue),
       staleTime: HERO_PREFETCH_STALE_MS,
-      retry: 1,
+      retry: (failureCount, error) =>
+        !isNonRetryableProviderError(error) && failureCount < 1,
     });
     return true;
   } catch {

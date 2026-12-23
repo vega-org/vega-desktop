@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+export type AppUpdateKind = 'native' | 'ota';
+
 export type AppUpdateStage =
   | 'idle'
   | 'available'
@@ -15,6 +17,7 @@ export interface AppUpdateProgress {
 }
 
 export interface AppUpdateInfo {
+  kind?: AppUpdateKind;
   currentVersion: string;
   targetVersion: string;
   releaseNotes: string;
@@ -25,8 +28,10 @@ export interface AppUpdateInfo {
 }
 
 interface AppUpdateState {
+  kind: AppUpdateKind;
   stage: AppUpdateStage;
   isChecking: boolean;
+  checkingCount: number;
   currentVersion: string;
   targetVersion: string;
   releaseNotes: string;
@@ -53,8 +58,10 @@ const initialProgress: AppUpdateProgress = {
 };
 
 const initialState = {
+  kind: 'native' as AppUpdateKind,
   stage: 'idle' as AppUpdateStage,
   isChecking: false,
+  checkingCount: 0,
   currentVersion: '',
   targetVersion: '',
   releaseNotes: '',
@@ -68,9 +75,14 @@ const initialState = {
 
 export const useAppUpdateStore = create<AppUpdateState>((set) => ({
   ...initialState,
-  setChecking: (isChecking) => set({ isChecking }),
+  setChecking: (isChecking) =>
+    set((state) => {
+      const checkingCount = Math.max(0, state.checkingCount + (isChecking ? 1 : -1));
+      return { checkingCount, isChecking: checkingCount > 0 };
+    }),
   showAvailable: (info) =>
     set({
+      kind: info.kind ?? 'native',
       stage: 'available',
       currentVersion: info.currentVersion,
       targetVersion: info.targetVersion,
@@ -113,6 +125,7 @@ export const useAppUpdateStore = create<AppUpdateState>((set) => ({
   reset: () =>
     set((state) => ({
       ...initialState,
+      checkingCount: state.checkingCount,
       isChecking: state.isChecking,
     })),
 }));

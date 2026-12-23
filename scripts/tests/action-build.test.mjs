@@ -15,31 +15,49 @@ const SHA = 'a'.repeat(40);
 const PLATFORM_FIXTURES = {
   macos: [
     {dir: 'src-tauri/target/universal-apple-darwin/release/bundle/dmg', file: 'Vega_3.0.0_universal.dmg', kind: 'macos-dmg'},
+    {dir: 'src-tauri/target/universal-apple-darwin/release/bundle/macos', file: 'Vega_universal.app.tar.gz', kind: 'macos-app-tar-gz', requiresSig: true},
   ],
   linux: [
-    {dir: 'src-tauri/target/release/bundle/appimage', file: 'Vega_3.0.0_amd64.AppImage', kind: 'linux-appimage'},
-    {dir: 'src-tauri/target/release/bundle/deb', file: 'Vega_3.0.0_amd64.deb', kind: 'linux-deb'},
-    {dir: 'src-tauri/target/release/bundle/rpm', file: 'Vega-3.0.0-1.x86_64.rpm', kind: 'linux-rpm'},
+    {dir: 'src-tauri/target/release/bundle/appimage', file: 'Vega_3.0.0_amd64.AppImage', kind: 'linux-appimage', requiresSig: true},
+    {dir: 'src-tauri/target/release/bundle/deb', file: 'Vega_3.0.0_amd64.deb', kind: 'linux-deb', requiresSig: true},
+    {dir: 'src-tauri/target/release/bundle/rpm', file: 'Vega-3.0.0-1.x86_64.rpm', kind: 'linux-rpm', requiresSig: true},
   ],
   'windows-x64': [
-    {dir: 'src-tauri/target/release/bundle/nsis', file: 'Vega_3.0.0_x64-setup.exe', kind: 'windows-x64-nsis'},
+    {dir: 'src-tauri/target/release/bundle/nsis', file: 'Vega_3.0.0_x64-setup.exe', kind: 'windows-x64-nsis', requiresSig: true},
   ],
   'windows-arm64': [
-    {dir: 'src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis', file: 'Vega_3.0.0_arm64-setup.exe', kind: 'windows-arm64-nsis'},
+    {dir: 'src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis', file: 'Vega_3.0.0_arm64-setup.exe', kind: 'windows-arm64-nsis', requiresSig: true},
   ],
   'windows-store': [
     {dir: 'store-bundle', file: 'Vega_3.0.0_x64_arm64.msixbundle', kind: 'windows-msixbundle'},
   ],
 };
 
+const expectedFilesFor = entries =>
+  entries.flatMap(entry =>
+    entry.requiresSig
+      ? [
+          {kind: entry.kind, name: entry.file, content: `bytes:${entry.file}`},
+          {kind: `${entry.kind}-sig`, name: `${entry.file}.sig`, content: `sig:${entry.file}`},
+        ]
+      : [{kind: entry.kind, name: entry.file, content: `bytes:${entry.file}`}],
+  );
+
 const ALL_PLATFORM_ASSETS = [
   {id: 1, name: 'Vega_2.4.0_universal.dmg'},
-  {id: 2, name: 'Vega_2.4.0_amd64.AppImage'},
-  {id: 3, name: 'Vega_2.4.0_amd64.deb'},
-  {id: 4, name: 'Vega-2.4.0-1.x86_64.rpm'},
-  {id: 5, name: 'Vega_2.4.0_x64-setup.exe'},
-  {id: 6, name: 'Vega_2.4.0_arm64-setup.exe'},
-  {id: 7, name: 'Vega_2.4.0_x64_arm64.msixbundle'},
+  {id: 2, name: 'Vega_universal.app.tar.gz'},
+  {id: 3, name: 'Vega_universal.app.tar.gz.sig'},
+  {id: 4, name: 'Vega_2.4.0_amd64.AppImage'},
+  {id: 5, name: 'Vega_2.4.0_amd64.AppImage.sig'},
+  {id: 6, name: 'Vega_2.4.0_amd64.deb'},
+  {id: 7, name: 'Vega_2.4.0_amd64.deb.sig'},
+  {id: 8, name: 'Vega-2.4.0-1.x86_64.rpm'},
+  {id: 9, name: 'Vega-2.4.0-1.x86_64.rpm.sig'},
+  {id: 10, name: 'Vega_2.4.0_x64-setup.exe'},
+  {id: 11, name: 'Vega_2.4.0_x64-setup.exe.sig'},
+  {id: 12, name: 'Vega_2.4.0_arm64-setup.exe'},
+  {id: 13, name: 'Vega_2.4.0_arm64-setup.exe.sig'},
+  {id: 14, name: 'Vega_2.4.0_x64_arm64.msixbundle'},
 ];
 
 const withTempDir = async fn => {
@@ -57,7 +75,9 @@ const writeBundleFixture = (root, entries, version = '3.0.0') => {
     const dirPath = path.join(root, entry.dir);
     fs.mkdirSync(dirPath, {recursive: true});
     fs.writeFileSync(path.join(dirPath, entry.file), entry.content ?? `bytes:${entry.file}`);
-    fs.writeFileSync(path.join(dirPath, `${entry.file}.sig`), 'signature-should-be-ignored');
+    if (entry.requiresSig && !entry.skipSig) {
+      fs.writeFileSync(path.join(dirPath, `${entry.file}.sig`), entry.sigContent ?? `sig:${entry.file}`);
+    }
   }
 };
 
@@ -67,9 +87,9 @@ const runCollector = (cwd, platform, outDir) =>
 const writeCollectedDir = (root, platform, version = '3.0.0') => {
   const outDir = path.join(root, `out-${platform}`);
   fs.mkdirSync(outDir, {recursive: true});
-  const files = PLATFORM_FIXTURES[platform].map(entry => {
-    fs.writeFileSync(path.join(outDir, entry.file), `bytes:${entry.file}`);
-    return {kind: entry.kind, name: entry.file};
+  const files = expectedFilesFor(PLATFORM_FIXTURES[platform]).map(({kind, name, content}) => {
+    fs.writeFileSync(path.join(outDir, name), content);
+    return {kind, name};
   });
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({platform, version, files}, null, 2));
   return outDir;
@@ -166,26 +186,48 @@ const createContext = (sha = SHA) => ({
 });
 
 for (const [platform, entries] of Object.entries(PLATFORM_FIXTURES)) {
-  test(`collector collects ${platform} bundles, ignores .sig files, and writes manifest.json`, () =>
+  test(`collector collects ${platform} bundles and required .sig files and writes manifest.json`, () =>
     withTempDir(root => {
       writeBundleFixture(root, entries);
       const outDir = path.join(root, 'collected');
       const result = runCollector(root, platform, outDir);
       assert.equal(result.status, 0, result.stderr);
+      const expected = expectedFilesFor(entries);
       const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
       assert.deepEqual(manifest, {
         platform,
         version: '3.0.0',
-        files: entries.map(entry => ({kind: entry.kind, name: entry.file})),
+        files: expected.map(({kind, name}) => ({kind, name})),
       });
-      for (const entry of entries) {
-        assert.equal(fs.readFileSync(path.join(outDir, entry.file), 'utf8'), `bytes:${entry.file}`);
+      for (const file of expected) {
+        assert.equal(fs.readFileSync(path.join(outDir, file.name), 'utf8'), file.content);
+      }
+      for (const entry of entries.filter(item => !item.requiresSig)) {
         assert.equal(fs.existsSync(path.join(outDir, `${entry.file}.sig`)), false);
       }
     }));
 }
 
-test('collector rejects missing, empty, and ambiguous bundles', () =>
+test('collector renames the Tauri bundler macOS updater archive to Vega_universal.app.tar.gz', () =>
+  withTempDir(root => {
+    writeBundleFixture(root, [
+      {dir: 'src-tauri/target/universal-apple-darwin/release/bundle/dmg', file: 'Vega_3.0.0_universal.dmg'},
+      {dir: 'src-tauri/target/universal-apple-darwin/release/bundle/macos', file: 'Vega.app.tar.gz', requiresSig: true},
+    ]);
+    const outDir = path.join(root, 'collected');
+    const result = runCollector(root, 'macos', outDir);
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.files, [
+      {kind: 'macos-dmg', name: 'Vega_3.0.0_universal.dmg'},
+      {kind: 'macos-app-tar-gz', name: 'Vega_universal.app.tar.gz'},
+      {kind: 'macos-app-tar-gz-sig', name: 'Vega_universal.app.tar.gz.sig'},
+    ]);
+    assert.equal(fs.readFileSync(path.join(outDir, 'Vega_universal.app.tar.gz'), 'utf8'), 'bytes:Vega.app.tar.gz');
+    assert.equal(fs.readFileSync(path.join(outDir, 'Vega_universal.app.tar.gz.sig'), 'utf8'), 'sig:Vega.app.tar.gz');
+  }));
+
+test('collector rejects missing, empty, and ambiguous bundles and missing or empty .sig files', () =>
   withTempDir(root => {
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version: '3.0.0'}));
     const outDir = path.join(root, 'collected');
@@ -208,6 +250,20 @@ test('collector rejects missing, empty, and ambiguous bundles', () =>
     const ambiguous = runCollector(root, 'macos', outDir);
     assert.notEqual(ambiguous.status, 0);
     assert.match(ambiguous.stderr, /found 2/);
+
+    writeBundleFixture(root, [
+      {dir: 'src-tauri/target/release/bundle/nsis', file: 'Vega_3.0.0_x64-setup.exe', requiresSig: true, skipSig: true},
+    ]);
+    const missingSig = runCollector(root, 'windows-x64', outDir);
+    assert.notEqual(missingSig.status, 0);
+    assert.match(missingSig.stderr, /Missing windows-x64-nsis signature/);
+
+    writeBundleFixture(root, [
+      {dir: 'src-tauri/target/release/bundle/nsis', file: 'Vega_3.0.0_x64-setup.exe', requiresSig: true, sigContent: ''},
+    ]);
+    const emptySig = runCollector(root, 'windows-x64', outDir);
+    assert.notEqual(emptySig.status, 0);
+    assert.match(emptySig.stderr, /Empty windows-x64-nsis signature/);
   }));
 
 for (const [platform, entries] of Object.entries(PLATFORM_FIXTURES)) {
@@ -215,8 +271,9 @@ for (const [platform, entries] of Object.entries(PLATFORM_FIXTURES)) {
     withTempDir(async root => {
       const artifactDirectory = writeCollectedDir(root, platform);
       const {github, calls, getAssets} = createMockGithub({tagExists: true});
+      const expectedFiles = expectedFilesFor(entries);
       const expectedDeleted = ALL_PLATFORM_ASSETS
-        .filter(asset => entries.some(entry => entry.file.replace('3.0.0', '2.4.0') === asset.name))
+        .filter(asset => expectedFiles.some(file => file.name.replace('3.0.0', '2.4.0') === asset.name))
         .map(asset => asset.id);
       const expectedPreserved = ALL_PLATFORM_ASSETS
         .filter(asset => !expectedDeleted.includes(asset.id))
@@ -236,10 +293,18 @@ for (const [platform, entries] of Object.entries(PLATFORM_FIXTURES)) {
         calls.filter(([name]) => name === 'deleteReleaseAsset').map(([, args]) => args.asset_id),
         expectedDeleted,
       );
+      const uploads = calls.filter(([name]) => name === 'uploadReleaseAsset').map(([, args]) => args);
       assert.deepEqual(
-        calls.filter(([name]) => name === 'uploadReleaseAsset').map(([, args]) => args.name),
-        entries.map(entry => entry.file),
+        uploads.map(args => args.name),
+        expectedFiles.map(file => file.name),
       );
+      for (const upload of uploads) {
+        if (upload.name.endsWith('.sig')) {
+          assert.equal(upload.headers['content-type'], 'application/octet-stream');
+        } else if (upload.name.endsWith('.app.tar.gz')) {
+          assert.equal(upload.headers['content-type'], 'application/gzip');
+        }
+      }
       for (const preserved of expectedPreserved) {
         assert.ok(getAssets().some(item => item.name === preserved), `Expected preserved asset ${preserved}`);
       }
@@ -356,12 +421,18 @@ test('updater rejects missing or empty files before mutating existing draft asse
       version: '3.0.0',
       files: [
         {kind: 'linux-appimage', name: 'Vega_3.0.0_amd64.AppImage'},
+        {kind: 'linux-appimage-sig', name: 'Vega_3.0.0_amd64.AppImage.sig'},
         {kind: 'linux-deb', name: 'Vega_3.0.0_amd64.deb'},
+        {kind: 'linux-deb-sig', name: 'Vega_3.0.0_amd64.deb.sig'},
         {kind: 'linux-rpm', name: 'Vega-3.0.0-1.x86_64.rpm'},
+        {kind: 'linux-rpm-sig', name: 'Vega-3.0.0-1.x86_64.rpm.sig'},
       ],
     }));
     fs.writeFileSync(path.join(missingDir, 'Vega_3.0.0_amd64.AppImage'), 'ok');
+    fs.writeFileSync(path.join(missingDir, 'Vega_3.0.0_amd64.AppImage.sig'), 'sig');
     fs.writeFileSync(path.join(missingDir, 'Vega_3.0.0_amd64.deb'), 'ok');
+    fs.writeFileSync(path.join(missingDir, 'Vega_3.0.0_amd64.deb.sig'), 'sig');
+    fs.writeFileSync(path.join(missingDir, 'Vega-3.0.0-1.x86_64.rpm.sig'), 'sig');
 
     const {github, calls} = createMockGithub();
     await assert.rejects(
@@ -406,10 +477,11 @@ test('updater retries transient upload failures and cleans up partial assets', (
       retryDelayMs: 0,
     });
 
-    assert.equal(calls.filter(([name]) => name === 'uploadReleaseAsset').length, 2);
+    assert.equal(calls.filter(([name]) => name === 'uploadReleaseAsset').length, 3);
     assert.deepEqual(
       calls.filter(([name]) => name === 'deleteReleaseAsset').map(([, args]) => args.asset_id),
-      [5, 1000],
+      [10, 1000, 11],
     );
     assert.equal(getAssets().filter(item => item.name === 'Vega_3.0.0_x64-setup.exe').length, 1);
+    assert.equal(getAssets().filter(item => item.name === 'Vega_3.0.0_x64-setup.exe.sig').length, 1);
   }));

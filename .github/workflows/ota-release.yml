@@ -1,0 +1,238 @@
+name: Desktop OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Target OTA channel'
+        required: true
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - beta
+          - internal
+      release_notes:
+        description: 'Release notes shown to users before installing'
+        required: false
+        default: ''
+        type: string
+      min_binary_version:
+        description: 'Minimum compatible native desktop version (defaults to package.json version)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Build and sign without publishing a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# Runs for one channel are serialized so an older run can never finish after
+# a newer one and leave its older pointer live.
+concurrency:
+  group: desktop-ota-release-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  desktop-ota-release:
+    runs-on: ubuntu-latest
+    environment: ota-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      CI: '1'
+      OTA_REPO: vega-org/vega-ota
+      VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY || secrets.TMDB_API_KEY }}
+      VITE_PROXY_API_URL: ${{ secrets.VITE_PROXY_API_URL || secrets.PROXY_API_URL }}
+      VITE_TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID || secrets.TRAKT_CLIENT_ID }}
+      VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID || secrets.ANILIST_CLIENT_ID }}
+      VITE_MAL_CLIENT_ID: ${{ vars.MAL_CLIENT_ID || secrets.MAL_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Read desktop OTA metadata
+        id: meta
+        env:
+          OTA_CHANNEL: ${{ inputs.channel }}
+          OTA_MIN_BINARY_VERSION_INPUT: ${{ inputs.min_binary_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const runtimeVersion = fs.readFileSync('src-tauri/ota-runtime-version.txt', 'utf8').trim();
+          const appVersion = String(JSON.parse(fs.readFileSync('package.json', 'utf8')).version || '').trim();
+          const minBinaryVersion = String(process.env.OTA_MIN_BINARY_VERSION_INPUT || '').trim() || appVersion;
+          const channel = String(process.env.OTA_CHANNEL || 'stable').trim().toLowerCase();
+          const sha = String(process.env.GITHUB_SHA || '').trim();
+          const shortSha = sha.slice(0, 7);
+          const runNumber = String(process.env.GITHUB_RUN_NUMBER || '0').trim();
+          if (!runtimeVersion || !appVersion || !shortSha || Number(runNumber) <= 0) {
+            throw new Error('Missing runtimeVersion, appVersion, GITHUB_SHA, or valid GITHUB_RUN_NUMBER');
+          }
+          if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(minBinaryVersion)) {
+            throw new Error(`Invalid min_binary_version: ${minBinaryVersion}`);
+          }
+          const lines = [
+            `runtime_version=${runtimeVersion}`,
+            `app_version=${appVersion}`,
+            `min_binary_version=${minBinaryVersion}`,
+            `short_sha=${shortSha}`,
+            `sequence=${runNumber}`,
+            `release_tag=ota-desktop-${channel}-${runtimeVersion}-${shortSha}-${runNumber}`,
+            `pointer_tag=ota-desktop-latest-${channel}-${runtimeVersion}`,
+          ];
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`, 'utf8');
+          EOF
+
+      - name: Build desktop frontend
+        run: npm run build
+
+      - name: Package and sign desktop OTA bundle
+        env:
+          DESKTOP_OTA_PRIVATE_KEY: ${{ secrets.DESKTOP_OTA_PRIVATE_KEY }}
+          DESKTOP_OTA_KEY_PASSWORD: ${{ secrets.DESKTOP_OTA_KEY_PASSWORD }}
+          FALLBACK_TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          FALLBACK_TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+          OTA_RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          OTA_RUNTIME_VERSION: ${{ steps.meta.outputs.runtime_version }}
+          OTA_APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          OTA_MIN_BINARY_VERSION: ${{ steps.meta.outputs.min_binary_version }}
+          OTA_SEQUENCE: ${{ steps.meta.outputs.sequence }}
+          OTA_CHANNEL: ${{ inputs.channel }}
+          OTA_RELEASE_NOTES: ${{ inputs.release_notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${DESKTOP_OTA_PRIVATE_KEY:-}" ]; then
+            export TAURI_SIGNING_PRIVATE_KEY="$DESKTOP_OTA_PRIVATE_KEY"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${DESKTOP_OTA_KEY_PASSWORD:-}"
+          else
+            export TAURI_SIGNING_PRIVATE_KEY="${FALLBACK_TAURI_PRIVATE_KEY:-}"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${FALLBACK_TAURI_KEY_PASSWORD:-}"
+          fi
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing DESKTOP_OTA_PRIVATE_KEY or TAURI_PRIVATE_KEY secret}"
+          node scripts/ota/build-desktop-ota.mjs \
+            --dist-dir dist \
+            --out-dir dist-ota-release \
+            --commit-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID"
+
+      - name: Attest build provenance
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist-ota-release/ota-manifest.json
+            dist-ota-release/ota-manifest.json.sig
+            dist-ota-release/pointer-desktop.json
+            dist-ota-release/vega-desktop-ota-*.tar.gz
+
+      - name: Publish immutable desktop OTA release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.OTA_REPO_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          OTA_CHANNEL: ${{ inputs.channel }}
+          OTA_RELEASE_NOTES: ${{ inputs.release_notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Missing OTA_REPO_TOKEN secret in ota-release environment}"
+          PRERELEASE_FLAG=""
+          if [ "$OTA_CHANNEL" != "stable" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          NOTES="Transparent desktop OTA update built from commit [${SHORT_SHA}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) in [Workflow Run #${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+          if [ -n "$OTA_RELEASE_NOTES" ]; then
+            NOTES="${OTA_RELEASE_NOTES}"$'\n\n'"${NOTES}"
+          fi
+          gh release create "$RELEASE_TAG" \
+            dist-ota-release/ota-manifest.json \
+            dist-ota-release/ota-manifest.json.sig \
+            dist-ota-release/pointer-desktop.json \
+            dist-ota-release/vega-desktop-ota-*.tar.gz \
+            dist-ota-release/vega-desktop-ota-*.tar.gz.sig \
+            --repo "$OTA_REPO" \
+            --title "Desktop OTA ${RELEASE_TAG} (${OTA_CHANNEL})" \
+            --notes "$NOTES" \
+            --target main \
+            --latest=false \
+            $PRERELEASE_FLAG
+
+      - name: Update desktop channel pointer release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.OTA_REPO_TOKEN }}
+          POINTER_TAG: ${{ steps.meta.outputs.pointer_tag }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RUNTIME_VERSION: ${{ steps.meta.outputs.runtime_version }}
+          OTA_CHANNEL: ${{ inputs.channel }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Missing OTA_REPO_TOKEN secret in ota-release environment}"
+          PRERELEASE_FLAG=""
+          if [ "$OTA_CHANNEL" != "stable" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          NOTES="Latest desktop ${OTA_CHANNEL} OTA manifest pointer for runtime \`${RUNTIME_VERSION}\` -> [${RELEASE_TAG}](${GITHUB_SERVER_URL}/${OTA_REPO}/releases/tag/${RELEASE_TAG}) (source commit [${SHORT_SHA}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}))."
+          if gh release view "$POINTER_TAG" --repo "$OTA_REPO" >/dev/null 2>&1; then
+            EXISTING_DIR="$(mktemp -d)"
+            if gh release download "$POINTER_TAG" --repo "$OTA_REPO" --pattern pointer-desktop.json --dir "$EXISTING_DIR" >/dev/null 2>&1; then
+              set +e
+              EXISTING_POINTER="$EXISTING_DIR/pointer-desktop.json" NEW_POINTER="dist-ota-release/pointer-desktop.json" node <<'EOF'
+          const fs = require('node:fs');
+          const read = file => JSON.parse(JSON.parse(fs.readFileSync(file, 'utf8')).manifest);
+          const existing = read(process.env.EXISTING_POINTER);
+          const next = read(process.env.NEW_POINTER);
+          if (Number(existing.sequence) >= Number(next.sequence)) {
+            console.log(`::warning::Pointer already at sequence ${existing.sequence} (${existing.id}); not replacing it with older sequence ${next.sequence}.`);
+            process.exit(3);
+          }
+          EOF
+              GUARD_STATUS=$?
+              set -e
+              if [ "$GUARD_STATUS" -eq 3 ]; then
+                echo "Skipping pointer update; the immutable release ${RELEASE_TAG} was still published."
+                exit 0
+              elif [ "$GUARD_STATUS" -ne 0 ]; then
+                echo "::error::Could not compare the existing pointer-desktop.json with the new one."
+                exit "$GUARD_STATUS"
+              fi
+            fi
+            gh release edit "$POINTER_TAG" --repo "$OTA_REPO" --notes "$NOTES" --latest=false
+            gh release upload "$POINTER_TAG" \
+              dist-ota-release/pointer-desktop.json \
+              dist-ota-release/ota-manifest.json.sig \
+              dist-ota-release/ota-manifest.json \
+              --repo "$OTA_REPO" \
+              --clobber
+          else
+            gh release create "$POINTER_TAG" \
+              dist-ota-release/pointer-desktop.json \
+              dist-ota-release/ota-manifest.json.sig \
+              dist-ota-release/ota-manifest.json \
+              --repo "$OTA_REPO" \
+              --title "Desktop OTA Latest (${OTA_CHANNEL} · ${RUNTIME_VERSION})" \
+              --notes "$NOTES" \
+              --target main \
+              --latest=false \
+              $PRERELEASE_FLAG
+          fi

@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { isNonRetryableProviderError } from "./services/providerErrors";
 
 // Enhanced query client with optimal configurations
 export const queryClient = new QueryClient({
@@ -6,7 +7,7 @@ export const queryClient = new QueryClient({
     queries: {
       // Retry configuration
       retry: (failureCount, error) => {
-        if (error.name === "AbortError") {
+        if (isNonRetryableProviderError(error)) {
           return false;
         }
         if (error.message?.includes("WAF")) {

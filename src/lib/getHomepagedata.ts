@@ -1,6 +1,7 @@
 import { Content } from "./zustand/contentStore";
 import { Post } from "./providers/types";
 import { providerManager } from "./services/ProviderManager";
+import { isProviderLimitError } from "./services/providerErrors";
 
 export interface HomePageData {
   title: string;
@@ -50,6 +51,7 @@ export const getHomePageDataOptimized = async (
         Posts: [],
         filter: item.filter,
         error: error instanceof Error ? error.message : "Unknown error",
+        isLimitError: isProviderLimitError(error),
       };
     }
   });
@@ -61,17 +63,29 @@ export const getHomePageDataOptimized = async (
   const homePageData: HomePageData[] = [];
   let successCount = 0;
   let failureCount = 0;
+  let limitFailureCount = 0;
+  let firstLimitMessage: string | undefined;
 
   results.forEach((result, index) => {
     if (result.status === "fulfilled") {
-      homePageData.push(result.value);
-      if (result.value.error !== undefined) {
+      const { isLimitError, ...entry } = result.value;
+      homePageData.push(entry);
+      if (entry.error !== undefined) {
         failureCount++;
-      } else if (result.value.Posts.length > 0) {
+        if (isLimitError) {
+          limitFailureCount++;
+          firstLimitMessage ??= entry.error;
+        }
+      } else if (entry.Posts.length > 0) {
         successCount++;
       }
     } else {
       failureCount++;
+      const message = result.reason?.message || "Failed to load";
+      if (isProviderLimitError(result.reason)) {
+        limitFailureCount++;
+        firstLimitMessage ??= message;
+      }
       console.error(
         `Failed to process catalog ${catalogs[index].title}:`,
         result.reason,
@@ -82,7 +96,7 @@ export const getHomePageDataOptimized = async (
         title: catalogs[index].title,
         Posts: [],
         filter: catalogs[index].filter,
-        error: result.reason?.message || "Failed to load",
+        error: message,
       });
     }
   });
@@ -93,6 +107,13 @@ export const getHomePageDataOptimized = async (
 
   // Ensure we have at least some data
   if (successCount === 0) {
+    if (limitFailureCount > 0 && limitFailureCount === failureCount) {
+      const error = new Error(
+        firstLimitMessage || "Failed to load any content categories",
+      );
+      error.name = "ProviderLimitError";
+      throw error;
+    }
     throw new Error("Failed to load any content categories");
   }
 

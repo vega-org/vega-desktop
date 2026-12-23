@@ -11,3 +11,10 @@ export const getErrorMessage = (error: unknown, fallback = "Unknown error") => {
     return fallback;
   }
 };
+
+export const isProviderLimitError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "ProviderLimitError";
+
+export const isNonRetryableProviderError = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === "AbortError" || error.name === "ProviderLimitError");

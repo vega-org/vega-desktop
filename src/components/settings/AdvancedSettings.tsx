@@ -12,6 +12,7 @@ import {
 import { toast } from "../../lib/zustand/toastStore";
 import { FocusableButton } from "../layout/FocusableButton";
 import { Switch } from "../ui/switch";
+import { OtaSettingsSection } from "./OtaSettingsSection";
 
 interface AdvancedSettingsProps {
   internalUnlocked: boolean;
@@ -23,7 +24,11 @@ export const AdvancedSettings: React.FC<AdvancedSettingsProps> = ({
   const webosVersion = getWebosUpdateVersion();
   const isTauri = isTauriRuntime();
   const isMsStore = import.meta.env?.VITE_IS_MS_STORE === "true";
+  const isAndroid =
+    typeof navigator !== "undefined" &&
+    navigator.userAgent.toLowerCase().includes("android");
   const showUpdaterSettings = (isTauri && !isMsStore) || Boolean(webosVersion);
+  const showOtaSettings = isTauri && !isMsStore && !isAndroid;
 
   const [autoInstallUpdates, setAutoInstallUpdates] = useState<boolean>(() =>
     settingsStorage.isAutoDownloadEnabled(),
@@ -156,6 +161,8 @@ export const AdvancedSettings: React.FC<AdvancedSettingsProps> = ({
           </div>
         </section>
       )}
+
+      {showOtaSettings && <OtaSettingsSection />}
 
       {isTauri && (
         <section className="settings-group">

@@ -1986,7 +1986,11 @@ async fn hw_h264_encoder(ffmpeg_path: &Path) -> Option<&'static str> {
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
                 let works = matches!(
-                    tokio::time::timeout(std::time::Duration::from_secs(3), cmd.status()).await,
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        crate::process_guard::tokio_status(&mut cmd),
+                    )
+                    .await,
                     Ok(Ok(status)) if status.success()
                 );
                 if works {
@@ -2280,7 +2284,7 @@ async fn handle_remux(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = crate::process_guard::spawn_tokio(&mut cmd).map_err(|e| {
         vlog_warn!("[remux] Failed to spawn FFmpeg: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;

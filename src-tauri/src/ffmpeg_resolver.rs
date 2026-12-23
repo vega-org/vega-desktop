@@ -247,10 +247,12 @@ pub fn resolve_binary(base_name: &str, env_var: &str) -> Result<PathBuf, String>
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let check_cmd = command.arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let check_cmd = crate::process_guard::std_status(
+        command
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
 
     if let Ok(status) = check_cmd {
         if status.success() {

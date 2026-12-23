@@ -8,6 +8,7 @@ import {mergeImportedIds} from '../importedIds';
 import {useEffect} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {providerManager} from '../services/ProviderManager';
+import {isNonRetryableProviderError} from '../services/providerErrors';
 import {cacheStorage} from '../storage';
 import axios from 'axios';
 
@@ -38,7 +39,8 @@ export const useContentInfo = (link: string, providerValue: string, enabled = tr
     enabled: enabled && !!link && !!providerValue,
     staleTime: 0,
     gcTime: 60 * 60 * 1000, // 1 hour
-    retry: 2,
+    retry: (failureCount, error) =>
+      !isNonRetryableProviderError(error) && failureCount < 2,
     initialData: () => {
       if (!enabled) return undefined;
       const cached =

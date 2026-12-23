@@ -51,6 +51,8 @@ export enum SettingsKeys {
   UPDATE_CHANNEL = "updateChannel",
   INTERNAL_CHANNEL_UNLOCKED = "internalChannelUnlocked",
   SKIPPED_UPDATE_VERSION = "skippedUpdateVersion",
+  OTA_UPDATES_ENABLED = "otaUpdatesEnabled",
+  SKIPPED_OTA_ID = "skippedOtaId",
 
   // Player settings
   SHOW_MEDIA_CONTROLS = "showMediaControls",
@@ -376,6 +378,27 @@ export class SettingsStorage {
       return;
     }
     mainStorage.setString(SettingsKeys.SKIPPED_UPDATE_VERSION, normalized);
+  }
+
+  isOtaUpdatesEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.OTA_UPDATES_ENABLED, true);
+  }
+
+  setOtaUpdatesEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.OTA_UPDATES_ENABLED, enabled);
+  }
+
+  getSkippedOtaId(): string {
+    return mainStorage.getString(SettingsKeys.SKIPPED_OTA_ID) || "";
+  }
+
+  setSkippedOtaId(id: string): void {
+    const normalized = id.trim();
+    if (!normalized) {
+      mainStorage.delete(SettingsKeys.SKIPPED_OTA_ID);
+      return;
+    }
+    mainStorage.setString(SettingsKeys.SKIPPED_OTA_ID, normalized);
   }
 
   // Player settings

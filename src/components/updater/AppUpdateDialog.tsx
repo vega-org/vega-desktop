@@ -36,8 +36,17 @@ const STAGE_TITLES = {
   error: 'Update Failed',
 } as const;
 
+const OTA_STAGE_TITLES = {
+  available: 'OTA Update Available',
+  downloading: 'Downloading OTA Update',
+  installing: 'Staging OTA Update',
+  installed: 'Update Ready',
+  error: 'OTA Update Failed',
+} as const;
+
 export const AppUpdateDialog: React.FC = () => {
   const {
+    kind,
     stage,
     currentVersion,
     targetVersion,
@@ -49,9 +58,10 @@ export const AppUpdateDialog: React.FC = () => {
     restoreFocusKey,
   } = useAppUpdateStore();
 
+  const isOta = kind === 'ota';
   const isOpen = stage !== 'idle';
   const canDirectUpdate =
-    canAutoDownload && settingsStorage.isAutoDownloadEnabled();
+    isOta || (canAutoDownload && settingsStorage.isAutoDownloadEnabled());
   const isBusyStage = stage === 'downloading' || stage === 'installing' || (mandatory && stage === 'available');
 
   const preferredChildFocusKey =
@@ -84,12 +94,13 @@ export const AppUpdateDialog: React.FC = () => {
 
   if (!isOpen) return null;
 
-  const currentLabel = formatVersionLabel(currentVersion);
-  const targetLabel = formatVersionLabel(targetVersion);
+  const currentLabel = isOta ? currentVersion : formatVersionLabel(currentVersion);
+  const targetLabel = isOta ? targetVersion : formatVersionLabel(targetVersion);
   const versionSummary =
     currentLabel && targetLabel && currentLabel !== targetLabel
       ? `${currentLabel} -> ${targetLabel}`
       : targetLabel || currentLabel;
+  const stageTitles = isOta ? OTA_STAGE_TITLES : STAGE_TITLES;
 
   const renderStageIcon = () => {
     switch (stage) {
@@ -142,7 +153,7 @@ export const AppUpdateDialog: React.FC = () => {
                   {renderStageIcon()}
                 </span>
                 <div className="app-update-heading">
-                  <Dialog.Title>{mandatory && stage === 'available' ? 'Update required' : STAGE_TITLES[stage]}</Dialog.Title>
+                  <Dialog.Title>{mandatory && stage === 'available' ? 'Update required' : stageTitles[stage]}</Dialog.Title>
                   {versionSummary && (
                     <span className="app-update-version-pill">
                       {versionSummary}
@@ -165,11 +176,15 @@ export const AppUpdateDialog: React.FC = () => {
             {stage === 'available' && (
               <>
                 <Dialog.Description className="app-update-subtitle">
-                  {canDirectUpdate
-                    ? 'A new version of Vega is ready to install.'
-                    : 'Open the release page to update Vega.'}
+                  {isOta
+                    ? 'A verified JS & UI update is ready to install without reinstalling Vega.'
+                    : canDirectUpdate
+                      ? 'A new version of Vega is ready to install.'
+                      : 'Open the release page to update Vega.'}
                 </Dialog.Description>
-                <div className="app-update-notes-label">What&apos;s New</div>
+                <div className="app-update-notes-label">
+                  {isOta ? 'Details & Verification' : "What's New"}
+                </div>
                 <div className="app-update-notes" tabIndex={0}>
                   <ReleaseNotesMarkdown markdown={releaseNotes} />
                 </div>
@@ -181,14 +196,14 @@ export const AppUpdateDialog: React.FC = () => {
                         focusKey="APP_UPDATE_SKIP"
                         onClick={skipAppUpdateVersion}
                       >
-                        Skip this version
+                        {isOta ? 'Skip' : 'Skip this version'}
                       </FocusableButton>
                       <FocusableButton
                         className="dialog-text-button"
                         focusKey="APP_UPDATE_LATER"
                         onClick={cancelOrDismissAppUpdate}
                       >
-                        Later
+                        {isOta ? 'Cancel' : 'Later'}
                       </FocusableButton>
                     </>
                   )}
@@ -250,7 +265,9 @@ export const AppUpdateDialog: React.FC = () => {
             {stage === 'installing' && (
               <>
                 <Dialog.Description className="app-update-subtitle">
-                  Installing Vega {targetLabel || targetVersion}...
+                  {isOta
+                    ? `Staging ${targetLabel || targetVersion}...`
+                    : `Installing Vega ${targetLabel || targetVersion}...`}
                 </Dialog.Description>
                 <div className="app-update-progress-section">
                   <div
@@ -259,7 +276,7 @@ export const AppUpdateDialog: React.FC = () => {
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={100}
-                    aria-label="Installing update"
+                    aria-label={isOta ? 'Staging OTA update' : 'Installing update'}
                   >
                     <div
                       className="app-update-progress-fill"
@@ -267,7 +284,9 @@ export const AppUpdateDialog: React.FC = () => {
                     />
                   </div>
                   <p className="app-update-installing-note">
-                    Vega will restart automatically once installation finishes.
+                    {isOta
+                      ? 'Saving the verified bundle for your next restart...'
+                      : 'Vega will restart automatically once installation finishes.'}
                   </p>
                 </div>
               </>
@@ -276,8 +295,9 @@ export const AppUpdateDialog: React.FC = () => {
             {stage === 'installed' && (
               <>
                 <Dialog.Description className="app-update-subtitle">
-                  Vega {targetLabel || targetVersion} has been installed.
-                  Restart Vega to finish updating.
+                  {isOta
+                    ? 'Restart Vega to apply the update now, or it will apply on your next launch.'
+                    : `Vega ${targetLabel || targetVersion} has been installed. Restart Vega to finish updating.`}
                 </Dialog.Description>
                 <div className="extensions-dialog-actions">
                   <FocusableButton

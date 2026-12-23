@@ -7,7 +7,7 @@ import { extensionManager } from "./ExtensionManager";
 import { extensionStorage } from "../storage/extensionStorage";
 import { getSourceRequestHeaders } from "./sourceRequests";
 import { getProviderFilesUrl } from "../utils/helpers";
-import { getErrorMessage } from "./providerErrors";
+import { getErrorMessage, isProviderLimitError } from "./providerErrors";
 import {
   getProviderPrefix,
   getScopedKvKey,
@@ -23,6 +23,12 @@ import {getProviderEngine} from './providerEngine';
 const MAX_PROVIDER_STATE_SIZE = 1_000_000;
 const MAX_KV_KEY_LENGTH = 256;
 const MAX_KV_VALUE_BYTES = 1_000_000;
+
+const createProviderLimitError = (message: string): Error => {
+  const error = new Error(message);
+  error.name = 'ProviderLimitError';
+  return error;
+};
 
 /** Module code and the source author it came from. */
 interface ProviderCode {
@@ -174,7 +180,7 @@ export class ProviderManager {
         let inFlight = 0;
         const timeout = window.setTimeout(() => {
           cleanup();
-          reject(new Error(`Provider ${providerValue} timed out`));
+          reject(createProviderLimitError(`Provider ${providerValue} timed out`));
         }, 120_000);
         const cleanup = () => {
           rpcController.abort();
@@ -196,7 +202,7 @@ export class ProviderManager {
           const message = event.data;
           if (!message || message.token !== token) return;
           if (message.type === "rpc") {
-            if (++rpcCount > 256 || inFlight >= 16) {cleanup(); reject(new Error('Provider request limit exceeded')); return;}
+            if (++rpcCount > 256 || inFlight >= 16) {cleanup(); reject(createProviderLimitError('Provider request limit exceeded')); return;}
             inFlight++;
             try {
               const result = await this.handleRpc(
@@ -206,12 +212,22 @@ export class ProviderManager {
                 message.args,
                 rpcController.signal,
               );
-              worker.postMessage({
-                type: "rpc-result",
-                token,
-                id: message.id,
-                result,
-              });
+              const transfer: Transferable[] =
+                result &&
+                typeof result === "object" &&
+                "data" in result &&
+                result.data instanceof ArrayBuffer
+                  ? [result.data]
+                  : [];
+              worker.postMessage(
+                {
+                  type: "rpc-result",
+                  token,
+                  id: message.id,
+                  result,
+                },
+                transfer,
+              );
             } catch (error) {
               worker.postMessage({
                 type: "rpc-result",
@@ -224,8 +240,13 @@ export class ProviderManager {
           }
           if (message.type === "result") {
             try {
-              if (message.error) reject(new Error(message.error));
-              else {
+              if (message.error) {
+                reject(
+                  message.limitExceeded
+                    ? createProviderLimitError(message.error)
+                    : new Error(message.error),
+                );
+              } else {
                 this.saveProviderState(scope, message.state);
                 resolve(message.result as T);
               }
@@ -348,6 +369,7 @@ export class ProviderManager {
       return Array.isArray(catalog) ? catalog : [];
     } catch (error) {
       signal?.throwIfAborted();
+      if (isProviderLimitError(error)) throw error;
       console.error("Error loading catalog:", error);
       console.error("Module content:", catalogModule);
       throw new Error(
@@ -398,6 +420,7 @@ export class ProviderManager {
       };
     } catch (error) {
       signal?.throwIfAborted();
+      if (isProviderLimitError(error)) throw error;
       console.error("Error loading catalog and genres:", error);
       throw new Error(
         getErrorMessage(
@@ -431,6 +454,7 @@ export class ProviderManager {
       }
       return Array.isArray(genres) ? genres : [];
     } catch (error) {
+      if (isProviderLimitError(error)) throw error;
       console.error("Error loading genres:", error);
       console.error("Module content:", catalogModule);
       throw new Error(
@@ -481,6 +505,7 @@ export class ProviderManager {
       );
     } catch (error) {
       signal.throwIfAborted();
+      if (isProviderLimitError(error)) throw error;
       console.error("Error in posts function:", error);
       throw new Error(
         getErrorMessage(
@@ -558,7 +583,11 @@ export class ProviderManager {
         signal,
       );
     } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+      if (
+        signal?.aborted ||
+        (error instanceof Error &&
+          (error.name === "AbortError" || error.name === "ProviderLimitError"))
+      ) {
         throw error;
       }
       console.error("Error in search posts function:", error);
@@ -597,7 +626,11 @@ export class ProviderManager {
         signal,
       );
     } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+      if (
+        signal?.aborted ||
+        (error instanceof Error &&
+          (error.name === "AbortError" || error.name === "ProviderLimitError"))
+      ) {
         throw error;
       }
       console.error("Error in meta data function:", error);
@@ -655,6 +688,7 @@ export class ProviderManager {
         : streams;
     } catch (error) {
       console.error("Error in stream function:", error);
+      if (error instanceof Error) throw error;
       throw new Error(
         getErrorMessage(
           error,
@@ -728,7 +762,11 @@ export class ProviderManager {
         signal,
       );
     } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+      if (
+        signal?.aborted ||
+        (error instanceof Error &&
+          (error.name === "AbortError" || error.name === "ProviderLimitError"))
+      ) {
         throw error;
       }
       console.error("Error in episodes function:", error);

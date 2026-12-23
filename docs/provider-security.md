@@ -10,7 +10,8 @@ provider source is bundled or installed by these changes.
 
 `providerSandbox.worker.ts` contains trusted transport. Provider code, Axios,
 Cheerio, timers, URL/base64 helpers and provider state live in the VM's separate
-heap. Only JSON strings cross the VM boundary. Functions exposed through QuickJS
+heap. RPC metadata crosses as JSON. The worker copies response bodies into
+VM-owned ArrayBuffers without exposing host objects. Functions exposed through QuickJS
 are VM functions; their constructors/prototypes cannot recover browser globals.
 There is no module loader, browser DOM, native fetch, WebSocket, browser cookie
 store, filesystem or extension API in that environment. Provider `fetch` and Axios
@@ -21,9 +22,13 @@ not a full browser environment. DOM, browser storage, streaming bodies, FormData
 Blob and arbitrary browser-module imports are not exposed. Providers requiring
 additional APIs need explicit VM implementations rather than host object access.
 
-The VM has a 128 MiB allocation limit, 512 KiB stack limit and five seconds of
-execution budget across evaluation/job processing. The operation deadline is 120
-seconds, including network or user interaction. Cancellation terminates the
+Each worker supplies a fixed-maximum 256 MiB WebAssembly linear memory
+(`initial: 16 MiB`, `maximum: 256 MiB`) that hard-caps the QuickJS heap, SDK and
+imported response buffers together. The VM also sets a 128 MiB per-allocation
+limit and a 512 KiB stack limit. Active evaluation
+and job processing share a 20-second budget for getStream and a five-second budget
+for other operations. Network waits only count toward the overall deadline of 120
+seconds, which includes user interaction. Cancellation terminates the
 worker and cancels outstanding host operations where supported. Three operations
 may run concurrently; up to 32 wait for a slot. Each operation permits 16 pending
 requests and 256 total bridge operations. Timers and digest inputs are bounded.
@@ -134,6 +139,13 @@ automatic update from being applied. No provider or source is added by this
 setting, and uninstalls during an update remain effective.
 
 ## Validation
+
+Run `node scripts/setup-provider-sandbox.mjs` and then
+`node --test scripts/tests/provider-worker.test.mjs` for offline worker tests.
+Set `VEGA_PROVIDER_TEST_DIR` to a local directory containing
+`<name>/stream.js` builds to exercise all of them with synthetic inputs and
+mock HTTP 404 responses. The sweep checks resource failures. It reports
+provider errors separately because real links and site responses are absent.
 
 `npm run test:security` exercises destination checks, native redirect credential
 handling, module hashes, execution slots and the actual browser VM. The browser
