@@ -214,13 +214,41 @@
   border-radius: var(--rounded-md);
   background: var(--surface-container);
   box-shadow: 0 8px 32px rgb(0 0 0 / 55%);
-  opacity: 0;
+  animation: post-hover-preview-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  cursor: pointer;
+  transition: width 200ms ease, height 200ms ease, top 200ms ease, left 200ms ease;
+}
+
+/* Shimmer while the preview source is prepared and buffered. */
+.post-hover-preview.loading {
+  background:
+    linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 7%) 50%, transparent 70%)
+      var(--surface-container) 0 0 / 200% 100%;
+  animation:
+    post-hover-preview-in 180ms cubic-bezier(0.2, 0, 0, 1) both,
+    post-hover-preview-shimmer 1.2s linear infinite;
+}
+
+.post-hover-preview-status {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--on-surface-variant, rgb(255 255 255 / 70%));
+  font-size: 0.8125rem;
   pointer-events: none;
 }
 
-.post-hover-preview.ready {
-  opacity: 1;
-  pointer-events: auto;
+.post-hover-preview-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: post-hover-preview-spin 700ms linear infinite;
 }
 
 .post-hover-preview > :is(video, img) {
@@ -228,6 +256,37 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.post-hover-preview.ready > :is(video, img) {
+  opacity: 1;
+}
+
+@keyframes post-hover-preview-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes post-hover-preview-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@keyframes post-hover-preview-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-hover-preview,
+  .post-hover-preview.loading,
+  .post-hover-preview-spinner {
+    animation: none;
+  }
+  .post-hover-preview {
+    transition: none;
+  }
 }
 
 .post-card.tv-focus .post-image {
