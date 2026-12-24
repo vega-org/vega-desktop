@@ -44,11 +44,60 @@ export function useBrowserExtensionRequired() {
   return required;
 }
 
+function getAccessPromptOpener() {
+  try {
+    const host = getPlatformHost();
+    return host?.kind === 'browser-extension' && typeof host.openAccessPrompt === 'function'
+      ? host.openAccessPrompt
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function BrowserExtensionPrompt({open, onOpenChange, onSkip}: {open:boolean; onOpenChange:(open:boolean)=>void; onSkip?:()=>void}) {
   const extensionInstalled = isBrowserExtensionInstalled();
+  const [canOpenAccessPrompt, setCanOpenAccessPrompt] = useState(() => Boolean(getAccessPromptOpener()));
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setOpening(false);
+      setOpenError('');
+      return;
+    }
+    const sync = () => setCanOpenAccessPrompt(Boolean(getAccessPromptOpener()));
+    sync();
+    window.addEventListener('vega-platform-host-change', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.removeEventListener('vega-platform-host-change', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, [open]);
+
+  const handleOpenAccessPrompt = async () => {
+    const opener = getAccessPromptOpener();
+    if (!opener) return;
+    setOpening(true);
+    setOpenError('');
+    try {
+      await opener();
+    } catch (error) {
+      setOpenError(error instanceof Error && error.message
+        ? error.message
+        : 'Could not open the Vega extension window. Open it from your browser toolbar instead.');
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const {ref, DialogFocusProvider} = useDialogFocusBoundary({isOpen:open,
     focusKey:'BROWSER_EXTENSION_DIALOG',
-    preferredChildFocusKey: extensionInstalled ? 'BROWSER_EXTENSION_RELOAD' : 'BROWSER_EXTENSION_INSTALL',
+    preferredChildFocusKey: canOpenAccessPrompt
+      ? 'BROWSER_EXTENSION_ALLOW'
+      : extensionInstalled ? 'BROWSER_EXTENSION_RELOAD' : 'BROWSER_EXTENSION_INSTALL',
     restoreFocusKey:'EXTENSIONS_ADD_SOURCE'});
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
@@ -60,12 +109,27 @@ export function BrowserExtensionPrompt({open, onOpenChange, onSkip}: {open:boole
             <>
               <Dialog.Title>Allow website access in the Vega extension</Dialog.Title>
               <Dialog.Description>The Vega extension is installed, so Vega uses it instead of the hosted proxy. Grant website access to continue.</Dialog.Description>
-              <p style={{marginTop:16, lineHeight:1.6}}>Open the Vega extension popup, choose <strong>Allow all websites</strong>, approve the browser prompt, and reload Vega.</p>
+              {canOpenAccessPrompt ? (
+                <p style={{marginTop:16, lineHeight:1.6}}>Select <strong>Allow all websites</strong> below to open the Vega extension popup, then approve the browser prompt. This dialog closes automatically once access is granted.</p>
+              ) : (
+                <p style={{marginTop:16, lineHeight:1.6}}>Open the Vega extension popup, choose <strong>Allow all websites</strong>, approve the browser prompt, and reload Vega.</p>
+              )}
+              {openError && (
+                <p role="alert" style={{marginTop:12, color:'#ffb39f', lineHeight:1.5}}>{openError}</p>
+              )}
               <div className="extensions-dialog-actions" style={{flexWrap:'wrap'}}>
                 <FocusableButton focusKey="BROWSER_EXTENSION_CANCEL" className="dialog-text-button"
                   onClick={()=>onOpenChange(false)}>Cancel</FocusableButton>
-                <FocusableButton focusKey="BROWSER_EXTENSION_RELOAD" className="dialog-primary-button"
-                  onClick={()=>window.location.reload()}>Reload Vega</FocusableButton>
+                {canOpenAccessPrompt ? (
+                  <FocusableButton focusKey="BROWSER_EXTENSION_ALLOW" className="dialog-primary-button"
+                    disabled={opening}
+                    onClick={()=>{void handleOpenAccessPrompt();}}>
+                    {opening ? 'Opening…' : 'Allow all websites'}
+                  </FocusableButton>
+                ) : (
+                  <FocusableButton focusKey="BROWSER_EXTENSION_RELOAD" className="dialog-primary-button"
+                    onClick={()=>window.location.reload()}>Reload Vega</FocusableButton>
+                )}
               </div>
             </>
           ) : (

@@ -46,6 +46,7 @@ export interface PlatformHost {
   capabilities: HostCapabilities;
   request?: (request: HostRequest, signal: AbortSignal) => Promise<HostResponse>;
   verifyProvider?: (request: ProviderVerificationRequest, signal: AbortSignal) => Promise<ProviderVerificationResult>;
+  openAccessPrompt?: () => Promise<{opened?: boolean; reused?: boolean; alreadyGranted?: boolean; mode?: 'action-popup' | 'window'}>;
   /** Prepare the entire delivery chain, including child playlists and keys. */
   prepareMediaSource?: (source: MediaSourceDescriptor, streaming?: boolean) => Promise<MediaSourceDescriptor>;
   readHls?: (id: string, key: string, signal: AbortSignal) => Promise<{playlist?: string; text?: string; url?: string}>;
@@ -96,6 +97,7 @@ export function getPlatformHost(): PlatformHost | undefined {
       (host.capabilities.crossOriginMediaOrigin !== undefined && typeof host.capabilities.crossOriginMediaOrigin !== 'boolean') ||
       (host.request !== undefined && typeof host.request !== 'function') ||
       (host.verifyProvider !== undefined && typeof host.verifyProvider !== 'function') ||
+      (host.openAccessPrompt !== undefined && typeof host.openAccessPrompt !== 'function') ||
       (host.releaseMediaSource !== undefined && typeof host.releaseMediaSource !== 'function') ||
       (host.capabilities.mediaDelivery && typeof host.prepareMediaSource !== 'function')) {
     throw new Error('Unsupported Vega platform host bridge');

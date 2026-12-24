@@ -16,10 +16,19 @@ test('optional all-website access gates requests, grants from popup and cleans u
     expect(await worker.evaluate(origins=>chrome.permissions.contains({origins}),origins)).toBe(false);
     let page=await context.newPage();await page.goto('http://127.0.0.1:1427');
     await expect.poll(()=>page.evaluate(()=>window.vegaPlatformHost?.kind)).toBe('browser-extension');
-    await expect(page.getByRole('dialog', {name: 'Allow website access in the Vega extension'})).toBeVisible();
+    const accessDialog = page.getByRole('dialog', {name: 'Allow website access in the Vega extension'});
+    await expect(accessDialog).toBeVisible();
     const request=path=>page.evaluate(async url=>{try{return {value:await window.vegaPlatformHost.request({url,method:'GET',headers:[],redirect:'follow',credentials:'omit'},new AbortController().signal)};}catch(error){return {error:error.message};}},remote+path);
     expect((await request('/before')).error).toContain('Allow all websites');expect(requests).toEqual([]);
-    const popup=await context.newPage();await popup.goto(new URL('popup.html',worker.url()).href);
+    const accessUrl = new URL('popup.html?mode=access', worker.url()).href;
+    const popupUrl = new URL('popup.html', worker.url()).href;
+    await accessDialog.getByRole('button', {name: 'Allow all websites', exact: true}).click();
+    await expect.poll(async () => {
+      const contexts = await worker.evaluate(async () => (await chrome.runtime.getContexts({contextTypes: ['POPUP']})).length);
+      return contexts > 0 || context.pages().some(item => item.url() === accessUrl);
+    }).toBe(true);
+    const popup = context.pages().find(item => item.url() === accessUrl) || await context.newPage();
+    if (popup.url() !== accessUrl) await popup.goto(popupUrl);
     await expect(popup.getByRole('button',{name:'Allow all websites',exact:true})).toBeVisible();
     await popup.locator('body').screenshot({path:testInfo.outputPath('permission-needed.png')});
     // Simulate decline at Chrome's API boundary. Never click a native security

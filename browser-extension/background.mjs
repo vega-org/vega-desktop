@@ -5,7 +5,96 @@ import {verifyProvider, verificationTimeout} from './verification.mjs';
 import {hasAllWebsiteAccess, requireWebsiteAccess} from './access.mjs';
 
 const ports = new Set();
+const ACCESS_POPUP_PATH = 'popup.html?mode=access';
 let websiteAccess = false;
+let accessWindowId;
+let openingAccessWindow;
+
+async function findExistingAccessWindowId() {
+  const accessUrl = chrome.runtime.getURL(ACCESS_POPUP_PATH);
+  if (Number.isInteger(accessWindowId)) {
+    try {
+      const existing = await chrome.windows.get(accessWindowId);
+      if (existing?.id !== undefined) return existing.id;
+    } catch {
+      accessWindowId = undefined;
+    }
+  }
+  const tabs = await chrome.tabs.query({windowType: 'popup'});
+  const tab = tabs.find(item => (item.url === accessUrl || item.pendingUrl === accessUrl) && Number.isInteger(item.windowId));
+  if (tab) {
+    accessWindowId = tab.windowId;
+    return tab.windowId;
+  }
+  return undefined;
+}
+
+async function getCenteredPopupBounds(sourceTabId, width, height) {
+  try {
+    let anchor;
+    if (Number.isInteger(sourceTabId)) {
+      const tab = await chrome.tabs.get(sourceTabId);
+      if (Number.isInteger(tab?.windowId)) anchor = await chrome.windows.get(tab.windowId);
+    }
+    if (!anchor) anchor = await chrome.windows.getLastFocused({windowTypes: ['normal']});
+    if (anchor?.state !== 'minimized' &&
+        Number.isFinite(anchor?.left) && Number.isFinite(anchor?.top) &&
+        Number.isFinite(anchor?.width) && Number.isFinite(anchor?.height)) {
+      return {
+        left: Math.round(anchor.left + (anchor.width - width) / 2),
+        top: Math.round(anchor.top + (anchor.height - height) / 2),
+      };
+    }
+  } catch {}
+  return {};
+}
+
+async function tryOpenActionPopup(sourceTabId) {
+  if (typeof chrome.action?.openPopup !== 'function') return false;
+  try {
+    let windowId;
+    if (Number.isInteger(sourceTabId)) {
+      const tab = await chrome.tabs.get(sourceTabId);
+      windowId = tab?.windowId;
+    }
+    if (!Number.isInteger(windowId)) {
+      const win = await chrome.windows.getLastFocused({windowTypes: ['normal']});
+      windowId = win?.id;
+    }
+    if (!Number.isInteger(windowId)) return false;
+    await chrome.action.openPopup({windowId});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function openAccessWindow(sourceTabId) {
+  if (openingAccessWindow) return openingAccessWindow;
+  openingAccessWindow = (async () => {
+    // Prefer the real toolbar popup when the browser permits opening it.
+    if (await tryOpenActionPopup(sourceTabId)) return {opened: true, mode: 'action-popup'};
+    const existingId = await findExistingAccessWindowId();
+    if (existingId !== undefined) {
+      await chrome.windows.update(existingId, {focused: true});
+      return {opened: true, reused: true, mode: 'window'};
+    }
+    const width = 392;
+    const height = 620;
+    const position = await getCenteredPopupBounds(sourceTabId, width, height);
+    const created = await chrome.windows.create({
+      url: chrome.runtime.getURL(ACCESS_POPUP_PATH),
+      type: 'popup',
+      width,
+      height,
+      ...position,
+      focused: true,
+    });
+    accessWindowId = created?.id;
+    return {opened: true, mode: 'window'};
+  })().finally(() => {openingAccessWindow = undefined;});
+  return openingAccessWindow;
+}
 async function removeLegacyAccess() {
   // Earlier builds allowed users to connect arbitrary origins. Static app-only
   // content scripts now replace those registrations; saved providers stay intact.
@@ -72,7 +161,7 @@ chrome.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(message => {
     if (message?.type === 'cancel') {pending.get(message.id)?.abort(); return;}
     if (message?.type === 'renew') {void authorized.then(() => renew(owner)).catch(() => {}); return;}
-    if (!['request', 'prepare', 'hls', 'release', 'verify'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id)) return;
+    if (!['request', 'prepare', 'hls', 'release', 'verify', 'openAccessPrompt'].includes(message?.type) || typeof message.id !== 'string' || message.id.length > 100 || pending.has(message.id)) return;
     if (pending.size >= 16) {
       post({id: message.id, error: 'Too many simultaneous Vega extension operations. Try again when another request finishes.'});
       return;
@@ -83,6 +172,14 @@ chrome.runtime.onConnect.addListener(port => {
     void authorized.then(async () => {
       controller.signal.throwIfAborted();
       if (disconnected) throw new Error('Vega tab closed.');
+      if (message.type === 'openAccessPrompt') {
+        websiteAccess = await hasAllWebsiteAccess();
+        if (websiteAccess) {
+          await syncWebsiteAccess();
+          return {opened: false, alreadyGranted: true};
+        }
+        return openAccessWindow(owner.tabId);
+      }
       if (message.type !== 'release') await requireWebsiteAccess();
       if (message.type === 'request') return request(message.payload, controller.signal);
       if (message.type === 'verify') return verifyProvider(message.payload, owner, controller.signal);
@@ -98,8 +195,15 @@ chrome.runtime.onConnect.addListener(port => {
   });
 });
 chrome.tabs.onRemoved.addListener(tabId => {void cleanOwner({tabId});});
+chrome.windows.onRemoved.addListener(windowId => {if (windowId === accessWindowId) accessWindowId = undefined;});
 chrome.tabs.onUpdated.addListener((tabId, change) => {if (change.status || change.url) void refreshAction(tabId);});
 chrome.alarms.create('vega-media-expiry', {periodInMinutes: 1});
 chrome.alarms.onAlarm.addListener(alarm => {if (alarm.name === 'vega-media-expiry') void expire();});
 chrome.permissions.onAdded.addListener(() => {void ready.then(syncWebsiteAccess).catch(() => {});});
 chrome.permissions.onRemoved.addListener(() => {void ready.then(syncWebsiteAccess).catch(() => {});});
+chrome.runtime.onInstalled.addListener(details => {
+  if (details.reason !== 'install') return;
+  void ready.then(async () => {
+    if (!await hasAllWebsiteAccess()) await openAccessWindow();
+  }).catch(() => {});
+});

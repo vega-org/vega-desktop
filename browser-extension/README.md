@@ -40,7 +40,13 @@ the ZIP is a packaging artifact, not a published Chrome Web Store release.
 
 Required host access at installation is limited to Vega/local development origins.
 Broad HTTP(S) access is declared in `optional_host_permissions` and is requested
-only when the user clicks **Allow all websites** in the packaged popup. This is
+only when the user clicks **Allow all websites** in the packaged popup. On fresh
+install (if broad access is not yet granted), or when the user clicks **Allow all
+websites** in Vega's prompt dialog, the extension tries to open the real toolbar
+popup (`chrome.action.openPopup()`) and falls back to `popup.html?mode=access`
+in a small centered standalone window (reusing it if already open). The helper
+window closes automatically once website access is granted, and Vega's prompt
+dialog dismisses without requiring a page reload. This is
 separate from activation: content scripts and worker authorization still restrict
 the bridge to Vega/local origins after the user grants all-site access.
 Chrome requires target-server host access for extension fetch and header rules;

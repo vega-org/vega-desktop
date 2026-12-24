@@ -6,13 +6,20 @@ const origin = document.querySelector('#origin');
 const allow = document.querySelector('#allow-websites');
 const remove = document.querySelector('#remove-websites');
 const feedback = document.querySelector('#access-feedback');
+const accessWindow = new URLSearchParams(location.search).get('mode') === 'access';
 let requesting = false;
 let permissionMessage = '';
 let previousAccess;
+let focusedAllow = false;
+if (accessWindow) document.body.dataset.mode = 'access';
 document.querySelector('#version').textContent = `v${chrome.runtime.getManifest().version}`;
 async function update() {
   try {
     const access = await hasAllWebsiteAccess();
+    if (accessWindow && access) {
+      window.close();
+      return;
+    }
     const incognito = await chrome.extension.isAllowedIncognitoAccess();
     document.querySelector('#incognito-description').textContent = incognito ? 'Private verification windows are enabled.' : 'Enable Allow in Incognito in the extension details to open website verification. The browser does not ask automatically.';
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
@@ -27,6 +34,10 @@ async function update() {
     if (access && previousAccess === false) permissionMessage = '';
     previousAccess = access;
     feedback.textContent = permissionMessage; feedback.hidden = !permissionMessage;
+    if (accessWindow && !access && !focusedAllow) {
+      focusedAllow = true;
+      allow.focus();
+    }
   } catch {
     document.body.dataset.state = 'inactive'; status.textContent = 'Inactive';
     description.textContent = 'Reload your Vega tab to retry.';
