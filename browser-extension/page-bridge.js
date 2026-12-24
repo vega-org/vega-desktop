@@ -27,6 +27,7 @@
     capabilities: {restrictedHeaders: true, isolatedCookies: true, manualRedirects: true, mediaDelivery: true, publicDestinationChecks:true, crossOriginMediaOrigin: true},
     request: (request, signal) => call('request', request, signal),
     verifyProvider: (request, signal) => call('verify', request, signal),
+    openAccessPrompt: () => call('openAccessPrompt', {}),
     readHls: (id, key, signal) => call('hls', {id, key}, signal),
     async prepareMediaSource(source, streaming = false) {
       const id = crypto.randomUUID();
