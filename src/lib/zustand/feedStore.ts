@@ -10,6 +10,7 @@ import {
   FEED_CONFIG_KEY,
   FEED_CONFIG_VERSION,
   normalizeFeedFilters,
+  unwrapFeedCatalogSource,
   type FeedCatalog,
   type FeedCatalogDraft,
   type FeedConfig,
@@ -45,9 +46,17 @@ function readInitialConfig(): FeedConfig {
     stored.version === FEED_CONFIG_VERSION &&
     Array.isArray(stored.catalogs)
   ) {
+    const catalogs = stored.catalogs
+      .filter(isValidFeedCatalog)
+      .map((catalog) => {
+        const unwrapped = unwrapFeedCatalogSource(catalog.source);
+        return unwrapped && unwrapped !== catalog.source
+          ? { ...catalog, source: unwrapped }
+          : catalog;
+      });
     return {
       version: FEED_CONFIG_VERSION,
-      catalogs: stored.catalogs.filter(isValidFeedCatalog),
+      catalogs,
       showHero: stored.showHero === true,
       showSearch: stored.showSearch === true,
     };

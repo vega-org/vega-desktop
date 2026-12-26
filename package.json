@@ -37,6 +37,8 @@
     "package:webos:legacy": "node scripts/build-tv.mjs webos-legacy --package"
   },
   "dependencies": {
+    "@dicebear/core": "^11.2.1",
+    "@dicebear/styles": "^11.2.1",
     "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
     "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",

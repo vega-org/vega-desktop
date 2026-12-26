@@ -1,0 +1,706 @@
+.vega-acct-overview-section {
+  margin-bottom: 18px;
+}
+
+.vega-acct-overview-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--surface-container, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--outline-variant, rgba(255, 255, 255, 0.1));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.vega-acct-overview-card:hover {
+  background: var(--surface-container-high, rgba(255, 255, 255, 0.08));
+  border-color: var(--outline, rgba(255, 255, 255, 0.18));
+}
+
+.vega-acct-overview-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.vega-acct-overview-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--primary, #ffffff) 16%, transparent);
+  color: var(--primary, #ffffff);
+  flex-shrink: 0;
+}
+
+.vega-acct-avatar-placeholder {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+
+.vega-acct-avatar-placeholder.large {
+  width: 56px;
+  height: 56px;
+}
+
+.vega-acct-overview-copy {
+  min-width: 0;
+}
+
+.vega-acct-overview-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--on-surface, #ffffff);
+}
+
+.vega-acct-overview-sub {
+  font-size: 13px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.68));
+  margin-top: 2px;
+}
+
+.vega-acct-overview-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.68));
+  flex-shrink: 0;
+}
+
+.vega-acct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface, #ffffff);
+}
+
+.vega-acct-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+}
+
+.vega-acct-hero-card {
+  padding: 28px;
+  border-radius: 18px;
+  background: var(--surface-container, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--outline-variant, rgba(255, 255, 255, 0.1));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vega-acct-hero-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--primary, #ffffff) 18%, transparent);
+  color: var(--primary, #ffffff);
+}
+
+.vega-acct-hero-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.vega-acct-hero-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.7));
+  max-width: 560px;
+}
+
+.vega-acct-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vega-acct-hero-chips span {
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vega-acct-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.vega-acct-more-wrap {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 14px;
+  margin-top: 6px;
+}
+
+.vega-acct-more-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.72));
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vega-acct-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.vega-acct-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vega-acct-server-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vega-acct-profile-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--surface-container, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--outline-variant, rgba(255, 255, 255, 0.1));
+}
+
+.vega-acct-profile-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.vega-acct-profile-name {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.vega-acct-profile-meta {
+  font-size: 13px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.68));
+}
+
+.vega-acct-profile-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.68));
+  margin-top: 4px;
+}
+
+.vega-acct-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.vega-acct-dot.live {
+  background: #34d399;
+}
+
+.vega-acct-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vega-acct-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.vega-acct-banner.accent {
+  border-color: color-mix(in srgb, var(--primary, #ffffff) 45%, transparent);
+  background: color-mix(in srgb, var(--primary, #ffffff) 10%, transparent);
+}
+
+.vega-acct-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--surface-container, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--outline-variant, rgba(255, 255, 255, 0.09));
+}
+
+.vega-acct-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vega-acct-card-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.vega-acct-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.vega-acct-toggle-row.highlight {
+  background: color-mix(in srgb, var(--primary, #ffffff) 10%, transparent);
+}
+
+.vega-acct-row-title {
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.vega-acct-row-sub {
+  font-size: 12px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.65));
+  margin-top: 2px;
+}
+
+.vega-acct-utility-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vega-acct-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.vega-acct-btn.small {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
+.vega-acct-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vega-acct-btn.primary {
+  background: var(--primary, #ffffff);
+  color: var(--on-primary, #111111);
+}
+
+.vega-acct-btn.secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--on-surface, #ffffff);
+}
+
+.vega-acct-btn.secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vega-acct-btn.danger {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.vega-acct-btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+.vega-acct-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(6px);
+  z-index: 1200;
+}
+
+.vega-acct-dialog-content {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 22px;
+  border-radius: 18px;
+  background: var(--surface, #141418);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--on-surface, #ffffff);
+  z-index: 1201;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vega-acct-dialog-content.wide {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.vega-acct-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vega-acct-dialog-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.vega-acct-icon-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  color: inherit;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vega-acct-tabs {
+  display: flex;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.vega-acct-tab {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.7));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vega-acct-tab.active {
+  background: var(--primary, #ffffff);
+  color: var(--on-primary, #111111);
+}
+
+.vega-acct-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vega-acct-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.75));
+}
+
+.vega-acct-field input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--on-surface, #ffffff);
+  font-size: 14px;
+  outline: none;
+}
+
+.vega-acct-field input:focus {
+  border-color: var(--primary, #ffffff);
+}
+
+.vega-acct-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.vega-acct-password-wrap input {
+  padding-right: 40px;
+}
+
+.vega-acct-password-toggle {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.7));
+  cursor: pointer;
+  padding: 4px;
+}
+
+.vega-acct-link-btn {
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  color: var(--primary, #ffffff);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vega-acct-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 13px;
+}
+
+.vega-acct-muted {
+  margin: 0;
+  font-size: 13px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.7));
+}
+
+.vega-acct-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.vega-acct-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 8px 0;
+}
+
+.vega-acct-qr-svg {
+  width: 190px;
+  height: 190px;
+  border-radius: 12px;
+}
+
+.vega-acct-qr-code {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  font-family: monospace;
+}
+
+.vega-acct-status-note {
+  font-size: 12px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.65));
+}
+
+.vega-acct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.vega-acct-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.6));
+  margin-top: 6px;
+}
+
+.vega-acct-profile-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.vega-acct-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vega-acct-preset-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vega-acct-preset-tile.active {
+  border-color: var(--primary, #ffffff);
+  background: color-mix(in srgb, var(--primary, #ffffff) 14%, transparent);
+}
+
+.vega-acct-dicebear-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vega-acct-style-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vega-acct-chip {
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vega-acct-chip.active {
+  background: var(--primary, #ffffff);
+  color: var(--on-primary, #111111);
+  border-color: transparent;
+}
+
+.vega-acct-seed-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.vega-acct-diag-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.vega-acct-diag-badge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.vega-acct-diag-badge.info {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.vega-acct-diag-badge.warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.vega-acct-diag-badge.error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.vega-acct-footer-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant, rgba(255, 255, 255, 0.55));
+}
+
+.vega-acct-feed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--primary, #ffffff) 35%, transparent);
+  background: color-mix(in srgb, var(--primary, #ffffff) 9%, transparent);
+}
+
+.spin {
+  animation: vega-acct-spin 1s linear infinite;
+}
+
+@keyframes vega-acct-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

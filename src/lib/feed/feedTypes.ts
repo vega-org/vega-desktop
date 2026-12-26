@@ -214,6 +214,19 @@ export function isPersonalFeedCatalog(catalog: Pick<FeedCatalog, "source">): boo
   );
 }
 
+export function unwrapFeedCatalogSource(raw: unknown): FeedCatalogSource | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.kind !== "string") return null;
+  const params =
+    obj.params && typeof obj.params === "object" && !Array.isArray(obj.params)
+      ? (obj.params as Record<string, unknown>)
+      : null;
+  if (!params) return obj as FeedCatalogSource;
+  const { params: _ignored, ...rest } = obj;
+  return { ...params, ...rest } as FeedCatalogSource;
+}
+
 export function effectiveProviderFilters(
   definitions?: CatalogCustomFilter[],
   filters?: FeedCatalogFilters,

@@ -89,7 +89,13 @@ const episodeKeys = (episode?: EpisodeIdentity) =>
   [episode?.id, episode?.sourceLink, episode?.link].filter((key): key is string => Boolean(key));
 
 const findEpisodeIndex = (rows: EpisodeIdentity[], episode?: EpisodeIdentity, rule?: LinkIdentity) =>
-  episode ? rows.findIndex(row => sameProviderEpisode(row, episode, rule)) : -1;
+  episode ? rows.findIndex(row => {
+    if (!episode.link?.startsWith("vega-sync://")) return sameProviderEpisode(row, episode, rule);
+    const parsed = suggestEpisode(row as EpisodeLink);
+    if (episode.episodeNumber == null) return Boolean((row as EpisodeLink).title && (row as EpisodeLink).title === (episode as EpisodeLink).title);
+    return episode.episodeNumber === parsed.episode &&
+      (parsed.season == null || episode.seasonNumber == null || parsed.season === episode.seasonNumber);
+  }) : -1;
 
 const seasonRows = (season: Link | null, episodeList: EpisodeLink[] | undefined, fallbackType?: string) => ({
   rows: (season?.episodesLink ? episodeList || [] : season?.directLinks || []) as EpisodeLink[],
@@ -216,7 +222,16 @@ const EpisodeSearchField: React.FC<EpisodeSearchFieldProps> = ({
   );
 };
 
+import { SyncedContent } from "./SyncedContent";
+import { suggestEpisode } from "../lib/tracking/episode";
+import { mainStorage, watchHistoryStorage } from "../lib/storage";
+
 export const MetaPage: React.FC = () => {
+  const { url } = useParams();
+  return url?.startsWith("vega-sync://") ? <SyncedContent key={url} link={url} /> : <ProviderDetailsPage />;
+};
+
+const ProviderDetailsPage: React.FC = () => {
   const { url } = useParams<{ url: string }>();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -472,6 +487,16 @@ export const MetaPage: React.FC = () => {
   } : undefined;
 
   const play = (items: EpisodeLink[], index: number, type: string) => {
+    const episode = items[index];
+    if (episode && lastWatched?.episode?.link.startsWith("vega-sync://") &&
+        findEpisodeIndex(items, lastWatched.episode, linkIdentity) === index) {
+      const history = watchHistoryStorage.getWatchHistory().map(item =>
+        item.link === link && item.syncedTitleId === lastWatched.syncedTitleId && item.timestamp === lastWatched.timestamp
+          ? {...item, episode, id: episode.sourceLink || episode.id || episode.link, seasonTitle: activeSeason?.title}
+          : item);
+      mainStorage.setArray("watchHistory", history);
+      useWatchHistoryStore.setState({history});
+    }
     navigate("/player", {
       state: {
         episodeList: items,
@@ -963,7 +988,11 @@ export const MetaPage: React.FC = () => {
   // next one once it is mostly watched, or start from the first.
   const watchedFraction = settingsStorage.getWatchedFraction();
   const watchedPercentThreshold = settingsStorage.getWatchedPercent();
-  const lastSeason =
+  const syncedSeason = lastWatched?.episode?.link.startsWith("vega-sync://")
+    ? lastWatched.episode.seasonNumber : undefined;
+  const matchingSeason = syncedSeason == null ? undefined : filteredLinkList.find((season: Link) =>
+    (season.seasonNumber ?? Number(season.title.match(/\b(?:season|s)\s*0*(\d+)\b/i)?.[1])) === syncedSeason);
+  const lastSeason = matchingSeason ? (matchingSeason.title !== activeSeason?.title ? matchingSeason : undefined) :
     lastWatched?.seasonTitle && lastWatched.seasonTitle !== activeSeason?.title
       ? filteredLinkList.find((season: Link) => season.title === lastWatched.seasonTitle)
       : undefined;

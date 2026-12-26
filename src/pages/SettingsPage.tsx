@@ -20,6 +20,7 @@ import {
   LuShield as Shield,
   LuDatabase as Database,
   LuListChecks as ListChecks,
+  LuCloud as Cloud,
 } from "react-icons/lu";
 import {
   PlayerControlsSettings,
@@ -53,6 +54,9 @@ import {
 import { toast } from "../lib/zustand/toastStore";
 import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
 import { CustomSelect } from "../components/CustomSelect";
+import { AccountSettingsCard } from "../components/account/AccountSettingsCard";
+import { AccountSyncSettings } from "../components/account/AccountSyncSettings";
+import { accountBackendEnabled } from "../lib/account/config";
 import "./SettingsPage.css";
 
 interface SubspaceMeta {
@@ -91,15 +95,19 @@ export const SettingsPage: React.FC = () => {
   React.useEffect(() => {
     const updateScale = () => setUiScale(settingsStorage.getUiScale());
     const bumpSummary = () => setSummaryTick((n) => n + 1);
+    const updateProfileIcon = () =>
+      setShowProfileInSettingsIcon(settingsStorage.isShowProfileInSettingsIconEnabled());
     window.addEventListener("vega-ui-scale-change", updateScale);
     window.addEventListener("vega-ambient-settings-change", bumpSummary);
     window.addEventListener("vega-torrent-settings-change", bumpSummary);
+    window.addEventListener("vega_settings_icon_profile_changed", updateProfileIcon);
     window.addEventListener("storage", updateScale);
     window.addEventListener("storage", bumpSummary);
     return () => {
       window.removeEventListener("vega-ui-scale-change", updateScale);
       window.removeEventListener("vega-ambient-settings-change", bumpSummary);
       window.removeEventListener("vega-torrent-settings-change", bumpSummary);
+      window.removeEventListener("vega_settings_icon_profile_changed", updateProfileIcon);
       window.removeEventListener("storage", updateScale);
       window.removeEventListener("storage", bumpSummary);
     };
@@ -114,6 +122,9 @@ export const SettingsPage: React.FC = () => {
   );
   const [showContinueWatching, setShowContinueWatching] = React.useState(() =>
     settingsStorage.showContinueWatching(),
+  );
+  const [showProfileInSettingsIcon, setShowProfileInSettingsIcon] = React.useState(() =>
+    settingsStorage.isShowProfileInSettingsIconEnabled(),
   );
   const [internalUnlocked, setInternalUnlocked] = React.useState<boolean>(() =>
     settingsStorage.isInternalChannelUnlocked(),
@@ -144,6 +155,16 @@ export const SettingsPage: React.FC = () => {
 
   const availableSubspaces = React.useMemo<SubspaceMeta[]>(() => {
     const spaces: SubspaceMeta[] = [];
+
+    if (accountBackendEnabled) {
+      spaces.push({
+        id: "account",
+        title: "Account & Sync",
+        description: "Vega Cloud account, cross-device sync, profile avatar, and devices",
+        summary: "Cloud sync & devices",
+        icon: <Cloud size={18} />,
+      });
+    }
 
     // Player Controls
     const controlStyle = settingsStorage.getPlayerControlStyle();
@@ -580,6 +601,8 @@ export const SettingsPage: React.FC = () => {
 
   const renderSubspaceContent = () => {
     switch (activeSubspace) {
+      case "account":
+        return <AccountSyncSettings />;
       case "player":
         return <PlayerControlsSettings />;
       case "subtitles":
@@ -670,6 +693,8 @@ export const SettingsPage: React.FC = () => {
       {renderSearchBar()}
 
       <div className="settings-content" ref={settingsContentRef}>
+        <AccountSettingsCard />
+
         {/* Appearance Group */}
         <section className="settings-group">
           <h2>
@@ -796,6 +821,28 @@ export const SettingsPage: React.FC = () => {
                 aria-label="Show Continue Watching on Home"
               />
             </div>
+
+            {accountBackendEnabled && (
+              <>
+                <div className="settings-divider" />
+                <div className="settings-row">
+                  <div className="settings-info">
+                    <h3 className="label-lg">Profile picture on Settings icon</h3>
+                    <p className="body-md text-muted">
+                      Show your Vega profile avatar instead of the Settings gear in the sidebar
+                    </p>
+                  </div>
+                  <Switch
+                    checked={showProfileInSettingsIcon}
+                    onCheckedChange={(enabled) => {
+                      setShowProfileInSettingsIcon(enabled);
+                      settingsStorage.setShowProfileInSettingsIcon(enabled);
+                    }}
+                    aria-label="Show profile picture on Settings icon"
+                  />
+                </div>
+              </>
+            )}
           </div>
         </section>
 

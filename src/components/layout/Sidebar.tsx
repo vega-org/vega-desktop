@@ -12,6 +12,11 @@ import {
 } from "@noriginmedia/norigin-spatial-navigation-react";
 import { settingsStorage } from "../../lib/storage";
 import type { SidebarStyle } from "../../lib/storage/SettingsStorage";
+import { accountBackendEnabled } from "../../lib/account/config";
+import { getAccountSession, getActiveAccountKey } from "../../lib/account/secureStore";
+import { useAccountSyncStore } from "../../lib/account/syncStateStore";
+import type { ProfileIconDisplay } from "../../lib/account/types";
+import { ProfileAvatar } from "../account/ProfileAvatar";
 import "./Sidebar.css";
 
 type NavigationDestinationConfig = {
@@ -54,10 +59,12 @@ const NavigationDestination = ({
   navigationTarget = to,
   navigationState,
   active = false,
+  profileIcon,
 }: NavigationDestinationConfig & {
   navigationTarget?: string;
   navigationState?: unknown;
   active?: boolean;
+  profileIcon?: ProfileIconDisplay | null;
 }) => (
   <FocusableNavLink
     focusKey={focusKey}
@@ -71,13 +78,50 @@ const NavigationDestination = ({
       <>
         <span className="nav-indicator" aria-hidden="true" />
         <span className="nav-icon" aria-hidden="true">
-          <AnimatedNavIcon name={icon} active={isActive} size={24} />
+          {icon === "settings" && profileIcon ? (
+            <span
+              style={{
+                display: "inline-flex",
+                padding: 1,
+                borderRadius: "9999px",
+                boxShadow: isActive ? "0 0 0 2px var(--primary, #fff)" : "0 0 0 1px rgba(255,255,255,0.22)",
+              }}
+            >
+              <ProfileAvatar icon={profileIcon} size={22} alt="Account" />
+            </span>
+          ) : (
+            <AnimatedNavIcon name={icon} active={isActive} size={24} />
+          )}
         </span>
         <span className="nav-label">{label}</span>
       </>
     )}
   </FocusableNavLink>
 );
+
+const useSettingsProfileIcon = (): ProfileIconDisplay | null => {
+  const cachedProfile = useAccountSyncStore((s) => s.cachedProfile);
+  const [enabled, setEnabled] = React.useState(() =>
+    settingsStorage.isShowProfileInSettingsIconEnabled(),
+  );
+  const [, setAccountTick] = React.useState(0);
+
+  React.useEffect(() => {
+    const onToggle = () => setEnabled(settingsStorage.isShowProfileInSettingsIconEnabled());
+    const onAccount = () => setAccountTick((n) => n + 1);
+    window.addEventListener("vega_settings_icon_profile_changed", onToggle);
+    window.addEventListener("vega-account-changed", onAccount);
+    return () => {
+      window.removeEventListener("vega_settings_icon_profile_changed", onToggle);
+      window.removeEventListener("vega-account-changed", onAccount);
+    };
+  }, []);
+
+  if (!accountBackendEnabled || !enabled) return null;
+  const session = getAccountSession(getActiveAccountKey());
+  if (!session || !cachedProfile) return null;
+  return cachedProfile.icon;
+};
 
 /** Current sidebar style; updates when it is changed in Settings. */
 export const useSidebarStyle = (): SidebarStyle => {
@@ -93,6 +137,7 @@ export const useSidebarStyle = (): SidebarStyle => {
 export const Sidebar: React.FC = () => {
   const location = useLocation();
   const glass = useSidebarStyle() === "glass";
+  const settingsProfileIcon = useSettingsProfileIcon();
   const tvMode = settingsStorage.isTvModeEnabled();
   const [collapsed, setCollapsed] = React.useState(() =>
     localStorage.getItem("vegaSidebarCollapsed") !== "false",
@@ -148,6 +193,7 @@ export const Sidebar: React.FC = () => {
         navigationTarget={getNavigationTarget(destination.to)}
         navigationState={getNavigationState(destination.to)}
         active={destination.to === currentRoot}
+        profileIcon={destination.icon === "settings" ? settingsProfileIcon : undefined}
       />
     ));
 

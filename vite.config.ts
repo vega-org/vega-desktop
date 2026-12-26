@@ -43,6 +43,23 @@ export default defineConfig(({ mode }) => {
     desktopEnv.VITE_META_PROXY_URL ||
     "";
 
+  const rawAccountApiUrl =
+    desktopEnv.ACCOUNT_API_URL ??
+    desktopEnv.VITE_ACCOUNT_API_URL ??
+    "https://api.vega-app.in";
+  const accountApiUrl =
+    rawAccountApiUrl === "disabled" || rawAccountApiUrl === "off"
+      ? ""
+      : rawAccountApiUrl.trim();
+  const rawAccountWebUrl =
+    desktopEnv.ACCOUNT_WEB_URL ??
+    desktopEnv.VITE_ACCOUNT_WEB_URL ??
+    (accountApiUrl ? "https://vega-app.in" : "");
+  const accountWebUrl =
+    rawAccountWebUrl === "disabled" || rawAccountWebUrl === "off"
+      ? ""
+      : rawAccountWebUrl.trim();
+
   return {
     base: tvHost ? './' : '/',
     plugins: [react(), tailwindcss(), libmediaChunkPlugin(), ...(legacyWebos ? [legacyWebosPlugin()] : (tvHost==='webos' || tizen) ? [legacyWebosPlugin({chrome:tizen ? 108 : 94,lowerSandbox:false})] : []), ...(website ? [{
@@ -78,6 +95,8 @@ export default defineConfig(({ mode }) => {
       ...(webBuild ? {'import.meta.env.VITE_TV_MODE': JSON.stringify(tvHost ? 'true' : 'false')} : {}),
       "import.meta.env.VITE_TMDB_API_KEY": JSON.stringify(tmdbApiKey),
       "import.meta.env.VITE_PROXY_API_URL": JSON.stringify(proxyApiUrl),
+      "import.meta.env.VITE_ACCOUNT_API_URL": JSON.stringify(accountApiUrl),
+      "import.meta.env.VITE_ACCOUNT_WEB_URL": JSON.stringify(accountWebUrl),
     },
 
     // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

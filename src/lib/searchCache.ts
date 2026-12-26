@@ -35,11 +35,13 @@ export function getSearchQueryPrefix(
 
 /** Build the `/content/:url` route URL for a post card. */
 export function buildPostContentUrl(
-  post: { link: string; image?: string; providerValue?: string },
+  post: { title?: string; link: string; image?: string; providerValue?: string },
   fallbackProvider?: string,
 ): string {
+
   let url = `/content/${encodeURIComponent(post.link)}`;
   const params = new URLSearchParams();
+  if (post.link.startsWith("vega-sync://") && post.title) params.set("title", post.title);
   const finalProvider = post.providerValue || fallbackProvider;
   if (finalProvider) params.append("provider", finalProvider);
   if (post.image) params.append("poster", post.image);

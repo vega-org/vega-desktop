@@ -1,6 +1,7 @@
 import { mainStorage } from "./storage/StorageService";
 
 export type SettingsSubspaceId =
+  | "account"
   | "player"
   | "subtitles"
   | "downloads"
@@ -11,6 +12,7 @@ export type SettingsSubspaceId =
   | "advanced";
 
 export const SETTINGS_SUBSPACE_IDS: readonly SettingsSubspaceId[] = [
+  "account",
   "player",
   "subtitles",
   "downloads",
@@ -45,6 +47,11 @@ const HISTORY_KEY = "settingsSearchHistory";
 const MAX_HISTORY = 6;
 
 export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
+  // Account & Sync
+  { label: "Vega Account & Sync", subspace: "account", section: "Account & Sync", keywords: "login sign in cloud sync account qr backup" },
+  { label: "Cloud sync", subspace: "account", section: "Account & Sync", keywords: "sync settings history continue watching library feed providers" },
+  { label: "Profile picture on Settings icon", section: "Appearance", keywords: "avatar profile icon sidebar settings" },
+
   // Main: Appearance
   { label: "UI Scale", section: "Appearance", keywords: "zoom size text menus controls" },
   { label: "Accent Color", section: "Appearance", keywords: "theme primary color" },

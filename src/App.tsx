@@ -67,6 +67,14 @@ import {
   isDiscordPresenceSupported,
   setExploringPresence,
 } from "./lib/discord/discordPresence";
+import { accountSyncEngine } from "./lib/account/syncEngine";
+import { completeWebBrowserSignIn } from "./lib/account/authFlow";
+import { accountBackendEnabled } from "./lib/account/config";
+import useWatchHistoryStore from "./lib/zustand/watchHistrory";
+import useWatchListStore from "./lib/zustand/watchListStore";
+import useFeedStore from "./lib/zustand/feedStore";
+import useExternalListStore from "./lib/zustand/externalListStore";
+import { toast } from "./lib/zustand/toastStore";
 
 let isNavInitialized = false;
 
@@ -80,6 +88,35 @@ const FeedPage = lazy(() => import("./pages/FeedPage").then(module => ({
 const FeedCatalogPage = lazy(() => import("./pages/FeedCatalogPage").then(module => ({
   default: module.FeedCatalogPage,
 })));
+
+function AccountAuthCallback() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+    void completeWebBrowserSignIn(window.location.search)
+      .then(async (saved) => {
+        if (!active) return;
+        await accountSyncEngine.onSignedIn(saved.scopeKey);
+        toast({ message: "Signed in to Vega Account", type: "success" });
+        navigate("/settings/account", { replace: true });
+      })
+      .catch((err) => {
+        if (!active) return;
+        toast({ message: err instanceof Error ? err.message : "Browser sign-in failed", type: "error" });
+        navigate("/settings/account", { replace: true });
+      });
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
+  return (
+    <div role="status" aria-label="Completing sign-in" className="route-loading-fallback">
+      <AnimatedHourglass />
+    </div>
+  );
+}
 
 // Opens Extensions with the add source dialog prefilled from the Android add
 // source intent. The user still confirms there, so another app or web page
@@ -269,6 +306,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!accountBackendEnabled) return;
+    accountSyncEngine.initialize();
+    const unsubHistory = useWatchHistoryStore.subscribe(() => {
+      accountSyncEngine.schedulePush("history");
+      accountSyncEngine.schedulePush("progress");
+    });
+    const unsubWatchList = useWatchListStore.subscribe(() => {
+      accountSyncEngine.schedulePush("library");
+    });
+    const unsubFeed = useFeedStore.subscribe(() => {
+      accountSyncEngine.schedulePush("feed");
+    });
+    const unsubExternal = useExternalListStore.subscribe(() => {
+      accountSyncEngine.schedulePush("imports");
+    });
+    const unsubTheme = useThemeStore.subscribe(() => {
+      accountSyncEngine.schedulePush("settings");
+    });
+    return () => {
+      unsubHistory();
+      unsubWatchList();
+      unsubFeed();
+      unsubExternal();
+      unsubTheme();
+    };
+  }, []);
+
+  useEffect(() => {
     // Start auto provider updates on boot
     updateProvidersService.startAutomaticUpdateCheck();
     return () => {
@@ -341,6 +406,7 @@ export default function App() {
                 element={isTauriRuntime() ? <DownloadsSeriesPage /> : <Navigate to="/watchlist" replace />}
               />
               <Route path="extensions" element={<ExtensionsPage />} />
+              <Route path="/auth/callback" element={<AccountAuthCallback />} />
               <Route path="/settings/:subspace?" element={<SettingsPage />} />
               <Route path="settings/:subspace?" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

@@ -37,6 +37,7 @@ export enum SettingsKeys {
   VERIFICATION_WINDOWS = "verificationWindows",
   INFO_PAGE_DYNAMIC_THEME = "infoPageDynamicTheme",
   SIDEBAR_STYLE = "sidebarStyle",
+  SHOW_PROFILE_IN_SETTINGS_ICON = "showProfileInSettingsIcon",
   SHOW_CONTINUE_WATCHING = "showContinueWatching",
   HIDE_ADULT_PROVIDERS = "hideAdultProviders",
   HIDE_ADULT_FROM_CONTINUE_WATCHING = "hideAdultFromContinueWatching",
@@ -916,6 +917,17 @@ export class SettingsStorage {
   setDiscordPresenceDetailsEnabled(enabled: boolean): void {
     mainStorage.setBool(SettingsKeys.DISCORD_PRESENCE_DETAILS, enabled);
     this.notifyDiscordSettingsChanged();
+  }
+
+  isShowProfileInSettingsIconEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.SHOW_PROFILE_IN_SETTINGS_ICON, false);
+  }
+
+  setShowProfileInSettingsIcon(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.SHOW_PROFILE_IN_SETTINGS_ICON, enabled);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("vega_settings_icon_profile_changed"));
+    }
   }
 }
 

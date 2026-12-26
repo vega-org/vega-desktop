@@ -11,6 +11,7 @@ import { AddCatalogDialog } from "../components/feed/AddCatalogDialog";
 import type { AddCatalogDbService } from "../components/feed/addCatalogHelpers";
 import { CatalogEditorDialog } from "../components/feed/CatalogEditorDialog";
 import { FeedCatalogRow } from "../components/feed/FeedCatalogRow";
+import { FeedSetupBanner } from "../components/feed/FeedSetupBanner";
 import { FeedEmptyState } from "../components/feed/FeedEmptyState";
 import { FeedHero } from "../components/feed/FeedHero";
 import {
@@ -23,7 +24,8 @@ import { useFeedTmdbSearch } from "../components/feed/useFeedTmdbSearch";
 import { FocusableButton } from "../components/layout/FocusableButton";
 import { ExternalTitleModals } from "../components/library/ExternalTitleModals";
 import { clearFeedHeroCache, useFeedHeroItems } from "../lib/feed/feedHeroApi";
-import type { FeedCatalog, FeedCatalogDraft } from "../lib/feed/feedTypes";
+import { isPersonalFeedCatalog, type FeedCatalog, type FeedCatalogDraft } from "../lib/feed/feedTypes";
+import { supportsTrackerAccounts } from "../lib/tracking/trackerAccounts";
 import { useFeedAccountContext } from "../lib/feed/useFeedCatalog";
 import {
   getFeedScrollState,
@@ -75,9 +77,11 @@ export const FeedPage: React.FC = () => {
     useState<AddCatalogDbService>();
 
   const visibleCatalogs = useMemo(
-    () =>
-      catalogs.filter((item) => {
+    () => {
+      const trackerSupported = supportsTrackerAccounts();
+      return catalogs.filter((item) => {
         if (item.hidden) return false;
+        if (!trackerSupported && isPersonalFeedCatalog(item)) return false;
         if (accountCtx.hideAdult && item.source.kind === "provider-catalog") {
           const pv = item.source.providerValue;
           if (installedProviders.find((p) => p.value === pv)?.adult === true) {
@@ -85,7 +89,8 @@ export const FeedPage: React.FC = () => {
           }
         }
         return true;
-      }),
+      });
+    },
     [catalogs, accountCtx.hideAdult, installedProviders],
   );
 
@@ -257,6 +262,8 @@ export const FeedPage: React.FC = () => {
         ) : (
           toolbar
         )}
+
+        {!isSearching && <FeedSetupBanner catalogs={catalogs} />}
 
         {isSearching ? (
           <FeedSearchResults

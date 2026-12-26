@@ -20,6 +20,8 @@ export interface WatchHistoryItem {
   provider?: string;
   link: string;
   timestamp?: number;
+  syncedAt?: number;
+  syncedTitleId?: string;
   duration?: number;
   progress?: number;
   isSeries?: boolean;
