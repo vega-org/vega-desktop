@@ -5,6 +5,8 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -53,6 +55,48 @@ class MainActivity : TauriActivity() {
     this.webView = webView
     webView.addJavascriptInterface(SourceIntentBridge(), "VegaSourceIntent")
     webView.addJavascriptInterface(DeviceBridge(), "VegaDevice")
+    webView.addJavascriptInterface(ScreenBridge(), "VegaScreen")
+  }
+
+  // The web UI no longer uses the Gamepad API on Android (it made Chromium swallow D-pad
+  // presses from Bluetooth remotes that register as joysticks). Controllers still send D-pad
+  // as native arrow keys; translate their face buttons into the keys a TV remote sends so
+  // A = OK and B = Back keep working.
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val mapped = when (event.keyCode) {
+      KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_DPAD_CENTER
+      KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BACK
+      else -> null
+    } ?: return super.dispatchKeyEvent(event)
+    return super.dispatchKeyEvent(
+      KeyEvent(
+        event.downTime,
+        event.eventTime,
+        event.action,
+        mapped,
+        event.repeatCount,
+        event.metaState,
+        event.deviceId,
+        event.scanCode,
+        event.flags,
+        event.source,
+      ),
+    )
+  }
+
+  // Android WebView has no Screen Wake Lock API, so the in-app player calls this to stop
+  // Google TV / Bravia from starting the screensaver during playback.
+  private inner class ScreenBridge {
+    @JavascriptInterface
+    fun setKeepScreenOn(keepOn: Boolean) {
+      runOnUiThread {
+        if (keepOn) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+          window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+      }
+    }
   }
 
   private inner class DeviceBridge {
